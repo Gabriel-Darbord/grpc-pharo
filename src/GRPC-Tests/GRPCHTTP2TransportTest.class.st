@@ -140,22 +140,55 @@ GRPCHTTP2TransportTest >> testExecutesUnaryRequestAndParsesResponse [
 { #category : 'tests' }
 GRPCHTTP2TransportTest >> testRejectsCompressedRequests [
 
-	| request transport |
+	| compressedPayload request serverBytes |
+	compressedPayload := ByteArray streamContents: [ :stream |
+		| zipper |
+		zipper := GZipWriteStream on: stream.
+		zipper nextPutAll: 'compressed-request' asByteArray.
+		zipper close ].
 	request := GRPCRequest
 		service: 'jaeger.api_v2.SamplingManager'
 		method: 'GetSamplingStrategy'
-		payload: #[ ].
+		payload: compressedPayload.
 	request messageEncoding: 'gzip'.
-	transport := GRPCHTTP2Transport new.
-	transport streamFactory: [ :ignoredEndpoint | self fail ].
+	serverBytes := self serverBytesWithFrames: [ :writer :stream |
+		writer
+			writeFrame:
+				(GRPCHTTP2HeadersFrame
+					streamId: 1
+					headers: {
+						':status' -> '200'.
+						'content-type' -> 'application/grpc+proto' }
+					endStream: false)
+			on: stream.
+		writer
+			writeFrame:
+				(GRPCHTTP2DataFrame
+					streamId: 1
+					payload: (GRPCMessageFramer frameMessage: #[ ] compressed: false)
+					endStream: false)
+			on: stream.
+		writer
+			writeFrame:
+				(GRPCHTTP2HeadersFrame
+					streamId: 1
+					headers: { 'grpc-status' -> '0' }
+					endStream: true)
+			on: stream ].
 	self
-		should: [
-			transport
-				executeUnaryRequest: request
-				endpoint: endpoint
-				defaultMetadata: GRPCMetadata new
-				userAgent: nil ]
-		raise: GRPCTransportError
+		executeRequest: request
+		againstServerBytes: serverBytes
+		streamDo: [ :response :mockStream |
+			| frames requestHeadersFrame requestDataFrame |
+			self assert: response status isOk.
+			frames := self clientFramesWrittenTo: mockStream.
+			requestHeadersFrame := frames third.
+			requestDataFrame := frames fourth.
+			self
+				assert:
+					(requestHeadersFrame headers anySatisfy: [ :each |
+						each = ('grpc-encoding' -> 'gzip') ]).
+			self assert: requestDataFrame payload equals: request framedPayload ]
 ]
 
 { #category : 'tests' }

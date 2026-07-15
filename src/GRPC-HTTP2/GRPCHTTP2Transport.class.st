@@ -39,9 +39,6 @@ GRPCHTTP2Transport >> effectiveTimeoutSecondsForRequest: aGRPCRequest [
 GRPCHTTP2Transport >> executeUnaryRequest: aGRPCRequest endpoint: aGRPCEndpoint defaultMetadata: aGRPCMetadata userAgent: aStringOrNil [
 
 	| connection |
-	aGRPCRequest usesMessageCompression ifTrue: [
-		GRPCTransportError
-			signal: 'Compressed gRPC requests are not supported yet' ].
 	connection := self
 		newConnectionTo: aGRPCEndpoint
 		timeoutSeconds: (self effectiveTimeoutSecondsForRequest: aGRPCRequest).
