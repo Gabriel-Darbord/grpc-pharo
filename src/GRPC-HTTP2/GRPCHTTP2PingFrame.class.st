@@ -1,0 +1,64 @@
+Class {
+	#name : 'GRPCHTTP2PingFrame',
+	#superclass : 'GRPCHTTP2Frame',
+	#instVars : [
+		'acknowledgment',
+		'payload1',
+		'payload2'
+	],
+	#category : 'GRPC-HTTP2',
+	#package : 'GRPC-HTTP2'
+}
+
+{ #category : 'instance creation' }
+GRPCHTTP2PingFrame class >> ack: aBoolean payload1: firstInteger payload2: secondInteger [
+
+	^ self new
+		streamId: 0;
+		acknowledgment: aBoolean;
+		payload1: firstInteger;
+		payload2: secondInteger;
+		yourself
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2PingFrame >> acknowledgment [
+
+	^ acknowledgment
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2PingFrame >> acknowledgment: aBoolean [
+
+	acknowledgment := aBoolean
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2PingFrame >> payload1 [
+
+	^ payload1
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2PingFrame >> payload1: anInteger [
+
+	payload1 := anInteger
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2PingFrame >> payload2 [
+
+	^ payload2
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2PingFrame >> payload2: anInteger [
+
+	payload2 := anInteger
+]
+
+{ #category : 'writing' }
+GRPCHTTP2PingFrame >> writeOn: aWriteStream using: aGRPCHTTP2FrameWriter [
+
+	aGRPCHTTP2FrameWriter writePingFrame: self on: aWriteStream
+]

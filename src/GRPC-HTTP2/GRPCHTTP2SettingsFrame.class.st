@@ -1,0 +1,60 @@
+Class {
+	#name : 'GRPCHTTP2SettingsFrame',
+	#superclass : 'GRPCHTTP2Frame',
+	#instVars : [
+		'settings',
+		'acknowledgment'
+	],
+	#category : 'GRPC-HTTP2',
+	#package : 'GRPC-HTTP2'
+}
+
+{ #category : 'instance creation' }
+GRPCHTTP2SettingsFrame class >> acknowledgment [
+
+	^ self new
+		streamId: 0;
+		acknowledgment: true;
+		settings: GRPCHTTP2Settings new;
+		yourself
+]
+
+{ #category : 'instance creation' }
+GRPCHTTP2SettingsFrame class >> settings: aGRPCHTTP2Settings [
+
+	^ self new
+		streamId: 0;
+		settings: aGRPCHTTP2Settings;
+		acknowledgment: false;
+		yourself
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2SettingsFrame >> acknowledgment [
+
+	^ acknowledgment
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2SettingsFrame >> acknowledgment: aBoolean [
+
+	acknowledgment := aBoolean
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2SettingsFrame >> settings [
+
+	^ settings
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2SettingsFrame >> settings: aGRPCHTTP2Settings [
+
+	settings := aGRPCHTTP2Settings
+]
+
+{ #category : 'writing' }
+GRPCHTTP2SettingsFrame >> writeOn: aWriteStream using: aGRPCHTTP2FrameWriter [
+
+	aGRPCHTTP2FrameWriter writeSettingsFrame: self on: aWriteStream
+]
