@@ -1,0 +1,111 @@
+Class {
+	#name : 'GRPCResponse',
+	#superclass : 'Object',
+	#instVars : [
+		'httpStatus',
+		'contentType',
+		'initialMetadata',
+		'trailingMetadata',
+		'messageFrames',
+		'status'
+	],
+	#category : 'GRPC-Core',
+	#package : 'GRPC-Core'
+}
+
+{ #category : 'accessing' }
+GRPCResponse >> contentType [
+
+	^ contentType
+]
+
+{ #category : 'accessing' }
+GRPCResponse >> contentType: aStringOrNil [
+
+	contentType := aStringOrNil
+]
+
+{ #category : 'accessing' }
+GRPCResponse >> httpStatus [
+
+	^ httpStatus
+]
+
+{ #category : 'accessing' }
+GRPCResponse >> httpStatus: anIntegerOrNil [
+
+	httpStatus := anIntegerOrNil
+]
+
+{ #category : 'initialization' }
+GRPCResponse >> initialize [
+
+	super initialize.
+	initialMetadata := GRPCMetadata new.
+	trailingMetadata := GRPCMetadata new.
+	messageFrames := #(  )
+]
+
+{ #category : 'accessing' }
+GRPCResponse >> initialMetadata [
+
+	^ initialMetadata
+]
+
+{ #category : 'accessing' }
+GRPCResponse >> initialMetadata: aGRPCMetadata [
+
+	initialMetadata := aGRPCMetadata
+]
+
+{ #category : 'accessing' }
+GRPCResponse >> messageFrames [
+
+	^ messageFrames
+]
+
+{ #category : 'accessing' }
+GRPCResponse >> messageFrames: aCollection [
+
+	messageFrames := aCollection asArray
+]
+
+{ #category : 'accessing' }
+GRPCResponse >> payload [
+
+	messageFrames isEmpty ifTrue: [ ^ nil ].
+	^ messageFrames first payload
+]
+
+{ #category : 'accessing' }
+GRPCResponse >> status [
+
+	^ status ifNil: [ self resolvedStatus ]
+]
+
+{ #category : 'accessing' }
+GRPCResponse >> status: aGRPCStatus [
+
+	status := aGRPCStatus
+]
+
+{ #category : 'private' }
+GRPCResponse >> resolvedStatus [
+
+	trailingMetadata isEmpty ifFalse: [ ^ GRPCStatus fromTrailers: trailingMetadata ].
+	^ GRPCStatus
+		synthesizedFromHttpStatus: httpStatus
+		contentType: contentType
+]
+
+{ #category : 'accessing' }
+GRPCResponse >> trailingMetadata [
+
+	^ trailingMetadata
+]
+
+{ #category : 'accessing' }
+GRPCResponse >> trailingMetadata: aGRPCMetadata [
+
+	trailingMetadata := aGRPCMetadata
+]

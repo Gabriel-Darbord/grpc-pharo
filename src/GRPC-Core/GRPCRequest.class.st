@@ -1,0 +1,240 @@
+Class {
+	#name : 'GRPCRequest',
+	#superclass : 'Object',
+	#instVars : [
+		'serviceName',
+		'methodName',
+		'payload',
+		'metadata',
+		'timeoutNanos',
+		'messageEncoding',
+		'acceptedMessageEncodings',
+		'contentType',
+		'userAgent'
+	],
+	#category : 'GRPC-Core',
+	#package : 'GRPC-Core'
+}
+
+{ #category : 'instance creation' }
+GRPCRequest class >> service: aServiceName method: aMethodName payload: aByteArray [
+
+	^ self new
+		serviceName: aServiceName;
+		methodName: aMethodName;
+		payload: aByteArray;
+		yourself
+]
+
+{ #category : 'timeouts' }
+GRPCRequest class >> timeoutHeaderValueForNanos: aPositiveInteger [
+
+	| cutoff timeoutNanos |
+	cutoff := 100000000.
+	timeoutNanos := aPositiveInteger max: 1.
+	timeoutNanos < cutoff ifTrue: [ ^ timeoutNanos asString , 'n' ].
+	timeoutNanos < (cutoff * 1000) ifTrue: [ ^ (timeoutNanos // 1000) asString , 'u' ].
+	timeoutNanos < (cutoff * 1000 * 1000) ifTrue: [
+		^ (timeoutNanos // 1000000) asString , 'm' ].
+	timeoutNanos < (cutoff * 1000 * 1000 * 1000) ifTrue: [
+		^ (timeoutNanos // 1000000000) asString , 'S' ].
+	timeoutNanos < (cutoff * 1000 * 1000 * 1000 * 60) ifTrue: [
+		^ (timeoutNanos // 60000000000) asString , 'M' ].
+	^ (timeoutNanos // 3600000000000) asString , 'H'
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> acceptedMessageEncodings [
+
+	^ acceptedMessageEncodings
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> acceptedMessageEncodings: aCollection [
+
+	acceptedMessageEncodings := aCollection asArray
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> contentType [
+
+	^ contentType
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> contentType: aString [
+
+	contentType := aString
+]
+
+{ #category : 'encoding' }
+GRPCRequest >> framedPayload [
+
+	^ GRPCMessageFramer
+		frameMessage: self payload
+		compressed: self usesMessageCompression
+]
+
+{ #category : 'headers' }
+GRPCRequest >> grpcAcceptEncodingHeaderValue [
+
+	^ String streamContents: [ :stream |
+		self acceptedMessageEncodings
+			do: [ :eachEncoding | stream nextPutAll: eachEncoding ]
+			separatedBy: [ stream nextPut: $, ] ]
+]
+
+{ #category : 'headers' }
+GRPCRequest >> grpcTimeoutHeaderValue [
+
+	timeoutNanos ifNil: [ ^ nil ].
+	^ self class timeoutHeaderValueForNanos: timeoutNanos
+]
+
+{ #category : 'headers' }
+GRPCRequest >> headerFieldsForEndpoint: aGRPCEndpoint [
+
+	^ self
+		headerFieldsForEndpoint: aGRPCEndpoint
+		defaultMetadata: GRPCMetadata new
+		userAgent: nil
+]
+
+{ #category : 'headers' }
+GRPCRequest >> headerFieldsForEndpoint: aGRPCEndpoint defaultMetadata: defaultMetadata userAgent: aUserAgentStringOrNil [
+
+	| effectiveMetadata effectiveUserAgent headers timeoutHeader |
+	effectiveMetadata := defaultMetadata mergedWith: self metadata.
+	effectiveUserAgent := self userAgent ifNil: [ aUserAgentStringOrNil ].
+	headers := OrderedCollection new.
+	headers
+		add: ':method' -> 'POST';
+		add: ':scheme' -> aGRPCEndpoint scheme;
+		add: ':path' -> self path;
+		add: ':authority' -> aGRPCEndpoint authority.
+	timeoutHeader := self grpcTimeoutHeaderValue.
+	timeoutHeader ifNotNil: [ headers add: 'grpc-timeout' -> timeoutHeader ].
+	headers
+		add: 'te' -> 'trailers';
+		add: 'content-type' -> self contentType.
+	self usesMessageCompression ifTrue: [
+		headers add: 'grpc-encoding' -> self messageEncoding ].
+	headers add: 'grpc-accept-encoding' -> self grpcAcceptEncodingHeaderValue.
+	effectiveUserAgent ifNotNil: [ headers add: 'user-agent' -> effectiveUserAgent ].
+	headers addAll: effectiveMetadata httpHeaderAssociations.
+	^ headers asArray
+]
+
+{ #category : 'initialization' }
+GRPCRequest >> initialize [
+
+	super initialize.
+	payload := #[ ].
+	metadata := GRPCMetadata new.
+	acceptedMessageEncodings := #( 'identity' 'gzip' ).
+	contentType := 'application/grpc+proto'
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> messageEncoding [
+
+	^ messageEncoding
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> messageEncoding: aStringOrNil [
+
+	messageEncoding := aStringOrNil
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> metadata [
+
+	^ metadata
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> metadata: aGRPCMetadata [
+
+	metadata := aGRPCMetadata
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> methodName [
+
+	^ methodName
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> methodName: aString [
+
+	methodName := aString
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> path [
+
+	^ String streamContents: [ :stream |
+		stream
+			nextPut: $/;
+			nextPutAll: self serviceName;
+			nextPut: $/;
+			nextPutAll: self methodName ]
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> payload [
+
+	^ payload
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> payload: aByteArray [
+
+	(aByteArray isKindOf: ByteArray) ifFalse: [
+		GRPCProtocolError signal: 'gRPC request payloads must be ByteArrays' ].
+	payload := aByteArray
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> serviceName [
+
+	^ serviceName
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> serviceName: aString [
+
+	serviceName := aString
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> timeoutNanos [
+
+	^ timeoutNanos
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> timeoutNanos: anIntegerOrNil [
+
+	timeoutNanos := anIntegerOrNil
+]
+
+{ #category : 'testing' }
+GRPCRequest >> usesMessageCompression [
+
+	^ self messageEncoding notNil
+		and: [ (#( 'identity' 'none' ) includes: self messageEncoding) not ]
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> userAgent [
+
+	^ userAgent
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> userAgent: aStringOrNil [
+
+	userAgent := aStringOrNil
+]
