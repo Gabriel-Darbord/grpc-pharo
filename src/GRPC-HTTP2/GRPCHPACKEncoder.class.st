@@ -1,0 +1,161 @@
+Class {
+	#name : 'GRPCHPACKEncoder',
+	#superclass : 'Object',
+	#instVars : [
+		'dynamicTable',
+		'useHuffmanCompression'
+	],
+	#category : 'GRPC-HTTP2',
+	#package : 'GRPC-HTTP2'
+}
+
+{ #category : 'private' }
+GRPCHPACKEncoder >> bytesForString: aString [
+
+	^ aString utf8Encoded
+]
+
+{ #category : 'private' }
+GRPCHPACKEncoder >> dynamicExactIndexFor: aGRPCHPACKHeaderField [
+
+	| index |
+	index := dynamicTable exactIndexOf: aGRPCHPACKHeaderField.
+	index ifNil: [ ^ nil ].
+	^ GRPCHPACKHeaderField staticTable size + index
+]
+
+{ #category : 'private' }
+GRPCHPACKEncoder >> dynamicNameIndexFor: aNameString [
+
+	| index |
+	index := dynamicTable nameIndexOf: aNameString.
+	index ifNil: [ ^ nil ].
+	^ GRPCHPACKHeaderField staticTable size + index
+]
+
+{ #category : 'accessing' }
+GRPCHPACKEncoder >> encodeHeaderBlock: associations [
+
+	^ ByteArray streamContents: [ :stream |
+		associations do: [ :eachAssociation |
+			self writeAssociation: eachAssociation on: stream ] ]
+]
+
+{ #category : 'initialization' }
+GRPCHPACKEncoder >> initialize [
+
+	super initialize.
+	dynamicTable := GRPCHPACKDynamicTable new.
+	useHuffmanCompression := false
+]
+
+{ #category : 'private' }
+GRPCHPACKEncoder >> staticExactIndexFor: aGRPCHPACKHeaderField [
+
+	GRPCHPACKHeaderField staticTable withIndexDo: [ :eachField :index |
+		eachField = aGRPCHPACKHeaderField ifTrue: [ ^ index ] ].
+	^ nil
+]
+
+{ #category : 'private' }
+GRPCHPACKEncoder >> staticNameIndexFor: aNameString [
+
+	^ GRPCHPACKHeaderField nameToFirstIndex at: aNameString ifAbsent: [ nil ]
+]
+
+{ #category : 'accessing' }
+GRPCHPACKEncoder >> useHuffmanCompression: aBoolean [
+
+	useHuffmanCompression := aBoolean
+]
+
+{ #category : 'private' }
+GRPCHPACKEncoder >> writeAssociation: anAssociation on: aWriteStream [
+
+	| exactIndex field name nameIndex |
+	name := anAssociation key asString asLowercase.
+	field := GRPCHPACKHeaderField name: name value: anAssociation value asString.
+	exactIndex := self staticExactIndexFor: field.
+	exactIndex ifNil: [ exactIndex := self dynamicExactIndexFor: field ].
+	exactIndex ifNotNil: [
+		self writeInteger: exactIndex prefixMask: 16r7F bits: 16r80 on: aWriteStream.
+		^ self ].
+	nameIndex := self staticNameIndexFor: name.
+	nameIndex ifNil: [ nameIndex := self dynamicNameIndexFor: name ].
+	((name beginsWith: ':') and: [ name ~= ':authority' ])
+		ifTrue: [ ^ self
+				writeLiteralWithoutIndexing: field
+				nameIndex: nameIndex
+				on: aWriteStream ].
+	self writeLiteralWithIndexing: field nameIndex: nameIndex on: aWriteStream.
+	dynamicTable insert: field
+]
+
+{ #category : 'private' }
+GRPCHPACKEncoder >> writeInteger: anInteger prefixMask: prefixMask bits: bits on: aWriteStream [
+
+	anInteger < prefixMask ifTrue: [
+		aWriteStream nextPut: bits + anInteger.
+		^ self ].
+	aWriteStream nextPut: bits + prefixMask.
+	self writeVariableLengthInteger: anInteger - prefixMask on: aWriteStream
+]
+
+{ #category : 'private' }
+GRPCHPACKEncoder >> writeLiteralWithIndexing: aGRPCHPACKHeaderField nameIndex: nameIndexOrNil on: aWriteStream [
+
+	nameIndexOrNil
+		ifNil: [
+			aWriteStream nextPut: 16r40.
+			self writeString: aGRPCHPACKHeaderField name on: aWriteStream ]
+		ifNotNil: [
+			self
+				writeInteger: nameIndexOrNil
+				prefixMask: 16r3F
+				bits: 16r40
+				on: aWriteStream ].
+	self writeString: aGRPCHPACKHeaderField value on: aWriteStream
+]
+
+{ #category : 'private' }
+GRPCHPACKEncoder >> writeLiteralWithoutIndexing: aGRPCHPACKHeaderField nameIndex: nameIndexOrNil on: aWriteStream [
+
+	nameIndexOrNil
+		ifNil: [
+			aWriteStream nextPut: 0.
+			self writeString: aGRPCHPACKHeaderField name on: aWriteStream ]
+		ifNotNil: [
+			self
+				writeInteger: nameIndexOrNil
+				prefixMask: 16r0F
+				bits: 0
+				on: aWriteStream ].
+	self writeString: aGRPCHPACKHeaderField value on: aWriteStream
+]
+
+{ #category : 'private' }
+GRPCHPACKEncoder >> writeString: aString on: aWriteStream [
+
+	| bytes encodedBytes |
+	bytes := self bytesForString: aString.
+	(useHuffmanCompression and: [
+		(GRPCHPACKHuffmanCodec default encodedLengthOf: bytes) < bytes size ])
+		ifTrue: [
+			encodedBytes := GRPCHPACKHuffmanCodec default encode: bytes.
+			self writeInteger: encodedBytes size prefixMask: 16r7F bits: 16r80 on: aWriteStream.
+			aWriteStream nextPutAll: encodedBytes.
+			^ self ].
+	self writeInteger: bytes size prefixMask: 16r7F bits: 0 on: aWriteStream.
+	aWriteStream nextPutAll: bytes
+]
+
+{ #category : 'private' }
+GRPCHPACKEncoder >> writeVariableLengthInteger: anInteger on: aWriteStream [
+
+	| value |
+	value := anInteger.
+	[ value >= 16r80 ] whileTrue: [
+		aWriteStream nextPut: ((value bitAnd: 16r7F) bitOr: 16r80).
+		value := value bitShift: -7 ].
+	aWriteStream nextPut: value
+]
