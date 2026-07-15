@@ -41,6 +41,12 @@ GRPCHPACKEncoder >> encodeHeaderBlock: associations [
 			self writeAssociation: eachAssociation on: stream ] ]
 ]
 
+{ #category : 'accessing' }
+GRPCHPACKEncoder >> headerTableSizeSetting: anInteger [
+
+	dynamicTable maxByteCount: anInteger
+]
+
 { #category : 'initialization' }
 GRPCHPACKEncoder >> initialize [
 

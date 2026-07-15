@@ -138,6 +138,12 @@ GRPCHTTP2FrameWriter >> initialize [
 ]
 
 { #category : 'accessing' }
+GRPCHTTP2FrameWriter >> headerTableSizeSetting: anInteger [
+
+	hpackEncoder headerTableSizeSetting: anInteger
+]
+
+{ #category : 'accessing' }
 GRPCHTTP2FrameWriter >> maxFrameSize [
 
 	^ maxFrameSize
