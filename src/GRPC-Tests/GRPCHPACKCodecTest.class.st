@@ -27,6 +27,17 @@ GRPCHPACKCodecTest >> testDecoderReadsLiteralHeaderFieldWithIndexing [
 ]
 
 { #category : 'tests' }
+GRPCHPACKCodecTest >> testEncoderWritesHuffmanPayloadForKnownExample [
+
+	| bytes codec |
+	codec := GRPCHPACKHuffmanCodec new.
+	bytes := codec encode: 'www.example.com' asByteArray.
+	self
+		assert: bytes
+		equals: #[ 16rF1 16rE3 16rC2 16rE5 16rF2 16r3A 16r6B 16rA0 16rAB 16r90 16rF4 16rFF ]
+]
+
+{ #category : 'tests' }
 GRPCHPACKCodecTest >> testEncoderWritesLiteralWithoutIndexingForPathPseudoHeader [
 
 	| encoder bytes |

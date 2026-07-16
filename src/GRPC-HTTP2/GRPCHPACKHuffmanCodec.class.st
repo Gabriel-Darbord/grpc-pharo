@@ -128,11 +128,11 @@ GRPCHPACKHuffmanCodec >> encode: aByteArray [
 			bitCount := bitCount + length.
 			[ bitCount >= 8 ] whileTrue: [
 				bitCount := bitCount - 8.
-				stream nextPut: (current bitShift: bitCount negated) bitAnd: 16rFF ] ].
+				stream nextPut: ((current bitShift: bitCount negated) bitAnd: 16rFF) ] ].
 		bitCount > 0 ifTrue: [
 			current := current bitShift: 8 - bitCount.
 			current := current bitOr: (16rFF bitShift: bitCount negated).
-			stream nextPut: current bitAnd: 16rFF ] ]
+			stream nextPut: (current bitAnd: 16rFF) ] ]
 ]
 
 { #category : 'encoding' }

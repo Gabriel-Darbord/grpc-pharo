@@ -87,7 +87,7 @@ GRPCStatus class >> fromTrailers: aGRPCMetadata [
 	parsedCode := self parseCodeString: codeString.
 	^ self
 		code: parsedCode
-		message: (messageText ifNil: [ nil ] ifNotNil: [ self decodePercentEncoded: messageText ])
+		message: (messageText ifNotNil: [ self decodePercentEncoded: messageText ])
 		details: details
 ]
 

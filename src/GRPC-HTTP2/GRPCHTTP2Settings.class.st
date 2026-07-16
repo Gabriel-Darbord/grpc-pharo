@@ -23,6 +23,12 @@ GRPCHTTP2Settings >> at: anInteger ifAbsent: aBlock [
 ]
 
 { #category : 'accessing' }
+GRPCHTTP2Settings >> at: anInteger ifPresent: aBlock [
+
+	entries at: anInteger ifPresent: aBlock
+]
+
+{ #category : 'accessing' }
 GRPCHTTP2Settings >> at: anInteger put: aValue [
 
 	entries at: anInteger put: aValue

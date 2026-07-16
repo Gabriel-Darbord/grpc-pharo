@@ -34,9 +34,9 @@ GRPCHTTP2Connection >> acknowledgeServerSettings [
 { #category : 'private' }
 GRPCHTTP2Connection >> applyPeerSettings: aGRPCHTTP2Settings [
 
-	(aGRPCHTTP2Settings at: 1 ifAbsent: [ nil ]) ifNotNil: [ :size |
+	aGRPCHTTP2Settings at: 1 ifPresent: [ :size |
 		frameWriter headerTableSizeSetting: size ].
-	(aGRPCHTTP2Settings at: 5 ifAbsent: [ nil ]) ifNotNil: [ :size |
+	aGRPCHTTP2Settings at: 5 ifPresent: [ :size |
 		frameWriter maxFrameSize: size ]
 ]
 
