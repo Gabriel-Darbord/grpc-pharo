@@ -35,13 +35,6 @@ GRPCHTTP2TransportTest >> executeRequest: aGRPCRequest againstServerBytes: serve
 		value: mockStream
 ]
 
-{ #category : 'initialization' }
-GRPCHTTP2TransportTest >> setUp [
-
-	super setUp.
-	endpoint := GRPCEndpoint scheme: 'http' host: 'collector.local' port: 4317
-]
-
 { #category : 'helpers' }
 GRPCHTTP2TransportTest >> serverBytesWithFrames: aBlock [
 
@@ -54,6 +47,46 @@ GRPCHTTP2TransportTest >> serverBytesWithFrames: aBlock [
 					settings: (GRPCHTTP2Settings withAssociation: 5 -> 32768))
 			on: stream.
 		aBlock value: writer value: stream ]
+]
+
+{ #category : 'initialization' }
+GRPCHTTP2TransportTest >> setUp [
+
+	super setUp.
+	endpoint := GRPCEndpoint scheme: 'http' host: 'collector.local' port: 4317
+]
+
+{ #category : 'tests' }
+GRPCHTTP2TransportTest >> testAllowsGracefulGoAwayWhileActiveStreamStillCompletes [
+
+	| request serverBytes |
+	request := GRPCRequest
+		           service: 'opentelemetry.proto.collector.trace.v1.TraceService'
+		           method: 'Export'
+		           payload: 'trace-payload' asByteArray.
+	serverBytes := self serverBytesWithFrames: [ :writer :stream |
+			               writer
+				               writeFrame: (GRPCHTTP2HeadersFrame
+						                streamId: 1
+						                headers: {
+								                (':status' -> '200').
+								                ('content-type' -> 'application/grpc+proto') }
+						                endStream: false)
+				               on: stream.
+			               writer
+				               writeFrame: (GRPCHTTP2DataFrame
+						                streamId: 1
+						                payload: (GRPCMessageFramer frameMessage: 'trace-response' asByteArray compressed: false)
+						                endStream: false)
+				               on: stream.
+			               writer writeFrame: (GRPCHTTP2GoAwayFrame lastStreamId: 1 errorCode: 0 debugData: #[  ]) on: stream.
+			               writer
+				               writeFrame: (GRPCHTTP2HeadersFrame streamId: 1 headers: { ('grpc-status' -> '0') } endStream: true)
+				               on: stream ].
+	self executeRequest: request againstServerBytes: serverBytes streamDo: [ :response :mockStream |
+			self assert: response status isOk.
+			self assert: response payload equals: 'trace-response' asByteArray.
+			self assert: mockStream closed ]
 ]
 
 { #category : 'tests' }
@@ -189,6 +222,21 @@ GRPCHTTP2TransportTest >> testRejectsCompressedRequests [
 					(requestHeadersFrame headers anySatisfy: [ :each |
 						each = ('grpc-encoding' -> 'gzip') ]).
 			self assert: requestDataFrame payload equals: request framedPayload ]
+]
+
+{ #category : 'tests' }
+GRPCHTTP2TransportTest >> testRejectsGracefulGoAwayWhenItDoesNotCoverActiveStream [
+
+	| request serverBytes |
+	request := GRPCRequest
+		           service: 'opentelemetry.proto.collector.trace.v1.TraceService'
+		           method: 'Export'
+		           payload: 'trace-payload' asByteArray.
+	serverBytes := self serverBytesWithFrames: [ :writer :stream |
+		               writer writeFrame: (GRPCHTTP2GoAwayFrame lastStreamId: 0 errorCode: 0 debugData: #[  ]) on: stream ].
+	self
+		should: [ self executeRequest: request againstServerBytes: serverBytes streamDo: [ :response :mockStream | self fail ] ]
+		raise: GRPCTransportError
 ]
 
 { #category : 'tests' }

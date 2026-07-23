@@ -1,22 +1,15 @@
 Class {
 	#name : 'GRPCHPACKHuffmanCodec',
 	#superclass : 'Object',
-	#classVars : [
-		'Default'
-	],
 	#instVars : [
 		'root'
+	],
+	#classVars : [
+		'Default'
 	],
 	#category : 'GRPC-HTTP2',
 	#package : 'GRPC-HTTP2'
 }
-
-{ #category : 'instance creation' }
-GRPCHPACKHuffmanCodec class >> default [
-
-	Default := self new.
-	^ Default
-]
 
 { #category : 'private' }
 GRPCHPACKHuffmanCodec class >> codeLengths [
@@ -53,6 +46,13 @@ GRPCHPACKHuffmanCodec class >> codes [
 		16r1FFFDD 16rFFFE9 16r3FFFDB 16r3FFFDC 16r7FFFE8 16r7FFFE9 16r1FFFDE 16r7FFFEA 16r3FFFDD 16r3FFFDE 16rFFFFF0 16r1FFFDF 16r3FFFDF 16r7FFFEB 16r7FFFEC 16r1FFFE0 16r1FFFE1 16r3FFFE0 16r1FFFE2 16r7FFFED 16r3FFFE1 16r7FFFEE 16r7FFFEF 16rFFFEA 16r3FFFE2 16r3FFFE3 16r3FFFE4 16r7FFFF0 16r3FFFE5 16r3FFFE6 16r7FFFF1 16r3FFFFE0 16r3FFFFE1 16rFFFEB 16r7FFF1 16r3FFFE7
 		16r7FFFF2 16r3FFFE8 16r1FFFFEC 16r3FFFFE2 16r3FFFFE3 16r3FFFFE4 16r7FFFFDE 16r7FFFFDF 16r3FFFFE5 16rFFFFF1 16r1FFFFED 16r7FFF2 16r1FFFE3 16r3FFFFE6 16r7FFFFE0 16r7FFFFE1 16r3FFFFE7 16r7FFFFE2 16rFFFFF2 16r1FFFE4 16r1FFFE5 16r3FFFFE8 16r3FFFFE9 16rFFFFFFD 16r7FFFFE3 16r7FFFFE4 16r7FFFFE5 16rFFFEC 16rFFFFF3 16rFFFED 16r1FFFE6 16r3FFFE9 16r1FFFE7 16r1FFFE8 16r7FFFF3 16r3FFFEA
 		16r3FFFEB 16r1FFFFEE 16r1FFFFEF 16rFFFFF4 16rFFFFF5 16r3FFFFEA 16r7FFFF4 16r3FFFFEB 16r7FFFFE6 16r3FFFFEC 16r3FFFFED 16r7FFFFE7 16r7FFFFE8 16r7FFFFE9 16r7FFFFEA 16r7FFFFEB 16rFFFFFFE 16r7FFFFEC 16r7FFFFED 16r7FFFFEE 16r7FFFFEF 16r7FFFFF0 16r3FFFFEE )
+]
+
+{ #category : 'instance creation' }
+GRPCHPACKHuffmanCodec class >> default [
+
+	Default := self new.
+	^ Default
 ]
 
 { #category : 'private' }
@@ -118,21 +118,21 @@ GRPCHPACKHuffmanCodec >> encode: aByteArray [
 
 	| current bitCount |
 	^ ByteArray streamContents: [ :stream |
-		current := 0.
-		bitCount := 0.
-		aByteArray do: [ :eachByte |
-			| code length |
-			code := self class codes at: eachByte + 1.
-			length := self class codeLengths at: eachByte + 1.
-			current := (current bitShift: length) bitOr: code.
-			bitCount := bitCount + length.
-			[ bitCount >= 8 ] whileTrue: [
-				bitCount := bitCount - 8.
-				stream nextPut: ((current bitShift: bitCount negated) bitAnd: 16rFF) ] ].
-		bitCount > 0 ifTrue: [
-			current := current bitShift: 8 - bitCount.
-			current := current bitOr: (16rFF bitShift: bitCount negated).
-			stream nextPut: (current bitAnd: 16rFF) ] ]
+			  current := 0.
+			  bitCount := 0.
+			  aByteArray do: [ :eachByte |
+					  | code length |
+					  code := self class codes at: eachByte + 1.
+					  length := self class codeLengths at: eachByte + 1.
+					  current := (current bitShift: length) bitOr: code.
+					  bitCount := bitCount + length.
+					  [ bitCount >= 8 ] whileTrue: [
+							  bitCount := bitCount - 8.
+							  stream nextPut: ((current bitShift: bitCount negated) bitAnd: 16rFF) ] ].
+			  bitCount > 0 ifTrue: [
+					  current := current bitShift: 8 - bitCount.
+					  current := current bitOr: (16rFF bitShift: bitCount negated).
+					  stream nextPut: (current bitAnd: 16rFF) ] ]
 ]
 
 { #category : 'encoding' }

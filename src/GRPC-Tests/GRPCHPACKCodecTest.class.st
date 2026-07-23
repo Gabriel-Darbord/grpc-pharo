@@ -27,26 +27,6 @@ GRPCHPACKCodecTest >> testDecoderReadsLiteralHeaderFieldWithIndexing [
 ]
 
 { #category : 'tests' }
-GRPCHPACKCodecTest >> testEncoderWritesHuffmanPayloadForKnownExample [
-
-	| bytes codec |
-	codec := GRPCHPACKHuffmanCodec new.
-	bytes := codec encode: 'www.example.com' asByteArray.
-	self
-		assert: bytes
-		equals: #[ 16rF1 16rE3 16rC2 16rE5 16rF2 16r3A 16r6B 16rA0 16rAB 16r90 16rF4 16rFF ]
-]
-
-{ #category : 'tests' }
-GRPCHPACKCodecTest >> testEncoderWritesLiteralWithoutIndexingForPathPseudoHeader [
-
-	| encoder bytes |
-	encoder := GRPCHPACKEncoder new.
-	bytes := encoder encodeHeaderBlock: { ':path' -> '/sample/path' }.
-	self assert: bytes equals: #[ 16r04 16r0C 47 115 97 109 112 108 101 47 112 97 116 104 ]
-]
-
-{ #category : 'tests' }
 GRPCHPACKCodecTest >> testEncoderWriterRoundTripsDynamicIndexedHeader [
 
 	| decoder encoder first second |
@@ -58,4 +38,22 @@ GRPCHPACKCodecTest >> testEncoderWriterRoundTripsDynamicIndexedHeader [
 		assert: (decoder decodeHeaderBlock: first)
 		equals: { 'custom-key' -> 'custom-header' }.
 	self assert: second equals: #[ 16rBE ]
+]
+
+{ #category : 'tests' }
+GRPCHPACKCodecTest >> testEncoderWritesHuffmanPayloadForKnownExample [
+
+	| codec bytes |
+	codec := GRPCHPACKHuffmanCodec new.
+	bytes := codec encode: 'www.example.com' asByteArray.
+	self assert: bytes equals: #[ 16rF1 16rE3 16rC2 16rE5 16rF2 16r3A 16r6B 16rA0 16rAB 16r90 16rF4 16rFF ]
+]
+
+{ #category : 'tests' }
+GRPCHPACKCodecTest >> testEncoderWritesLiteralWithoutIndexingForPathPseudoHeader [
+
+	| encoder bytes |
+	encoder := GRPCHPACKEncoder new.
+	bytes := encoder encodeHeaderBlock: { ':path' -> '/sample/path' }.
+	self assert: bytes equals: #[ 16r04 16r0C 47 115 97 109 112 108 101 47 112 97 116 104 ]
 ]

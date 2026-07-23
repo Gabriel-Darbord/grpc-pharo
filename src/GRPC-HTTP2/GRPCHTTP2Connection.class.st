@@ -23,6 +23,19 @@ GRPCHTTP2Connection class >> endpoint: aGRPCEndpoint stream: aStream [
 ]
 
 { #category : 'private' }
+GRPCHTTP2Connection >> acknowledgePing: aGRPCHTTP2PingFrame [
+
+	frameWriter
+		writeFrame:
+			(GRPCHTTP2PingFrame
+				ack: true
+				payload1: aGRPCHTTP2PingFrame payload1
+				payload2: aGRPCHTTP2PingFrame payload2)
+		on: stream.
+	stream flush
+]
+
+{ #category : 'private' }
 GRPCHTTP2Connection >> acknowledgeServerSettings [
 
 	frameWriter
@@ -34,16 +47,41 @@ GRPCHTTP2Connection >> acknowledgeServerSettings [
 { #category : 'private' }
 GRPCHTTP2Connection >> applyPeerSettings: aGRPCHTTP2Settings [
 
-	aGRPCHTTP2Settings at: 1 ifPresent: [ :size |
-		frameWriter headerTableSizeSetting: size ].
-	aGRPCHTTP2Settings at: 5 ifPresent: [ :size |
-		frameWriter maxFrameSize: size ]
+	aGRPCHTTP2Settings at: 1 ifPresent: [ :size | frameWriter headerTableSizeSetting: size ].
+	aGRPCHTTP2Settings at: 5 ifPresent: [ :size | frameWriter maxFrameSize: size ]
+]
+
+{ #category : 'private' }
+GRPCHTTP2Connection >> awaitServerSettings [
+
+	| frame |
+	[
+		frame := self readNextFrame.
+		frame ifNil: [
+			GRPCTransportError
+				signal: 'HTTP/2 connection closed before server settings were received' ].
+		frame streamId = 0 ifFalse: [
+			GRPCTransportError
+				signal: 'Expected server SETTINGS before any stream-level frames' ].
+		frame class = GRPCHTTP2SettingsFrame ifTrue: [
+			frame acknowledgment
+				ifFalse: [
+					self applyPeerSettings: frame settings.
+					self acknowledgeServerSettings.
+					^ self ] ].
+		self handleConnectionFrame: frame ] repeat
 ]
 
 { #category : 'initialization' }
 GRPCHTTP2Connection >> close [
 
 	stream ifNotNil: [ stream close ]
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2Connection >> endpoint: aGRPCEndpoint [
+
+	endpoint := aGRPCEndpoint
 ]
 
 { #category : 'private' }
@@ -54,12 +92,6 @@ GRPCHTTP2Connection >> ensureStarted [
 	self writeInitialSettings.
 	self awaitServerSettings.
 	started := true
-]
-
-{ #category : 'accessing' }
-GRPCHTTP2Connection >> endpoint: aGRPCEndpoint [
-
-	endpoint := aGRPCEndpoint
 ]
 
 { #category : 'executing' }
@@ -114,6 +146,12 @@ GRPCHTTP2Connection >> initialize [
 ]
 
 { #category : 'private' }
+GRPCHTTP2Connection >> isGracefulGoAway: aGRPCHTTP2GoAwayFrame forActiveStreamId: streamId [
+
+	^ aGRPCHTTP2GoAwayFrame errorCode = 0 and: [ aGRPCHTTP2GoAwayFrame lastStreamId >= streamId ]
+]
+
+{ #category : 'private' }
 GRPCHTTP2Connection >> nextClientStreamId [
 
 	| streamId |
@@ -134,28 +172,20 @@ GRPCHTTP2Connection >> readUnaryResponseForStreamId: streamId [
 	| accumulator frame |
 	accumulator := GRPCHTTP2ResponseAccumulator new.
 	[ accumulator isComplete ] whileFalse: [
-		frame := self readNextFrame.
-		frame ifNil: [
-			GRPCTransportError
-				signal: 'HTTP/2 connection closed before the gRPC response completed' ].
-		frame streamId = 0
-			ifTrue: [ self handleConnectionFrame: frame ]
-			ifFalse: [
-				frame streamId = streamId ifFalse: [
-					GRPCTransportError
-						signal:
-						'Unexpected HTTP/2 frame for stream ',
-						frame streamId printString,
-						' while waiting for stream ',
-						streamId printString ].
-				frame class = GRPCHTTP2RstStreamFrame ifTrue: [
-					GRPCTransportError
-						signal:
-						'Received RST_STREAM for stream ',
-						streamId printString,
-						' with error code ',
-						frame errorCode printString ].
-				accumulator consume: frame ] ].
+			frame := self readNextFrame.
+			frame ifNil: [ GRPCTransportError signal: 'HTTP/2 connection closed before the gRPC response completed' ].
+			frame streamId = 0
+				ifTrue: [
+						(frame class = GRPCHTTP2GoAwayFrame and: [ self isGracefulGoAway: frame forActiveStreamId: streamId ]) ifFalse: [
+							self handleConnectionFrame: frame ] ]
+				ifFalse: [
+						frame streamId = streamId ifFalse: [
+								GRPCTransportError signal:
+									'Unexpected HTTP/2 frame for stream ' , frame streamId printString , ' while waiting for stream ' , streamId printString ].
+						frame class = GRPCHTTP2RstStreamFrame ifTrue: [
+								GRPCTransportError signal:
+									'Received RST_STREAM for stream ' , streamId printString , ' with error code ' , frame errorCode printString ].
+						accumulator consume: frame ] ].
 	^ accumulator response
 ]
 
@@ -205,38 +235,4 @@ GRPCHTTP2Connection >> writeRequest: aGRPCRequest streamId: streamId defaultMeta
 	frameWriter writeFrame: headersFrame on: stream.
 	frameWriter writeFrame: dataFrame on: stream.
 	stream flush
-]
-
-{ #category : 'private' }
-GRPCHTTP2Connection >> acknowledgePing: aGRPCHTTP2PingFrame [
-
-	frameWriter
-		writeFrame:
-			(GRPCHTTP2PingFrame
-				ack: true
-				payload1: aGRPCHTTP2PingFrame payload1
-				payload2: aGRPCHTTP2PingFrame payload2)
-		on: stream.
-	stream flush
-]
-
-{ #category : 'private' }
-GRPCHTTP2Connection >> awaitServerSettings [
-
-	| frame |
-	[
-		frame := self readNextFrame.
-		frame ifNil: [
-			GRPCTransportError
-				signal: 'HTTP/2 connection closed before server settings were received' ].
-		frame streamId = 0 ifFalse: [
-			GRPCTransportError
-				signal: 'Expected server SETTINGS before any stream-level frames' ].
-		frame class = GRPCHTTP2SettingsFrame ifTrue: [
-			frame acknowledgment
-				ifFalse: [
-					self applyPeerSettings: frame settings.
-					self acknowledgeServerSettings.
-					^ self ] ].
-		self handleConnectionFrame: frame ] repeat
 ]

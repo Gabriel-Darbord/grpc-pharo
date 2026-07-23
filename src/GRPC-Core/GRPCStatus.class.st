@@ -72,23 +72,12 @@ GRPCStatus class >> fromTrailers: aGRPCMetadata [
 
 	| codeString details messageText parsedCode |
 	codeString := aGRPCMetadata
-		valueAt: 'grpc-status'
-		ifAbsent: [
-			^ self
-				code: 2
-				message: 'Missing grpc-status trailer'
-				details: nil ].
-	messageText := aGRPCMetadata
-		valueAt: 'grpc-message'
-		ifAbsent: [ nil ].
-	details := aGRPCMetadata
-		valueAt: 'grpc-status-details-bin'
-		ifAbsent: [ nil ].
+		              valueAt: 'grpc-status'
+		              ifAbsent: [ ^ self code: 2 message: 'Missing grpc-status trailer' details: nil ].
+	messageText := aGRPCMetadata valueAt: 'grpc-message' ifAbsent: [ nil ].
+	details := aGRPCMetadata valueAt: 'grpc-status-details-bin' ifAbsent: [ nil ].
 	parsedCode := self parseCodeString: codeString.
-	^ self
-		code: parsedCode
-		message: (messageText ifNotNil: [ self decodePercentEncoded: messageText ])
-		details: details
+	^ self code: parsedCode message: (messageText ifNotNil: [ self decodePercentEncoded: messageText ]) details: details
 ]
 
 { #category : 'private' }
@@ -115,17 +104,17 @@ GRPCStatus class >> httpStatusToGRPCCode: anInteger [
 ]
 
 { #category : 'testing' }
-GRPCStatus class >> isHexDigit: firstCharacter and: secondCharacter [
-
-	^ (self isHexDigit: firstCharacter) and: [ self isHexDigit: secondCharacter ]
-]
-
-{ #category : 'testing' }
 GRPCStatus class >> isHexDigit: aCharacter [
 
 	^ (aCharacter between: $0 and: $9)
 		or: [ (aCharacter between: $A and: $F)
 			or: [ aCharacter between: $a and: $f ] ]
+]
+
+{ #category : 'testing' }
+GRPCStatus class >> isHexDigit: firstCharacter and: secondCharacter [
+
+	^ (self isHexDigit: firstCharacter) and: [ self isHexDigit: secondCharacter ]
 ]
 
 { #category : 'instance creation' }
