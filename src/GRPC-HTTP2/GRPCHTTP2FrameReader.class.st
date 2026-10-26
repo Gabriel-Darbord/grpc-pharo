@@ -2,7 +2,8 @@ Class {
 	#name : 'GRPCHTTP2FrameReader',
 	#superclass : 'Object',
 	#instVars : [
-		'hpackDecoder'
+		'hpackDecoder',
+		'remainingDataSize'
 	],
 	#category : 'GRPC-HTTP2',
 	#package : 'GRPC-HTTP2'
@@ -55,6 +56,9 @@ GRPCHTTP2FrameReader >> readControlFrameType: type length: length flags: flags s
 GRPCHTTP2FrameReader >> readDataFrameLength: length flags: flags streamId: streamId from: aReadStream [
 
 	| payload |
+	remainingDataSize ifNotNil: [
+		length > remainingDataSize ifTrue: [ GRPCMessageTooLarge signal: 'gRPC response exceeds its maximum message size' ].
+		remainingDataSize := remainingDataSize - length ].
 	payload := aReadStream next: length.
 	payload size = length ifFalse: [
 		GRPCProtocolError signal: 'Truncated DATA frame payload' ].
@@ -199,4 +203,10 @@ GRPCHTTP2FrameReader >> readUInt32From: aReadStream [
 		bitOr: (bytes second bitShift: 16))
 		bitOr: (bytes third bitShift: 8))
 		bitOr: bytes fourth
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2FrameReader >> maximumDataSize: anInteger [
+
+	remainingDataSize := anInteger
 ]

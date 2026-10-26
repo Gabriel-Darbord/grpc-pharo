@@ -105,6 +105,8 @@ GRPCHTTP2Connection >> executeUnaryRequest: aGRPCRequest defaultMetadata: aGRPCM
 		streamId: streamId
 		defaultMetadata: aGRPCMetadata
 		userAgent: aStringOrNil.
+	"Unary responses contain one five-byte message envelope."
+	frameReader maximumDataSize: (aGRPCRequest maxResponseSize ifNotNil: [ :limit | limit + 5 ]).
 	response := self readUnaryResponseForStreamId: streamId.
 	self validateResponseFrames: response.
 	^ response

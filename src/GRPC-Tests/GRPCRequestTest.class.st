@@ -40,6 +40,22 @@ GRPCRequestTest >> testBuildsHeadersWithPseudoHeadersTimeoutAndMetadata [
 ]
 
 { #category : 'tests' }
+GRPCRequestTest >> testResponseLimitsAreOptInAndValidated [
+
+	| request |
+	request := GRPCRequest service: 'test.Service' method: 'Call' payload: #[].
+	self assert: request maxResponseSize isNil.
+	request maxResponseSize: 0.
+	self assert: request maxResponseSize equals: 0.
+	request maxResponseSize: 2.
+	self assert: request maxResponseSize equals: 2.
+	request maxResponseSize: nil.
+	self assert: request maxResponseSize isNil.
+	#(-1 1.5 '2') do: [ :invalid |
+		self should: [ request maxResponseSize: invalid ] raise: Error ]
+]
+
+{ #category : 'tests' }
 GRPCRequestTest >> testTimeoutFormattingMatchesGrpcRules [
 
 	| cases |

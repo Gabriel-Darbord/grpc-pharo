@@ -83,3 +83,34 @@ GRPCHTTP2FrameCodecTest >> testWritesClientConnectionPreface [
 		assert: bytes
 		equals: 'PRI * HTTP/2.0', String crlf, String crlf, 'SM', String crlf, String crlf asByteArray
 ]
+
+{ #category : 'tests' }
+GRPCHTTP2FrameCodecTest >> testDataLimitAccumulatesAcrossFramesAndAllowsExactBoundary [
+
+	| bytes reader stream |
+	bytes := ByteArray streamContents: [ :output |
+		GRPCHTTP2FrameWriter new
+			writeFrame: (GRPCHTTP2DataFrame streamId: 1 payload: #[1 2] endStream: false) on: output;
+			writeFrame: (GRPCHTTP2DataFrame streamId: 1 payload: #[3] endStream: true) on: output ].
+	reader := GRPCHTTP2FrameReader new maximumDataSize: 3.
+	stream := bytes readStream.
+	self assert: (reader readNextFrameFrom: stream) payload equals: #[1 2].
+	self assert: (reader readNextFrameFrom: stream) payload equals: #[3].
+	reader maximumDataSize: 2.
+	stream reset.
+	reader readNextFrameFrom: stream.
+	self should: [ reader readNextFrameFrom: stream ] raise: GRPCMessageTooLarge.
+	self assert: stream position equals: 20
+]
+
+{ #category : 'tests' }
+GRPCHTTP2FrameCodecTest >> testRejectsOversizedDataBeforeReadingPayload [
+
+	| bytes reader stream |
+	bytes := ByteArray streamContents: [ :output |
+		GRPCHTTP2FrameWriter new writeFrame: (GRPCHTTP2DataFrame streamId: 1 payload: #[1 2 3] endStream: true) on: output ].
+	reader := GRPCHTTP2FrameReader new maximumDataSize: 2.
+	stream := bytes readStream.
+	self should: [ reader readNextFrameFrom: stream ] raise: GRPCMessageTooLarge.
+	self assert: stream position equals: 9
+]

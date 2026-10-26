@@ -42,10 +42,14 @@ Not supported yet:
 
 ## Loading
 
+Supports Pharo 12–15. Releases use semantic versioning; pin an exact release
+tag for reproducible dependency loads. See [VERSIONING.md](VERSIONING.md) and
+the [changelog](CHANGELOG.md).
+
 ```smalltalk
 Metacello new
   baseline: 'GRPC';
-  repository: 'github://Gabriel-Darbord/grpc-pharo:main/src';
+  repository: 'github://Gabriel-Darbord/grpc-pharo:v0.1.0/src';
   load.
 ```
 
@@ -54,7 +58,7 @@ To load tests too:
 ```smalltalk
 Metacello new
   baseline: 'GRPC';
-  repository: 'github://Gabriel-Darbord/grpc-pharo:main/src';
+  repository: 'github://Gabriel-Darbord/grpc-pharo:v0.1.0/src';
   load: 'all'.
 ```
 
@@ -73,3 +77,14 @@ channel := GRPCChannel
 response := channel executeUnaryRequest: request.
 response status isOk.
 ```
+
+## Response size limit
+
+`GRPCRequest>>maxResponseSize:` sets the maximum unary response message size in
+bytes. It defaults to `nil`, preserving unlimited responses for existing callers;
+OTLP callers explicitly configure their 4 MiB default. The five-byte gRPC message envelope is excluded from that
+limit. The HTTP/2 reader checks the remaining DATA budget across frames before
+reading each payload. An oversized response signals `GRPCMessageTooLarge`, and
+the transport closes its stream. Callers should treat this as non-retryable.
+
+Compressed responses remain unsupported.

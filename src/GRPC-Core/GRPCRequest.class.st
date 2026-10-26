@@ -10,7 +10,8 @@ Class {
 		'messageEncoding',
 		'acceptedMessageEncodings',
 		'contentType',
-		'userAgent'
+		'userAgent',
+		'maxResponseSize'
 	],
 	#category : 'GRPC-Core',
 	#package : 'GRPC-Core'
@@ -136,6 +137,21 @@ GRPCRequest >> initialize [
 ]
 
 { #category : 'accessing' }
+GRPCRequest >> maxResponseSize [
+
+	^ maxResponseSize
+]
+
+{ #category : 'accessing' }
+GRPCRequest >> maxResponseSize: anInteger [
+
+	anInteger ifNotNil: [
+		(anInteger isInteger and: [ anInteger >= 0 ]) ifFalse: [
+			Error signal: 'Maximum gRPC response size must be a non-negative integer or nil' ] ].
+	maxResponseSize := anInteger
+]
+
+{ #category : 'accessing' }
 GRPCRequest >> messageEncoding [
 
 	^ messageEncoding
@@ -220,13 +236,6 @@ GRPCRequest >> timeoutNanos: anIntegerOrNil [
 	timeoutNanos := anIntegerOrNil
 ]
 
-{ #category : 'testing' }
-GRPCRequest >> usesMessageCompression [
-
-	^ self messageEncoding notNil
-		and: [ (#( 'identity' 'none' ) includes: self messageEncoding) not ]
-]
-
 { #category : 'accessing' }
 GRPCRequest >> userAgent [
 
@@ -237,4 +246,11 @@ GRPCRequest >> userAgent [
 GRPCRequest >> userAgent: aStringOrNil [
 
 	userAgent := aStringOrNil
+]
+
+{ #category : 'testing' }
+GRPCRequest >> usesMessageCompression [
+
+	^ self messageEncoding notNil
+		and: [ (#( 'identity' 'none' ) includes: self messageEncoding) not ]
 ]

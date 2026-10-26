@@ -90,6 +90,24 @@ GRPCHTTP2TransportTest >> testAllowsGracefulGoAwayWhileActiveStreamStillComplete
 ]
 
 { #category : 'tests' }
+GRPCHTTP2TransportTest >> testEnforcesConfiguredResponseLimitAndClosesStream [
+
+	| channel mockStream request serverBytes transport |
+	request := GRPCRequest service: 'test.Service' method: 'Call' payload: #[].
+	self assert: request maxResponseSize isNil.
+	request maxResponseSize: 2.
+	serverBytes := self serverBytesWithFrames: [ :writer :stream |
+		writer
+			writeFrame: (GRPCHTTP2HeadersFrame streamId: 1 headers: { ':status' -> '200'. 'content-type' -> 'application/grpc+proto' } endStream: false) on: stream;
+			writeFrame: (GRPCHTTP2DataFrame streamId: 1 payload: (GRPCMessageFramer frameMessage: #[1 2 3] compressed: false) endStream: true) on: stream ].
+	mockStream := GRPCHTTP2MockStream readingBytes: serverBytes.
+	transport := GRPCHTTP2Transport new streamFactory: [ :ignored | mockStream ].
+	channel := GRPCChannel endpoint: endpoint transport: transport.
+	self should: [ channel executeUnaryRequest: request ] raise: GRPCMessageTooLarge.
+	self assert: mockStream closed
+]
+
+{ #category : 'tests' }
 GRPCHTTP2TransportTest >> testExecutesUnaryRequestAndParsesResponse [
 
 	| request serverBytes |
