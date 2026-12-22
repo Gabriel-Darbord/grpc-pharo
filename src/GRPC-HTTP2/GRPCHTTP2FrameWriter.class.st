@@ -1,3 +1,12 @@
+"
+I write HTTP/2 frames on a binary stream, and encode their headers. One of me serves one connection, since the headers refer to those before them.
+
+	writer := GRPCHTTP2FrameWriter new.
+	bytes := ByteArray streamContents: [ :stream |
+		         writer
+			         writeClientConnectionPrefaceOn: stream;
+			         writeFrame: GRPCHTTP2SettingsFrame acknowledgment on: stream ]
+"
 Class {
 	#name : 'GRPCHTTP2FrameWriter',
 	#superclass : 'Object',

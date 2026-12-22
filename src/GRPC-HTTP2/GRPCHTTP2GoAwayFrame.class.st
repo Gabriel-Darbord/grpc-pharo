@@ -1,3 +1,9 @@
+"
+I say that the server takes no new call on this connection. It still answers the calls up to my last stream id, unless I give an error.
+
+	frame := GRPCHTTP2GoAwayFrame lastStreamId: 1 errorCode: 0 debugData: #[ ].
+	frame isGraceful
+"
 Class {
 	#name : 'GRPCHTTP2GoAwayFrame',
 	#superclass : 'GRPCHTTP2Frame',
@@ -61,4 +67,44 @@ GRPCHTTP2GoAwayFrame >> lastStreamId: anInteger [
 GRPCHTTP2GoAwayFrame >> writeOn: aWriteStream using: aGRPCHTTP2FrameWriter [
 
 	aGRPCHTTP2FrameWriter writeGoAwayFrame: self on: aWriteStream
+]
+
+{ #category : 'dispatching' }
+GRPCHTTP2GoAwayFrame >> receivedBy: aGRPCHTTP2Connection [
+
+	aGRPCHTTP2Connection receiveGoAway: self
+]
+
+{ #category : 'printing' }
+GRPCHTTP2GoAwayFrame >> description [
+	"What I say, for the message of an error"
+
+	^ String streamContents: [ :stream |
+		  stream
+			  nextPutAll: 'GOAWAY with ';
+			  nextPutAll: (GRPCHTTP2ErrorCode describe: errorCode).
+		  debugData isEmptyOrNil ifFalse: [
+			  stream
+				  nextPutAll: ' and the text "';
+				  nextPutAll: ([ debugData utf8Decoded ] on: Error do: [ debugData asString ]);
+				  nextPut: $" ] ]
+]
+
+{ #category : 'testing' }
+GRPCHTTP2GoAwayFrame >> isGoAway [
+
+	^ true
+]
+
+{ #category : 'testing' }
+GRPCHTTP2GoAwayFrame >> isGraceful [
+	"Whether the server only stops, without an error"
+
+	^ errorCode = 0
+]
+
+{ #category : 'testing' }
+GRPCHTTP2GoAwayFrame >> isServerPreface [
+
+	^ true
 ]

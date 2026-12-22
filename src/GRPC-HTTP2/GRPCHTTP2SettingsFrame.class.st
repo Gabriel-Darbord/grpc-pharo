@@ -1,3 +1,9 @@
+"
+I tell the other side what it must respect, or acknowledge that I was told.
+
+	GRPCHTTP2SettingsFrame settings: (GRPCHTTP2Settings withAssociation: 4 -> 65535).
+	GRPCHTTP2SettingsFrame acknowledgment
+"
 Class {
 	#name : 'GRPCHTTP2SettingsFrame',
 	#superclass : 'GRPCHTTP2Frame',
@@ -57,4 +63,16 @@ GRPCHTTP2SettingsFrame >> settings: aGRPCHTTP2Settings [
 GRPCHTTP2SettingsFrame >> writeOn: aWriteStream using: aGRPCHTTP2FrameWriter [
 
 	aGRPCHTTP2FrameWriter writeSettingsFrame: self on: aWriteStream
+]
+
+{ #category : 'dispatching' }
+GRPCHTTP2SettingsFrame >> receivedBy: aGRPCHTTP2Connection [
+
+	aGRPCHTTP2Connection receiveSettings: self
+]
+
+{ #category : 'testing' }
+GRPCHTTP2SettingsFrame >> isServerPreface [
+
+	^ acknowledgment not
 ]

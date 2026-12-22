@@ -1,3 +1,14 @@
+"
+I build a GRPCResponse from the frames of one stream: headers, then data, then trailers. A server that has only an error to say sends the headers alone.
+
+	accumulator := GRPCHTTP2ResponseAccumulator new.
+	accumulator consumeHeadersFrame: (GRPCHTTP2HeadersFrame
+			 streamId: 1
+			 headers: { ':status' -> '200'. 'grpc-status' -> '5' }
+			 endStream: true).
+	accumulator isComplete. ""true""
+	accumulator response status codeName ""'NOT_FOUND'""
+"
 Class {
 	#name : 'GRPCHTTP2ResponseAccumulator',
 	#superclass : 'Object',
@@ -22,15 +33,16 @@ GRPCHTTP2ResponseAccumulator >> completeResponse [
 	complete := true
 ]
 
-{ #category : 'private' }
+{ #category : 'accumulating' }
 GRPCHTTP2ResponseAccumulator >> consumeDataFrame: aGRPCHTTP2DataFrame [
 
+	response httpStatus ifNil: [ GRPCProtocolError signal: 'The server sent DATA before the headers of its response' ].
 	payloadChunks add: aGRPCHTTP2DataFrame payload.
 	aGRPCHTTP2DataFrame endStream ifTrue: [
 		self completeResponse ]
 ]
 
-{ #category : 'private' }
+{ #category : 'accumulating' }
 GRPCHTTP2ResponseAccumulator >> consumeHeadersFrame: aGRPCHTTP2HeadersFrame [
 
 	| headers metadata |
@@ -48,25 +60,6 @@ GRPCHTTP2ResponseAccumulator >> consumeHeadersFrame: aGRPCHTTP2HeadersFrame [
 			response trailingMetadata: (self metadataFromHeaders: headers) ].
 	aGRPCHTTP2HeadersFrame endStream ifTrue: [
 		self completeResponse ]
-]
-
-{ #category : 'private' }
-GRPCHTTP2ResponseAccumulator >> consumeUnexpectedFrame: aGRPCHTTP2Frame [
-
-	GRPCProtocolError
-		signal:
-		'Unexpected HTTP/2 frame in gRPC response: ',
-		aGRPCHTTP2Frame class name
-]
-
-{ #category : 'accessing' }
-GRPCHTTP2ResponseAccumulator >> consume: aGRPCHTTP2Frame [
-
-	aGRPCHTTP2Frame class = GRPCHTTP2HeadersFrame ifTrue: [
-		^ self consumeHeadersFrame: aGRPCHTTP2Frame ].
-	aGRPCHTTP2Frame class = GRPCHTTP2DataFrame ifTrue: [
-		^ self consumeDataFrame: aGRPCHTTP2Frame ].
-	self consumeUnexpectedFrame: aGRPCHTTP2Frame
 ]
 
 { #category : 'private' }

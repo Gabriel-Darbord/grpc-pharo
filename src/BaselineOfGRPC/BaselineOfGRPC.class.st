@@ -1,3 +1,11 @@
+"
+I say how to load the library. The default group is what a program needs; the group all adds the tests.
+
+	Metacello new
+		baseline: 'GRPC';
+		repository: 'github://Gabriel-Darbord/grpc-pharo/src';
+		load: 'all'
+"
 Class {
 	#name : 'BaselineOfGRPC',
 	#superclass : 'BaselineOf',

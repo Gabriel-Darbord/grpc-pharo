@@ -1,3 +1,8 @@
+"
+I ask the other side for a sign of life, or give it with the same eight bytes.
+
+	GRPCHTTP2PingFrame ack: true payload1: 0 payload2: 42
+"
 Class {
 	#name : 'GRPCHTTP2PingFrame',
 	#superclass : 'GRPCHTTP2Frame',
@@ -61,4 +66,10 @@ GRPCHTTP2PingFrame >> payload2: anInteger [
 GRPCHTTP2PingFrame >> writeOn: aWriteStream using: aGRPCHTTP2FrameWriter [
 
 	aGRPCHTTP2FrameWriter writePingFrame: self on: aWriteStream
+]
+
+{ #category : 'dispatching' }
+GRPCHTTP2PingFrame >> receivedBy: aGRPCHTTP2Connection [
+
+	aGRPCHTTP2Connection receivePing: self
 ]

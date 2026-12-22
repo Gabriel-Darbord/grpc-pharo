@@ -1,3 +1,6 @@
+"
+I check the frames that are written and read, those of a careless server among them.
+"
 Class {
 	#name : 'GRPCHTTP2FrameCodecTest',
 	#superclass : 'TestCase',
@@ -113,4 +116,78 @@ GRPCHTTP2FrameCodecTest >> testRejectsOversizedDataBeforeReadingPayload [
 	stream := bytes readStream.
 	self should: [ reader readNextFrameFrom: stream ] raise: GRPCMessageTooLarge.
 	self assert: stream position equals: 9
+]
+
+{ #category : 'helpers' }
+GRPCHTTP2FrameCodecTest >> read: aByteArray [
+
+	^ GRPCHTTP2FrameReader new readNextFrameFrom: aByteArray readStream
+]
+
+{ #category : 'tests' }
+GRPCHTTP2FrameCodecTest >> testAnswersNilAtTheEnd [
+
+	self assert: (self read: #[ ]) isNil
+]
+
+{ #category : 'tests' }
+GRPCHTTP2FrameCodecTest >> testReadsPaddedData [
+	"Two bytes of padding, and the byte that says so, count for flow control but are no content."
+
+	| frame |
+	frame := self read: #[ 0 0 5 0 9 0 0 0 1 2 104 105 0 0 ].
+	self assert: frame payload equals: 'hi' asByteArray.
+	self assert: frame endStream.
+	self assert: frame flowControlledSize equals: 5
+]
+
+{ #category : 'tests' }
+GRPCHTTP2FrameCodecTest >> testReadsPaddedHeadersWithPriority [
+
+	| frame |
+	frame := self read: #[ 0 0 9 1 44 0 0 0 1 2 0 0 0 0 16 16r88 0 0 ].
+	self assert: frame headers equals: { (':status' -> '200') }
+]
+
+{ #category : 'tests' }
+GRPCHTTP2FrameCodecTest >> testRefusesFrameLargerThanAllowed [
+
+	self
+		should: [ self read: #[ 0 64 1 0 0 0 0 0 1 ] ]
+		raise: GRPCProtocolError
+		whoseDescriptionIncludes: 'FRAME_SIZE_ERROR'
+		description: 'The length comes before the payload, so nothing more is read'
+]
+
+{ #category : 'tests' }
+GRPCHTTP2FrameCodecTest >> testRefusesFramesAServerMayNotSend [
+	"PUSH_PROMISE, a CONTINUATION on its own, DATA on stream 0, SETTINGS on stream 1, and more padding than payload"
+
+	{
+		#[ 0 0 4 5 4 0 0 0 1 0 0 0 2 ].
+		#[ 0 0 0 9 4 0 0 0 1 ].
+		#[ 0 0 0 0 0 0 0 0 0 ].
+		#[ 0 0 0 4 0 0 0 0 1 ].
+		#[ 0 0 2 0 8 0 0 0 1 2 0 ].
+		#[ 0 0 2 1 12 0 0 0 1 2 0 ] } do: [ :each | self should: [ self read: each ] raise: GRPCProtocolError ]
+]
+
+{ #category : 'tests' }
+GRPCHTTP2FrameCodecTest >> testSaysWhenTheConnectionEndsInsideOfAFrame [
+
+	{
+		#[ 0 0 ].
+		#[ 0 0 4 3 0 0 0 0 1 0 ].
+		#[ 0 0 4 0 0 0 0 0 1 1 2 ] } do: [ :each | self should: [ self read: each ] raise: GRPCTransportError ]
+]
+
+{ #category : 'tests' }
+GRPCHTTP2FrameCodecTest >> testSkipsFramesOfAnUnknownType [
+	"PRIORITY, then a type that HTTP/2 does not have, then PING"
+
+	| frame |
+	frame := self read:
+		         #[ 0 0 5 2 0 0 0 0 1 0 0 0 0 1 ] , #[ 0 0 2 16rEE 0 0 0 0 0 7 7 ] , #[ 0 0 8 6 0 0 0 0 0 0 0 0 1 0 0 0 2 ].
+	self assert: frame class equals: GRPCHTTP2PingFrame.
+	self assert: frame payload2 equals: 2
 ]

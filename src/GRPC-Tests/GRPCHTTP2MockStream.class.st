@@ -1,3 +1,11 @@
+"
+I am a stream whose input is known from the start, and I keep what is written on me.
+
+	stream := GRPCHTTP2MockStream readingBytes: serverBytes.
+	transport streamFactory: [ :endpoint | stream ]
+
+GRPCHTTP2FakeServer answers what the client does, which I cannot.
+"
 Class {
 	#name : 'GRPCHTTP2MockStream',
 	#superclass : 'Object',
@@ -53,6 +61,13 @@ GRPCHTTP2MockStream >> initialize [
 	closed := false
 ]
 
+{ #category : 'testing' }
+GRPCHTTP2MockStream >> isDataAvailable [
+	"All I will ever read is here from the start. A client that knew would read the response before it sends the request."
+
+	^ false
+]
+
 { #category : 'stream in' }
 GRPCHTTP2MockStream >> next [
 
@@ -81,6 +96,12 @@ GRPCHTTP2MockStream >> nextPutAll: aCollection [
 GRPCHTTP2MockStream >> readingBytes: aByteArray [
 
 	readStream := aByteArray readStream
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2MockStream >> socket [
+
+	^ nil
 ]
 
 { #category : 'accessing' }

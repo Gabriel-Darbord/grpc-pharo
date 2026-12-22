@@ -1,3 +1,10 @@
+"
+I am the values of a SETTINGS frame, by their numbers in RFC 9113, 6.5.2. Those this library follows are 1, the size of the header table, 4, the initial window of a stream, and 5, the size of the largest frame.
+
+	settings := GRPCHTTP2Settings new.
+	settings at: 4 put: 65535.
+	settings at: 4 ifPresent: [ :size | size ]
+"
 Class {
 	#name : 'GRPCHTTP2Settings',
 	#superclass : 'Object',

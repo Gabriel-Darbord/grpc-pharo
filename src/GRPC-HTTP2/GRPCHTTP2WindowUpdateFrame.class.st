@@ -1,3 +1,8 @@
+"
+I allow the other side to send more bytes of DATA, on one stream, or on the whole connection when my stream id is 0.
+
+	GRPCHTTP2WindowUpdateFrame streamId: 0 increment: 32768
+"
 Class {
 	#name : 'GRPCHTTP2WindowUpdateFrame',
 	#superclass : 'GRPCHTTP2Frame',
@@ -33,4 +38,10 @@ GRPCHTTP2WindowUpdateFrame >> increment: anInteger [
 GRPCHTTP2WindowUpdateFrame >> writeOn: aWriteStream using: aGRPCHTTP2FrameWriter [
 
 	aGRPCHTTP2FrameWriter writeWindowUpdateFrame: self on: aWriteStream
+]
+
+{ #category : 'dispatching' }
+GRPCHTTP2WindowUpdateFrame >> receivedBy: aGRPCHTTP2Connection [
+
+	aGRPCHTTP2Connection receiveWindowUpdate: self
 ]

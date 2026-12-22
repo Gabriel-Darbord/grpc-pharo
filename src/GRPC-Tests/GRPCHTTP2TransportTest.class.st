@@ -1,3 +1,6 @@
+"
+I check whole calls through a channel, against the bytes of a server written beforehand.
+"
 Class {
 	#name : 'GRPCHTTP2TransportTest',
 	#superclass : 'TestCase',
@@ -189,7 +192,7 @@ GRPCHTTP2TransportTest >> testExecutesUnaryRequestAndParsesResponse [
 ]
 
 { #category : 'tests' }
-GRPCHTTP2TransportTest >> testRejectsCompressedRequests [
+GRPCHTTP2TransportTest >> testSendsRequestThatIsAlreadyCompressed [
 
 	| compressedPayload request serverBytes |
 	compressedPayload := ByteArray streamContents: [ :stream |
