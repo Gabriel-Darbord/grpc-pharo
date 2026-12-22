@@ -39,6 +39,24 @@ GRPCInteropTest >> okResponseWithMessages: aCollection [
 ]
 
 { #category : 'private' }
+GRPCInteropTest >> reportWithCalls: aCollection [
+	"The text of a report in which every case had the calls given"
+
+	| environment runner |
+	runner := self runner.
+	runner allCases do: [ :each | each calls addAll: aCollection ].
+	environment := Dictionary new.
+	runner standardCases do: [ :each |
+		each referenceName ifNotNil: [ :name | environment at: 'INTEROP_REFERENCE_' , name put: 'pass' ] ].
+	#( 'INTEROP_COMMIT' 'INTEROP_GRPC_GO' 'INTEROP_PHARO' ) do: [ :each | environment at: each put: 'any' ].
+	environment at: 'INTEROP_CHECKOUT' put: FileSystem memory root.
+	^ String streamContents: [ :stream |
+		  (GRPCInteropReport on: runner)
+			  environment: environment;
+			  writeOn: stream ]
+]
+
+{ #category : 'private' }
 GRPCInteropTest >> resetCode: anInteger [
 
 	^ GRPCInteropFrame sent: false type: 3 flags: 0 streamId: 1 payload: {
@@ -119,6 +137,37 @@ GRPCInteropTest >> testRaceReportsItsCommonEnding [
 			        reset }.
 	self assert: (case causes collect: [ :each | each letter ]) equals: #( 'B' ).
 	self assert: (case happenedTexts first includesSubstring: 'RST_STREAM')
+]
+
+{ #category : 'tests' }
+GRPCInteropTest >> testEvenRaceReportsBothEndings [
+
+	| case |
+	case := self caseWithCalls: {
+			        (self failedCallSending: 65536 thenReading: self windowUpdate).
+			        (self failedCallSending: 65536 thenReading: (self resetCode: 3)) }.
+	self assert: (case causes collect: [ :each | each letter ]) equals: #( 'A' 'B' ).
+	self assert: case happenedTexts size equals: 2.
+	self assert: (case happenedTexts noneSatisfy: [ :each | each includesSubstring: 'more frequent' ])
+]
+
+{ #category : 'tests' }
+GRPCInteropTest >> testOverrunIsReportedHoweverRareItsReset [
+	"The causes, the verdicts and the next steps agree, when the reset is in the minority everywhere and when it never comes."
+
+	| reset update |
+	update := self failedCallSending: 65536 thenReading: self windowUpdate.
+	reset := self failedCallSending: 65536 thenReading: (self resetCode: 3).
+	{
+		{ update. update. reset }.
+		{ update } } do: [ :calls |
+		| report |
+		report := self reportWithCalls: calls.
+		self assert: (report includesSubstring: 'Confirmed: cause B').
+		self assert: (report includesSubstring: '### B. ').
+		self assert: (report includesSubstring: '- B. ') ].
+	"Within the window there is no overrun to report."
+	self deny: ((self reportWithCalls: { (self failedCallSending: 16383 thenReading: self windowUpdate) }) includesSubstring: 'cause B |')
 ]
 
 { #category : 'tests' }

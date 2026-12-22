@@ -32,6 +32,15 @@ GRPCInteropReport >> calls [
 	^ runner allCases flatCollect: [ :each | each calls ]
 ]
 
+{ #category : 'private' }
+GRPCInteropReport >> causes [
+	"All that was seen, for the causes, the verdicts and the next steps to tell the same story"
+
+	| found |
+	found := (runner allCases flatCollect: [ :each | each causesSeen ]) asSet.
+	^ GRPCInteropCause all select: [ :each | found includes: each ]
+]
+
 { #category : 'accessing' }
 GRPCInteropReport >> environment: aDictionary [
 	"What run.sh knows and the image does not"
@@ -87,14 +96,12 @@ GRPCInteropReport >> verdictOf: aCase [
 { #category : 'writing' }
 GRPCInteropReport >> writeCauses [
 
-	| found |
-	found := (runner allCases flatCollect: [ :each | each causes ]) asSet.
-	found ifEmpty: [ ^ self ].
+	| causes |
+	causes := self causes.
+	causes ifEmpty: [ ^ self ].
 	stream << '## Causes'; lf; lf.
 	stream << 'A failure is given its cause by the frames that went by, not by its size.'; lf; lf.
-	GRPCInteropCause all
-		select: [ :each | found includes: each ]
-		thenDo: [ :each | each writeOn: stream from: (environment at: 'INTEROP_CHECKOUT') asFileReference ]
+	causes do: [ :each | each writeOn: stream from: (environment at: 'INTEROP_CHECKOUT') asFileReference ]
 ]
 
 { #category : 'writing' }
@@ -137,13 +144,26 @@ GRPCInteropReport >> writeIntroduction [
 GRPCInteropReport >> writeNext [
 	"One item for each fix worth a card of its own"
 
-	| found |
-	found := (runner allCases flatCollect: [ :each | each causes ]) asSet.
+	| causes |
+	causes := self causes.
 	stream lf; << '## Next'; lf; lf.
-	found ifEmpty: [ stream << 'Nothing: every case passes.'; lf ].
-	GRPCInteropCause all
-		select: [ :each | found includes: each ]
-		thenDo: [ :each | stream << '- ' << each letter << '. ' << each fix; lf ]
+	causes ifEmpty: [ stream << 'Nothing: every case passes.'; lf ].
+	causes do: [ :each | stream << '- ' << each letter << '. ' << each fix; lf ]
+]
+
+{ #category : 'writing' }
+GRPCInteropReport >> writeOn: aStream [
+
+	stream := aStream.
+	self
+		writeIntroduction;
+		writeStandardCases;
+		writeUploads;
+		writeDownloads;
+		writeCauses;
+		writeSuspicion;
+		writeUncovered;
+		writeNext
 ]
 
 { #category : 'writing' }
@@ -174,10 +194,10 @@ GRPCInteropReport >> writeStandardCases [
 GRPCInteropReport >> writeSuspicion [
 	"Counted over all calls, passed and failed. A count that differs from run to run is only told apart from none."
 
-	| calls readWhileWriting refused sent |
+	| calls readWhileWriting letters sent |
 	calls := self calls.
 	readWhileWriting := calls sumNumbers: [ :each | each framesReadWhileWritingData ].
-	refused := calls anySatisfy: [ :each | each endedOnWindowUpdate ].
+	letters := self causes collect: [ :each | each letter ].
 	sent := calls sumNumbers: [ :each | each windowUpdatesSent ].
 	stream << '## The suspicion'; lf; lf.
 	stream << '| Suspected of `GRPCHTTP2Connection` | Seen in all calls | Verdict |'; lf.
@@ -187,7 +207,7 @@ GRPCInteropReport >> writeSuspicion [
 			('Frames read between the first and the last DATA frame of a request: ' , (self integer: readWhileWriting) , '. Calls that wrote past the window: '
 			 , (self someOrNone: [ :each | each isBeyondWindow ]) , '. Of these, reset by the server for it: '
 			 , (self someOrNone: [ :each | each isBeyondWindow and: [ each endedOnFlowControlReset ] ])).
-			((calls anySatisfy: [ :each | each isBeyondWindow ])
+			((letters includes: 'B')
 				 ifTrue: [ 'Confirmed: cause B' ]
 				 ifFalse: [ 'It keeps to the window' ]) }.
 	self writeRow: {
@@ -195,7 +215,7 @@ GRPCInteropReport >> writeSuspicion [
 			('Calls that read one for the connection: ' , (self someOrNone: [ :each | (each windowUpdatesReceivedOnStream: false) > 0 ])
 			 , ', and went on: ' , (self someOrNone: [ :each | each response isNotNil and: [ (each windowUpdatesReceivedOnStream: false) > 0 ] ])
 			 , '. Calls that ended on one for their stream: ' , (self someOrNone: [ :each | each endedOnWindowUpdate ])).
-			(refused
+			((letters includes: 'A')
 				 ifTrue: [
 				 'Confirmed, but it is not what stops a call: with one call to a connection they only matter to a client that counts. Those of the call''s stream are the trouble, for they are refused: cause A' ]
 				 ifFalse: [ 'Those of the call''s stream are accepted; for the others, read the code' ]) }.
@@ -203,9 +223,12 @@ GRPCInteropReport >> writeSuspicion [
 			'It never extends its receive window'.
 			('Window updates sent: ' , (self integer: sent) , '. Calls that hung after 65,535 bytes: '
 			 , (self someOrNone: [ :each | each hung and: [ each dataBytesReceived = GRPCInteropCall initialWindowSize ] ])).
-			(sent = 0
+			((letters includes: 'C')
 				 ifTrue: [ 'Confirmed: cause C' ]
-				 ifFalse: [ 'It does extend it' ]) }.
+				 ifFalse: [
+					 sent = 0
+						 ifTrue: [ 'It does not, but no call hung for it' ]
+						 ifFalse: [ 'It does extend it' ] ]) }.
 	stream lf
 ]
 
@@ -213,17 +236,7 @@ GRPCInteropReport >> writeSuspicion [
 GRPCInteropReport >> writeTo: aFileReference [
 
 	aFileReference ensureDelete.
-	aFileReference writeStreamDo: [ :file |
-		stream := file.
-		self
-			writeIntroduction;
-			writeStandardCases;
-			writeUploads;
-			writeDownloads;
-			writeCauses;
-			writeSuspicion;
-			writeUncovered;
-			writeNext ]
+	aFileReference writeStreamDo: [ :file | self writeOn: file ]
 ]
 
 { #category : 'writing' }
@@ -241,7 +254,7 @@ GRPCInteropReport >> writeUploads [
 
 	stream << '## Upload size'; lf; lf.
 	stream << 'A request with a body of the size given, whose answer is empty. "Past the window" counts the bytes written beyond the 65,535 the server had allowed. "In one write" gives TCP the same bytes in one piece instead of several, which makes the server see all of them sooner.'; lf; lf.
-	stream << 'Past the window a call has two possible endings, by a race in the server (cause B). Only the one that came more often is given, as how often the other comes, if at all, is not repeatable; `run.sh` prints the counts. Any other ending is always given.'; lf; lf.
+	stream << 'Past the window a call has two possible endings, by a race in the server (cause B). Only the one that came more often is given, or both when they came as often, for whether the other comes at all is not repeatable; `run.sh` prints the counts. Any other ending is always given.'; lf; lf.
 	stream << '| Enveloped | Message | Body | Past the window | Expected | Happened | Result |'; lf.
 	stream << '|---:|---:|---:|---:|---|---|---|'; lf.
 	runner uploadCases do: [ :each |

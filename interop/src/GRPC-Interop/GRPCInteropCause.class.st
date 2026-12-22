@@ -11,7 +11,8 @@ Class {
 		'places',
 		'matchBlock',
 		'stopText',
-		'fix'
+		'fix',
+		'shownBlock'
 	],
 	#classInstVars : [
 		'all'
@@ -139,6 +140,7 @@ GRPCInteropCause class >> windowOverrun [
 Whether it does is a race inside grpc-go. If the server reads the envelope before the bytes past the window arrive, it has widened the window for the whole message, forgives the overrun, and the call ends by cause A instead. Which of the two a call meets changes from call to call, and how often with the load of the computer. As the client writes, most calls end by A; the same bytes in one write are reset in most calls. Every call with bytes past the window has this fault, also where the result says A: mending A alone would leave calls that fail now and then.';
 		  when: [ :call |
 				  call isBeyondWindow and: [ call endedOnFlowControlReset ] ];
+		  shownWhen: [ :call | call isBeyondWindow ];
 		  place: (GRPCInteropPlace
 				   package: 'GRPC-HTTP2'
 				   signature:
@@ -186,7 +188,15 @@ GRPCInteropCause >> fix: aString [
 GRPCInteropCause >> initialize [
 
 	super initialize.
-	places := OrderedCollection new
+	places := OrderedCollection new.
+	shownBlock := [ :call | false ]
+]
+
+{ #category : 'testing' }
+GRPCInteropCause >> isShownBy: aCall [
+	"Whether the frames of a call show my fault, though it ended otherwise"
+
+	^ shownBlock value: aCall
 ]
 
 { #category : 'accessing' }
@@ -211,6 +221,12 @@ GRPCInteropCause >> matches: aCall [
 GRPCInteropCause >> place: aPlace [
 
 	places add: aPlace
+]
+
+{ #category : 'accessing' }
+GRPCInteropCause >> shownWhen: aBlock [
+
+	shownBlock := aBlock
 ]
 
 { #category : 'accessing' }

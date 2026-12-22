@@ -46,6 +46,16 @@ GRPCInteropCase >> causes [
 ]
 
 { #category : 'evidence' }
+GRPCInteropCase >> causesSeen [
+	"What ended any of my failed calls, however rare, and the faults my calls show without having ended by them"
+
+	| found |
+	found := (self failures collect: [ :each | GRPCInteropCause of: each ]) asSet.
+	^ GRPCInteropCause all select: [ :cause |
+		  (found includes: cause) or: [ calls anySatisfy: [ :each | cause isShownBy: each ] ] ]
+]
+
+{ #category : 'evidence' }
 GRPCInteropCase >> envelopedRequestSize [
 
 	^ message size + GRPCInteropMessage envelopeSize
@@ -76,7 +86,7 @@ GRPCInteropCase >> happenedTexts [
 
 	^ (self reportedCalls collect: [ :each |
 		   (self textForCall: each) , (each isRaced
-			    ifTrue: [ ', in most calls or all' ]
+			    ifTrue: [ self raceText ]
 			    ifFalse: [ '' ]) ]) asSet asSortedCollection asArray
 ]
 
@@ -200,15 +210,22 @@ GRPCInteropCase >> referenceName: aStringOrNil [
 	referenceName := aStringOrNil
 ]
 
+{ #category : 'private' }
+GRPCInteropCase >> raceText [
+
+	^ self resetsInExcess = 0
+		  ifTrue: [ ', as often as the other ending of the race' ]
+		  ifFalse: [ ', the more frequent ending of the race' ]
+]
+
 { #category : 'evidence' }
 GRPCInteropCase >> reportedCalls [
-	"All my calls, but where a race in the server gave its two endings, those with the more frequent one only: the other may come or not from one run to the next. Any other ending is reported, were it of a single call."
+	"All my calls, but where a race in the server gave its two endings, those with the more frequent one only: the other may come or not from one run to the next. When neither is more frequent, both are reported. Any other ending is reported, were it of a single call."
 
-	| raced resets commonIsReset |
-	raced := calls select: [ :each | each isRaced ].
-	resets := raced count: [ :each | each endedOnFlowControlReset ].
-	commonIsReset := resets * 2 > raced size.
-	^ calls reject: [ :each | each isRaced and: [ each endedOnFlowControlReset ~= commonIsReset ] ]
+	| excess |
+	excess := self resetsInExcess.
+	excess = 0 ifTrue: [ ^ calls ].
+	^ calls reject: [ :each | each isRaced and: [ each endedOnFlowControlReset ~= (excess > 0) ] ]
 ]
 
 { #category : 'private' }
@@ -224,6 +241,16 @@ GRPCInteropCase >> responseBodySize [
 	"The size asked of the server, or nil when the case does not look at it"
 
 	^ responseBodySize
+]
+
+{ #category : 'private' }
+GRPCInteropCase >> resetsInExcess [
+	"How many more calls the race ended by a reset than by a WINDOW_UPDATE"
+
+	| raced resets |
+	raced := calls select: [ :each | each isRaced ].
+	resets := raced count: [ :each | each endedOnFlowControlReset ].
+	^ resets * 2 - raced size
 ]
 
 { #category : 'executing' }

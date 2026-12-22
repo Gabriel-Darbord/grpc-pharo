@@ -18,8 +18,8 @@ The last column is the Go client of the same version against the same server, ru
 | Case | Expected | Happened | Result | Go client |
 |---|---|---|---|---|
 | empty_unary | status `'OK'`, messages 1, message bytes 0 | As expected | pass | pass |
-| large_unary | status `'OK'`, messages 1, payload body bytes 314,159 | Signals `GRPCProtocolError`: Unexpected HTTP/2 frame in gRPC response: GRPCHTTP2WindowUpdateFrame, in most calls or all | **FAIL** A | pass |
-| custom_metadata | status `'OK'`, messages 1, payload body bytes 314,159, initial metadata `'test_initial_metadata_value'`, trailing metadata `#[171 171 171]` | Signals `GRPCProtocolError`: Unexpected HTTP/2 frame in gRPC response: GRPCHTTP2WindowUpdateFrame, in most calls or all | **FAIL** A | no such call |
+| large_unary | status `'OK'`, messages 1, payload body bytes 314,159 | Signals `GRPCProtocolError`: Unexpected HTTP/2 frame in gRPC response: GRPCHTTP2WindowUpdateFrame, the more frequent ending of the race | **FAIL** A | pass |
+| custom_metadata | status `'OK'`, messages 1, payload body bytes 314,159, initial metadata `'test_initial_metadata_value'`, trailing metadata `#[171 171 171]` | Signals `GRPCProtocolError`: Unexpected HTTP/2 frame in gRPC response: GRPCHTTP2WindowUpdateFrame, the more frequent ending of the race | **FAIL** A | no such call |
 | custom_metadata, as the Go client sends it | status `'OK'`, messages 1, payload body bytes 1, initial metadata `'test_initial_metadata_value'`, trailing metadata `#[10 11 10 11 10 11]` | As expected | pass | pass |
 | status_code_and_message | status `'UNKNOWN'`, messages 0, status message `'test status message'` | As expected | pass | pass |
 | special_status_message | status `'UNKNOWN'`, messages 0, status message `'\t\ntest with whitespace\r\nand Unicode BMP ☺ and non-BMP 😈\t\n'` | As expected | pass | pass |
@@ -30,7 +30,7 @@ The last column is the Go client of the same version against the same server, ru
 
 A request with a body of the size given, whose answer is empty. "Past the window" counts the bytes written beyond the 65,535 the server had allowed. "In one write" gives TCP the same bytes in one piece instead of several, which makes the server see all of them sooner.
 
-Past the window a call has two possible endings, by a race in the server (cause B). Only the one that came more often is given, as how often the other comes, if at all, is not repeatable; `run.sh` prints the counts. Any other ending is always given.
+Past the window a call has two possible endings, by a race in the server (cause B). Only the one that came more often is given, or both when they came as often, for whether the other comes at all is not repeatable; `run.sh` prints the counts. Any other ending is always given.
 
 | Enveloped | Message | Body | Past the window | Expected | Happened | Result |
 |---:|---:|---:|---:|---|---|---|
@@ -41,12 +41,12 @@ Past the window a call has two possible endings, by a race in the server (cause 
 | 16,385 | 16,380 | 16,374 | 0 | status `'OK'`, messages 1, payload body bytes 0 | Signals `GRPCProtocolError`: Unexpected HTTP/2 frame in gRPC response: GRPCHTTP2WindowUpdateFrame | **FAIL** A |
 | 65,534 | 65,529 | 65,521 | 0 | status `'OK'`, messages 1, payload body bytes 0 | Signals `GRPCProtocolError`: Unexpected HTTP/2 frame in gRPC response: GRPCHTTP2WindowUpdateFrame | **FAIL** A |
 | 65,535 | 65,530 | 65,522 | 0 | status `'OK'`, messages 1, payload body bytes 0 | Signals `GRPCProtocolError`: Unexpected HTTP/2 frame in gRPC response: GRPCHTTP2WindowUpdateFrame | **FAIL** A |
-| 65,536 | 65,531 | 65,523 | 1 | status `'OK'`, messages 1, payload body bytes 0 | Signals `GRPCProtocolError`: Unexpected HTTP/2 frame in gRPC response: GRPCHTTP2WindowUpdateFrame, in most calls or all | **FAIL** A |
-| 65,540 | 65,535 | 65,527 | 5 | status `'OK'`, messages 1, payload body bytes 0 | Signals `GRPCProtocolError`: Unexpected HTTP/2 frame in gRPC response: GRPCHTTP2WindowUpdateFrame, in most calls or all | **FAIL** A |
-| 131,071 | 131,066 | 131,058 | 65,536 | status `'OK'`, messages 1, payload body bytes 0 | Signals `GRPCProtocolError`: Unexpected HTTP/2 frame in gRPC response: GRPCHTTP2WindowUpdateFrame, in most calls or all | **FAIL** A |
-| 271,841 | 271,836 | 271,828 | 206,306 | status `'OK'`, messages 1, payload body bytes 0 | Signals `GRPCProtocolError`: Unexpected HTTP/2 frame in gRPC response: GRPCHTTP2WindowUpdateFrame, in most calls or all | **FAIL** A |
-| 65,536, in one write | 65,531 | 65,523 | 1 | status `'OK'`, messages 1, payload body bytes 0 | Signals `GRPCTransportError`: Received RST_STREAM for stream 1 with error code 3, in most calls or all | **FAIL** B |
-| 271,841, in one write | 271,836 | 271,828 | 206,306 | status `'OK'`, messages 1, payload body bytes 0 | Signals `GRPCTransportError`: Received RST_STREAM for stream 1 with error code 3, in most calls or all | **FAIL** B |
+| 65,536 | 65,531 | 65,523 | 1 | status `'OK'`, messages 1, payload body bytes 0 | Signals `GRPCProtocolError`: Unexpected HTTP/2 frame in gRPC response: GRPCHTTP2WindowUpdateFrame, the more frequent ending of the race | **FAIL** A |
+| 65,540 | 65,535 | 65,527 | 5 | status `'OK'`, messages 1, payload body bytes 0 | Signals `GRPCProtocolError`: Unexpected HTTP/2 frame in gRPC response: GRPCHTTP2WindowUpdateFrame, the more frequent ending of the race | **FAIL** A |
+| 131,071 | 131,066 | 131,058 | 65,536 | status `'OK'`, messages 1, payload body bytes 0 | Signals `GRPCProtocolError`: Unexpected HTTP/2 frame in gRPC response: GRPCHTTP2WindowUpdateFrame, the more frequent ending of the race | **FAIL** A |
+| 271,841 | 271,836 | 271,828 | 206,306 | status `'OK'`, messages 1, payload body bytes 0 | Signals `GRPCProtocolError`: Unexpected HTTP/2 frame in gRPC response: GRPCHTTP2WindowUpdateFrame, the more frequent ending of the race | **FAIL** A |
+| 65,536, in one write | 65,531 | 65,523 | 1 | status `'OK'`, messages 1, payload body bytes 0 | Signals `GRPCTransportError`: Received RST_STREAM for stream 1 with error code 3, the more frequent ending of the race | **FAIL** B |
+| 271,841, in one write | 271,836 | 271,828 | 206,306 | status `'OK'`, messages 1, payload body bytes 0 | Signals `GRPCTransportError`: Received RST_STREAM for stream 1 with error code 3, the more frequent ending of the race | **FAIL** B |
 
 ## Download size
 

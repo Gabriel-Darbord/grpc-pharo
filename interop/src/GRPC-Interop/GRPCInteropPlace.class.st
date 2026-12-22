@@ -29,6 +29,7 @@ GRPCInteropPlace >> lineIn: aFileReference [
 	"The first line that holds my text, from the start of my method on"
 
 	| lines start |
+	aFileReference exists ifFalse: [ ^ nil ].
 	lines := aFileReference contents lines.
 	start := lines detectIndex: [ :each | each beginsWith: signature , ' [' ] ifNone: [ ^ nil ].
 	(start to: lines size) do: [ :index |
