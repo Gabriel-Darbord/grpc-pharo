@@ -1,3 +1,13 @@
+"
+I am a list of keys with values that goes with a request or a response, like the headers of HTTP. A key can be there more than once.
+
+	metadata := GRPCMetadata new.
+	metadata addKey: 'x-tenant' value: 'blue'.
+	metadata addKey: 'x-trace-bin' value: #[ 1 2 3 ].
+	metadata valueAt: 'x-tenant' ifAbsent: [ nil ]
+
+A key is in lowercase. The value of a key that ends in -bin is a ByteArray, any other is printable ASCII.
+"
 Class {
 	#name : 'GRPCMetadata',
 	#superclass : 'Object',

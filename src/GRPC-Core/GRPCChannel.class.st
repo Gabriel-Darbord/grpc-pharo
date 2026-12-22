@@ -1,3 +1,14 @@
+"
+I am what a client keeps for a server: where it is, how it is reached, and what every request to it carries.
+
+	channel := GRPCChannel
+		           endpoint: (GRPCEndpoint fromString: 'http://127.0.0.1:4317')
+		           transport: GRPCHTTP2Transport new.
+	channel defaultMetadata addKey: 'x-tenant' value: 'blue'.
+	response := channel executeUnaryRequest: aGRPCRequest
+
+I hold no connection, so I need not be closed.
+"
 Class {
 	#name : 'GRPCChannel',
 	#superclass : 'Object',

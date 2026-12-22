@@ -1,3 +1,9 @@
+"
+I am a request together with the channel it goes to, for code that makes a call in one place and runs it in another.
+
+	call := GRPCUnaryCall channel: aGRPCChannel request: aGRPCRequest.
+	response := call execute
+"
 Class {
 	#name : 'GRPCUnaryCall',
 	#superclass : 'Object',

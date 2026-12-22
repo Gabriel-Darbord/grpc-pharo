@@ -1,3 +1,8 @@
+"
+I am one message as gRPC sends it: the bytes, and whether they are compressed.
+
+	GRPCMessageFrame payload: #[ 1 2 3 ] compressed: false
+"
 Class {
 	#name : 'GRPCMessageFrame',
 	#superclass : 'Object',

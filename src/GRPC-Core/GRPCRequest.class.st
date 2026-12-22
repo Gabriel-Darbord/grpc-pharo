@@ -1,3 +1,19 @@
+"
+I am a request to call one method of a service with one message. The message is bytes, which a protobuf library makes.
+
+	request := GRPCRequest service: 'my.package.Greeter' method: 'Hello' payload: #[ ].
+	request timeoutNanos: 5 * 1000 * 1000 * 1000.
+	request maxResponseSize: 4 * 1024 * 1024.
+	request metadata addKey: 'authorization' value: 'Bearer token'
+
+To send a message compressed, give me the bytes already compressed and name the encoding. I do not compress them:
+
+	request
+		payload: compressedBytes;
+		messageEncoding: 'gzip'
+
+Everything but the service, the method and the payload is optional.
+"
 Class {
 	#name : 'GRPCRequest',
 	#superclass : 'Object',
@@ -16,6 +32,12 @@ Class {
 	#category : 'GRPC-Core',
 	#package : 'GRPC-Core'
 }
+
+{ #category : 'constants' }
+GRPCRequest class >> defaultMaxDecompressedSize [
+
+	^ 4 * 1024 * 1024
+]
 
 { #category : 'instance creation' }
 GRPCRequest class >> service: aServiceName method: aMethodName payload: aByteArray [
@@ -52,7 +74,11 @@ GRPCRequest >> acceptedMessageEncodings [
 
 { #category : 'accessing' }
 GRPCRequest >> acceptedMessageEncodings: aCollection [
+	"What the server may compress its response with. Only what this library can read makes sense."
 
+	aCollection do: [ :each |
+		(GRPCMessageDecoder supportedEncodings includes: each) ifFalse: [
+			GRPCProtocolError signal: 'This library cannot read messages compressed with ' , each asString ] ].
 	acceptedMessageEncodings := aCollection asArray
 ]
 
@@ -132,12 +158,20 @@ GRPCRequest >> initialize [
 	super initialize.
 	payload := #[ ].
 	metadata := GRPCMetadata new.
-	acceptedMessageEncodings := #( 'identity' 'gzip' ).
+	acceptedMessageEncodings := GRPCMessageDecoder supportedEncodings.
 	contentType := 'application/grpc+proto'
 ]
 
 { #category : 'accessing' }
+GRPCRequest >> maxDecompressedSize [
+	"The size a compressed response may grow to. There is always one, for a small response can hold a very large message."
+
+	^ maxResponseSize ifNil: [ self class defaultMaxDecompressedSize ]
+]
+
+{ #category : 'accessing' }
 GRPCRequest >> maxResponseSize [
+	"The size of the largest message to accept, compressed and not. nil sets no limit on what the server sends."
 
 	^ maxResponseSize
 ]
@@ -232,6 +266,7 @@ GRPCRequest >> timeoutNanos [
 
 { #category : 'accessing' }
 GRPCRequest >> timeoutNanos: anIntegerOrNil [
+	"The deadline of the call, counted from its start. nil sets none."
 
 	timeoutNanos := anIntegerOrNil
 ]
@@ -253,4 +288,23 @@ GRPCRequest >> usesMessageCompression [
 
 	^ self messageEncoding notNil
 		and: [ (#( 'identity' 'none' ) includes: self messageEncoding) not ]
+]
+
+{ #category : 'timeouts' }
+GRPCRequest >> timeoutSecondsIfNone: aBlock [
+	"My deadline in the unit of socket streams, never shorter than it is"
+
+	timeoutNanos ifNil: [ ^ aBlock value ].
+	^ (timeoutNanos / 1000000000) ceiling max: 1
+]
+
+{ #category : 'timeouts' }
+GRPCRequest >> valueWithinDeadline: aBlock [
+	"Answers the value of the block. Stops it wherever it waits when my deadline passes, then signals GRPCDeadlineExceeded."
+
+	| milliseconds |
+	timeoutNanos ifNil: [ ^ aBlock value ].
+	milliseconds := (timeoutNanos / 1000000) ceiling max: 1.
+	[ ^ aBlock value ] valueWithin: (Duration milliSeconds: milliseconds) onTimeout: [ "Signals below, once the block is unwound" ].
+	GRPCDeadlineExceeded signal: 'The call ' , self path , ' took longer than its deadline of ' , milliseconds printString , ' ms'
 ]

@@ -75,3 +75,23 @@ GRPCRequestTest >> testTimeoutFormattingMatchesGrpcRules [
 			assert: (GRPCRequest timeoutHeaderValueForNanos: each key)
 			equals: each value ]
 ]
+
+{ #category : 'tests' }
+GRPCRequestTest >> testAcceptsOnlyEncodingsItCanRead [
+
+	| request |
+	request := GRPCRequest service: 'test.Service' method: 'Call' payload: #[  ].
+	request acceptedMessageEncodings: #( 'identity' ).
+	self assert: request grpcAcceptEncodingHeaderValue equals: 'identity'.
+	self should: [ request acceptedMessageEncodings: #( 'gzip' 'deflate' ) ] raise: GRPCProtocolError
+]
+
+{ #category : 'tests' }
+GRPCRequestTest >> testDeadlineLetsAFastBlockAnswer [
+
+	| request |
+	request := GRPCRequest service: 'test.Service' method: 'Call' payload: #[  ].
+	self assert: (request valueWithinDeadline: [ 1 ]) equals: 1.
+	request timeoutNanos: 10 * 1000 * 1000 * 1000.
+	self assert: (request valueWithinDeadline: [ 2 ]) equals: 2
+]

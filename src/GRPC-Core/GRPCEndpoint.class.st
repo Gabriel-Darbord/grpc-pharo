@@ -1,3 +1,10 @@
+"
+I say where a gRPC server is: the scheme, the host and the port.
+
+	(GRPCEndpoint fromString: 'http://127.0.0.1:4317') authority
+
+An https endpoint is reached with TLS. Without a port, I stand for the default port of the scheme.
+"
 Class {
 	#name : 'GRPCEndpoint',
 	#superclass : 'Object',

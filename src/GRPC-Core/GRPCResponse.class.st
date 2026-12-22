@@ -1,3 +1,12 @@
+"
+I am what a server answered to a request. Look at my status first: a call that the server refused also gives a response.
+
+	response status isOk
+		ifTrue: [ response payload ]
+		ifFalse: [ response status message ]
+
+My payload is the bytes of the message, or nil when there is none. The metadata the server sent is in initialMetadata and trailingMetadata.
+"
 Class {
 	#name : 'GRPCResponse',
 	#superclass : 'Object',
@@ -23,6 +32,17 @@ GRPCResponse >> contentType [
 GRPCResponse >> contentType: aStringOrNil [
 
 	contentType := aStringOrNil
+]
+
+{ #category : 'decoding' }
+GRPCResponse >> decompressMessagesUpTo: anInteger [
+	"Replaces the messages the server compressed. None may grow past the size given."
+
+	| decoder |
+	decoder := GRPCMessageDecoder
+		           encoding: (initialMetadata valueAt: 'grpc-encoding' ifAbsent: [ 'identity' ])
+		           maximumSize: anInteger.
+	messageFrames := messageFrames collect: [ :each | decoder decode: each ]
 ]
 
 { #category : 'accessing' }

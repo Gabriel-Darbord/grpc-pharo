@@ -1,3 +1,8 @@
+"
+I am one key of a GRPCMetadata with one value. I know how the value is written in an HTTP header: bytes become base64.
+
+	(GRPCMetadataEntry key: 'x-trace-bin' value: #[ 1 2 3 ]) httpHeaderValues
+"
 Class {
 	#name : 'GRPCMetadataEntry',
 	#superclass : 'Object',

@@ -1,3 +1,12 @@
+"
+I say how the server ended a call. My code is a number of gRPC, 0 for a success.
+
+	status := GRPCStatus code: 5 message: 'No such user' details: nil.
+	status isOk. ""false""
+	status codeName ""'NOT_FOUND'""
+
+When the server gives no gRPC status, as a proxy does, I am made from the HTTP status.
+"
 Class {
 	#name : 'GRPCStatus',
 	#superclass : 'Object',

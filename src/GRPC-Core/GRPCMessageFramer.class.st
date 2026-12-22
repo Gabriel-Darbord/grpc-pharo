@@ -1,3 +1,9 @@
+"
+I write and read the envelope that gRPC puts around each message: one byte that says whether it is compressed, and four with its size.
+
+	bytes := GRPCMessageFramer frameMessage: #[ 1 2 3 ] compressed: false.
+	(GRPCMessageFramer readFramesFromBytes: bytes) first payload
+"
 Class {
 	#name : 'GRPCMessageFramer',
 	#superclass : 'Object',
