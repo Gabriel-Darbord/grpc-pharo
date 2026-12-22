@@ -1,3 +1,10 @@
+"
+I am one header, a name with a value, in a table of HPACK. Each character of mine is one byte as it is sent. #asAssociation answers readable text.
+
+	(GRPCHPACKHeaderField name: 'x-tenant' value: 'blue') hpackSize
+
+My class has the static table, the headers that every connection knows from the start.
+"
 Class {
 	#name : 'GRPCHPACKHeaderField',
 	#superclass : 'Object',
@@ -111,7 +118,7 @@ GRPCHPACKHeaderField class >> staticTable [
 { #category : 'converting' }
 GRPCHPACKHeaderField >> asAssociation [
 
-	^ self name -> self value
+	^ (self decodeText: name) -> (self decodeText: value)
 ]
 
 { #category : 'comparing' }
@@ -155,4 +162,11 @@ GRPCHPACKHeaderField >> value [
 GRPCHPACKHeaderField >> value: aString [
 
 	value := aString
+]
+
+{ #category : 'private' }
+GRPCHPACKHeaderField >> decodeText: aString [
+	"My strings hold one byte in each character. A value that is not UTF-8 is answered as it is."
+
+	^ [ aString asByteArray utf8Decoded ] on: Error do: [ aString ]
 ]

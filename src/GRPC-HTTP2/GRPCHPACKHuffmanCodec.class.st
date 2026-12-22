@@ -1,3 +1,9 @@
+"
+I write and read strings in the Huffman code of HPACK (RFC 7541, appendix B), which gives fewer bits to the characters that are common in headers.
+
+	codec := GRPCHPACKHuffmanCodec default.
+	(codec decode: (codec encode: 'www.example.com' asByteArray)) asString
+"
 Class {
 	#name : 'GRPCHPACKHuffmanCodec',
 	#superclass : 'Object',
@@ -51,8 +57,7 @@ GRPCHPACKHuffmanCodec class >> codes [
 { #category : 'instance creation' }
 GRPCHPACKHuffmanCodec class >> default [
 
-	Default := self new.
-	^ Default
+	^ Default ifNil: [ Default := self new ]
 ]
 
 { #category : 'private' }
@@ -92,27 +97,6 @@ GRPCHPACKHuffmanCodec >> buildTree [
 			bitLength: (self class codeLengths at: index) ]
 ]
 
-{ #category : 'decoding' }
-GRPCHPACKHuffmanCodec >> decode: aByteArray [
-
-	| current currentLength output |
-	output := ByteArray streamContents: [ :stream |
-		current := 0.
-		currentLength := 0.
-		aByteArray do: [ :eachByte |
-			7 to: 0 by: -1 do: [ :bitIndex |
-				| symbol |
-				current := (current bitShift: 1) bitOr: ((eachByte bitShift: bitIndex negated) bitAnd: 1).
-				currentLength := currentLength + 1.
-				symbol := self symbolForCode: current length: currentLength.
-				symbol ifNotNil: [
-					stream nextPut: symbol.
-					current := 0.
-					currentLength := 0 ] ] ].
-		currentLength > 0 ifTrue: [ current := 0 ] ].
-	^ output
-]
-
 { #category : 'encoding' }
 GRPCHPACKHuffmanCodec >> encode: aByteArray [
 
@@ -148,15 +132,53 @@ GRPCHPACKHuffmanCodec >> encodedLengthOf: aByteArray [
 { #category : 'initialization' }
 GRPCHPACKHuffmanCodec >> initialize [
 
-	super initialize
+	super initialize.
+	self buildTree
+]
+
+{ #category : 'decoding' }
+GRPCHPACKHuffmanCodec >> decode: aByteArray [
+	"The tree takes eight bits at a step. A code can end inside of them, and what is left starts the next code."
+
+	| bits bitCount node |
+	bits := bitCount := 0.
+	node := root.
+	^ ByteArray streamContents: [ :output |
+		  aByteArray do: [ :byte |
+			  bits := (bits bitShift: 8) bitOr: byte.
+			  bitCount := bitCount + 8.
+			  [ bitCount >= 8 ] whileTrue: [
+				  node := (node childAt: ((bits bitShift: 8 - bitCount) bitAnd: 255)) ifNil: [ self signalInvalidCode ].
+				  node isTerminal
+					  ifTrue: [
+						  output nextPut: node symbol.
+						  bitCount := bitCount - node terminalBits.
+						  node := root ]
+					  ifFalse: [ bitCount := bitCount - 8 ].
+				  bits := bits bitAnd: (1 bitShift: bitCount) - 1 ] ].
+		  self decodeLast: bitCount of: bits from: node on: output ]
 ]
 
 { #category : 'private' }
-GRPCHPACKHuffmanCodec >> symbolForCode: codeInteger length: bitLength [
+GRPCHPACKHuffmanCodec >> decodeLast: countInteger of: bitsInteger from: aNode on: aWriteStream [
+	"Fewer than eight bits are left. They hold the end of the last code, short codes, and the padding: the first bits of the end-of-string code, which are all ones."
 
-	1 to: self class codes size do: [ :index |
-		((self class codeLengths at: index) = bitLength and: [
-			(self class codes at: index) = codeInteger ])
-			ifTrue: [ ^ index - 1 ] ].
-	^ nil
+	| bitCount bits child node |
+	bitCount := countInteger.
+	bits := bitsInteger.
+	node := aNode.
+	[
+	child := node childAt: ((bits bitShift: 8 - bitCount) bitAnd: 255).
+	bitCount > 0 and: [ child isNotNil and: [ child isTerminal and: [ child terminalBits <= bitCount ] ] ] ] whileTrue: [
+		aWriteStream nextPut: child symbol.
+		bitCount := bitCount - child terminalBits.
+		bits := bits bitAnd: (1 bitShift: bitCount) - 1.
+		node := root ].
+	(node == root and: [ bits = ((1 bitShift: bitCount) - 1) ]) ifFalse: [ self signalInvalidCode ]
+]
+
+{ #category : 'private' }
+GRPCHPACKHuffmanCodec >> signalInvalidCode [
+
+	GRPCProtocolError signal: 'Invalid Huffman code in an HPACK string'
 ]

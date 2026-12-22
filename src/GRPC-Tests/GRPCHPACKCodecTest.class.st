@@ -1,3 +1,6 @@
+"
+I check the header blocks that are written and read. The test cases of other encoders are in the package GRPC-Interop, they are too large for here.
+"
 Class {
 	#name : 'GRPCHPACKCodecTest',
 	#superclass : 'TestCase',
@@ -56,4 +59,80 @@ GRPCHPACKCodecTest >> testEncoderWritesLiteralWithoutIndexingForPathPseudoHeader
 	encoder := GRPCHPACKEncoder new.
 	bytes := encoder encodeHeaderBlock: { ':path' -> '/sample/path' }.
 	self assert: bytes equals: #[ 16r04 16r0C 47 115 97 109 112 108 101 47 112 97 116 104 ]
+]
+
+{ #category : 'tests' }
+GRPCHPACKCodecTest >> testCountsBytesForTheSizeOfTheTable [
+	"'x' and seven letters of two bytes are 32 + 1 + 14. A table of 46 has no place for them, one of 47 has."
+
+	| value |
+	value := String new: 7 withAll: (Character codePoint: 233).
+	#( 46 47 ) with: { false. true } do: [ :size :isKept |
+		| encoder first second |
+		encoder := GRPCHPACKEncoder new.
+		encoder headerTableSizeSetting: size.
+		first := encoder encodeHeaderBlock: { ('x' -> value) }.
+		second := encoder encodeHeaderBlock: { ('x' -> value) }.
+		self assert: second = #[ 16rBE ] equals: isKept.
+		self assert: (GRPCHPACKDecoder new decodeHeaderBlock: first) equals: { ('x' -> value) } ]
+]
+
+{ #category : 'tests' }
+GRPCHPACKCodecTest >> testDecoderKeepsTheSizeOfItsTableUntilTheEncoderChangesIt [
+
+	| decoder |
+	decoder := GRPCHPACKDecoder new.
+	decoder decodeHeaderBlock: #[ 16r40 1 97 1 98 ].
+	decoder headerTableSizeSetting: 64.
+	self assert: (decoder decodeHeaderBlock: #[ 16rBE ]) equals: { ('a' -> 'b') }.
+	self should: [ decoder decodeHeaderBlock: #[ 16r3F 16r22 ] ] raise: GRPCProtocolError
+]
+
+{ #category : 'tests' }
+GRPCHPACKCodecTest >> testEncoderSaysWhenItsTableChanges [
+	"The smallest size comes first, then the last one, and only once."
+
+	| encoder |
+	encoder := GRPCHPACKEncoder new.
+	encoder encodeHeaderBlock: { ('a' -> 'b') }.
+	encoder
+		headerTableSizeSetting: 0;
+		headerTableSizeSetting: 100.
+	self assert: (encoder encodeHeaderBlock: { ('a' -> 'b') }) equals: #[ 16r20 16r3F 16r45 16r40 1 97 1 98 ].
+	self assert: (encoder encodeHeaderBlock: { ('a' -> 'b') }) equals: #[ 16rBE ]
+]
+
+{ #category : 'tests' }
+GRPCHPACKCodecTest >> testEncoderUsesNoLargerTableThanTheDefault [
+
+	| encoder |
+	encoder := GRPCHPACKEncoder new.
+	encoder headerTableSizeSetting: 65536.
+	self assert: (encoder encodeHeaderBlock: { (':method' -> 'POST') }) equals: #[ 16r83 ]
+]
+
+{ #category : 'tests' }
+GRPCHPACKCodecTest >> testHuffmanDecodesEveryByte [
+
+	| all codec |
+	codec := GRPCHPACKHuffmanCodec default.
+	all := (0 to: 255) asByteArray.
+	self assert: (codec decode: (codec encode: all)) equals: all.
+	all do: [ :each | self assert: (codec decode: (codec encode: (ByteArray with: each))) equals: (ByteArray with: each) ]
+]
+
+{ #category : 'tests' }
+GRPCHPACKCodecTest >> testHuffmanRefusesWrongPadding [
+	"'0' has the code 00000. After it come zeros, or a whole byte of ones, or the end-of-string code."
+
+	#( #[ 0 ] #[ 7 255 ] #[ 255 255 255 255 ] #[ 254 ] ) do: [ :each |
+		self should: [ GRPCHPACKHuffmanCodec default decode: each ] raise: GRPCProtocolError ].
+	self assert: (GRPCHPACKHuffmanCodec default decode: #[ 7 ]) equals: '0' asByteArray
+]
+
+{ #category : 'tests' }
+GRPCHPACKCodecTest >> testTableSizeMayChangeOnlyAtTheStartOfABlock [
+
+	self assert: (GRPCHPACKDecoder new decodeHeaderBlock: #[ 16r20 16r88 ]) equals: { (':status' -> '200') }.
+	self should: [ GRPCHPACKDecoder new decodeHeaderBlock: #[ 16r88 16r20 ] ] raise: GRPCProtocolError
 ]

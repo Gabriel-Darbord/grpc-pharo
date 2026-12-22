@@ -1,3 +1,12 @@
+"
+I am the table of recent headers that both sides of a connection keep, the newest first. When a new header does not fit, the oldest ones leave.
+
+	table := GRPCHPACKDynamicTable new.
+	table insert: (GRPCHPACKHeaderField name: 'x-tenant' value: 'blue').
+	table nameIndexOf: 'x-tenant'
+
+My size is counted in bytes as RFC 7541 says, 4.1.
+"
 Class {
 	#name : 'GRPCHPACKDynamicTable',
 	#superclass : 'Object',

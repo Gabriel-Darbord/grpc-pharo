@@ -1,3 +1,9 @@
+"
+I read the header blocks of one HTTP/2 connection, which are compressed with HPACK (RFC 7541). A block refers to those before it, so I must read all of them, in their order.
+
+	decoder := GRPCHPACKDecoder new.
+	decoder decodeHeaderBlock: #[ 16r88 ] ""an Array with ':status' -> '200'""
+"
 Class {
 	#name : 'GRPCHPACKDecoder',
 	#superclass : 'Object',
@@ -54,9 +60,9 @@ GRPCHPACKDecoder >> fieldAtTableIndex: anInteger [
 
 { #category : 'accessing' }
 GRPCHPACKDecoder >> headerTableSizeSetting: anInteger [
+	"The largest dynamic table I allow. The peer says which size it uses at the start of a header block."
 
-	headerTableSizeSetting := anInteger.
-	dynamicTable maxByteCount: anInteger
+	headerTableSizeSetting := anInteger
 ]
 
 { #category : 'initialization' }
@@ -90,6 +96,8 @@ GRPCHPACKDecoder >> readHeaderFrom: aReadStream [
 		index := self readIntegerFrom: aReadStream firstByte: firstByte prefixMask: 16r3F.
 		^ self readLiteralWithIndexingNameIndex: index from: aReadStream ].
 	(firstByte bitAnd: 16r20) = 16r20 ifTrue: [
+		decodedFields isEmpty ifFalse: [
+			GRPCProtocolError signal: 'HPACK dynamic table size update after the start of a header block' ].
 		index := self readIntegerFrom: aReadStream firstByte: firstByte prefixMask: 16r1F.
 		(index between: 0 and: headerTableSizeSetting)
 			ifFalse: [ GRPCProtocolError signal: 'Invalid HPACK dynamic table size update' ].
@@ -177,5 +185,5 @@ GRPCHPACKDecoder >> readStringFrom: aReadStream [
 	bytes size = length ifFalse: [
 		GRPCProtocolError signal: 'Truncated HPACK string bytes' ].
 	huffman ifTrue: [ bytes := GRPCHPACKHuffmanCodec default decode: bytes ].
-	^ [ bytes utf8Decoded ] on: Error do: [ bytes asString ]
+	^ bytes asString
 ]
