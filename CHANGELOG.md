@@ -11,6 +11,7 @@ unary case. `interop/REPORT.md` has the cases.
   accepts them, and the response was refused. A compressed message may grow to
   `maxResponseSize:`, or to `GRPCRequest defaultMaxDecompressedSize` without one,
   and signals `GRPCMessageTooLarge` beyond.
+  A gzip message made of several parts is read whole.
 - `GRPCDeadlineExceeded`, a `GRPCTransportError`, is signalled when the deadline of
   a request passes.
 - `GRPCHTTP2Transport>>connectTo:` answers a connection that runs several calls,

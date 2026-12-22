@@ -61,6 +61,35 @@ GRPCMessageDecoderTest >> testReadsGzip [
 ]
 
 { #category : 'tests' }
+GRPCMessageDecoderTest >> testReadsGzipThatIsNotReallyCompressed [
+	"Bytes that no compression makes smaller are stored as they are, here in two blocks of three and one bytes."
+
+	| zipped |
+	zipped := self gzip: #[ 7 8 9 7 ].
+	self
+		assert: (self
+				 decode: (zipped first: 10) , #[ 0 3 0 252 255 7 8 9 ] , #[ 1 1 0 254 255 7 ] , (zipped last: 8)
+				 encoding: 'gzip'
+				 maximumSize: 4)
+		equals: #[ 7 8 9 7 ]
+]
+
+{ #category : 'tests' }
+GRPCMessageDecoderTest >> testReadsGzipWithEveryFieldOfItsHeader [
+	"Two extra bytes, a name, a comment, and the checksum of the header"
+
+	| fields zipped |
+	zipped := self gzip: #[ 1 2 3 ].
+	fields := #[ 2 0 65 66 ] , 'name' asByteArray , #[ 0 ] , 'comment' asByteArray , #[ 0 ] , #[ 1 2 ].
+	self
+		assert: (self
+				 decode: (zipped first: 3) , #[ 2r11110 ] , (zipped copyFrom: 5 to: 10) , fields , (zipped allButFirst: 10)
+				 encoding: 'gzip'
+				 maximumSize: 3)
+		equals: #[ 1 2 3 ]
+]
+
+{ #category : 'tests' }
 GRPCMessageDecoderTest >> testRefusesDamagedGzip [
 	"The last eight bytes are the checksum and the size. Nothing but another part may follow them."
 
