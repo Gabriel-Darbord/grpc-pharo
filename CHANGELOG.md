@@ -35,11 +35,11 @@ These can need a change in a program:
 ### Fixed
 
 - Flow control. The client sent requests past the window of the server, which
-  could end the connection or make a call wait forever, and stopped reading a
-  response of a certain size. It now respects the windows of the call and of the
+  could end the connection or make a call wait until its timeout. A response
+  larger than the window never arrived. The client now respects the windows of the call and of the
   connection, reads while it sends, gives credit back while it reads, and follows a
   change of the initial window of the server.
-- A deadline stops a call that waits to send, and no longer leaves the socket open.
+- A deadline also stops a call that waits to send, and closes its socket.
 - A reset, a GOAWAY and a closed connection each give an error that says which it
   was, and the reason the server gave.
 - After a reset or an early response, the client stops sending the request.

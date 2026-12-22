@@ -2,7 +2,7 @@
 
 Written by `interop/run.sh`. Run it again instead of editing this file.
 
-- Library: the directory `src` with the Git tree `57db94e53d24`
+- Library: the directory `src` with the Git tree `1ee9eb957bae`
 - Server: `google.golang.org/grpc/interop/server` v1.86.0, without TLS
 - Image: Pharo14.0-SNAPSHOT.build.830.sha.869e4afb96.arch.64bit
 - Each case: 100 calls, one after the other, each stopped after 3 seconds. A case ends at its first call that hangs.
