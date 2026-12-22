@@ -5,7 +5,7 @@ I run each call of a GRPCChannel on a new HTTP/2 connection, and close it afterw
 	channel := GRPCChannel endpoint: (GRPCEndpoint fromString: 'http://127.0.0.1:4317') transport: transport.
 	response := channel executeUnaryRequest: aGRPCRequest
 
-An https endpoint is reached with TLS, whose certificate is checked by the platform. For anything else, give me a block that opens the stream:
+An https endpoint is reached with TLS. I do not check the certificate of the server. For anything else, give me a block that opens the stream:
 
 	transport streamFactory: [ :endpoint | ZdcSocketStream openConnectionToHostNamed: 'proxy' port: 8080 ]
 
