@@ -1,0 +1,41 @@
+name: Changes
+
+# Tells whether a job reads what a change touches, for the workflows that call
+# it, so that the list is written once.
+on:
+  workflow_call:
+    outputs:
+      code:
+        description: Whether the change touches a path that a job reads.
+        value: ${{ jobs.changes.outputs.code }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # UNREAD has the paths no job reads. Any other path runs the jobs, and so
+      # does a run with no base to compare with (a new branch). --no-renames
+      # lists both sides of a move.
+      - name: Tell whether a job reads what changed
+        id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          UNREAD: '^(.*\.md|docs/.*|LICENSE)$'
+        run: |
+          code=true
+          if git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            changed=$(git diff --no-renames --name-only "$BASE" "$GITHUB_SHA")
+            grep -qvE "$UNREAD" <<< "$changed" || code=false
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"

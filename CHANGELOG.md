@@ -1,5 +1,55 @@
 # Changelog
 
+## Unreleased
+
+The client now works against the interoperability server of grpc-go, in every
+unary case. `interop/REPORT.md` has the cases.
+
+### Added
+
+- Responses compressed with gzip are read. Before, the request said that it
+  accepts them, and the response was refused. A compressed message may grow to
+  `maxResponseSize:`, or to `GRPCRequest defaultMaxDecompressedSize` without one,
+  and signals `GRPCMessageTooLarge` beyond.
+- `GRPCDeadlineExceeded`, a `GRPCTransportError`, is signalled when the deadline of
+  a request passes.
+- `GRPCHTTP2Transport>>connectTo:` answers a connection that runs several calls,
+  one after the other. `GRPCHTTP2Connection>>isUsable` says if it takes another.
+- Documentation in `docs/`, comments with an example in the classes, and the MIT
+  licence.
+
+### Changed
+
+These can need a change in a program:
+
+- A deadline covers the whole call, from the search of the address on. Before, it
+  limited each wait of the socket, so a call could take much longer.
+- Errors of the network are signalled as `GRPCTransportError`. Before, the errors
+  of the sockets came through, such as `ConnectionTimedOut`. A handler for `Error`
+  still catches them.
+- A stream of a `streamFactory:` has to understand `isDataAvailable`, and `socket`,
+  which can answer `nil`. The streams of Zodiac do.
+- `acceptedMessageEncodings:` refuses an encoding that the library cannot read.
+- `GRPCHTTP2ResponseAccumulator>>consume:` is gone.
+
+### Fixed
+
+- Flow control. The client sent requests past the window of the server, which
+  could end the connection or make a call wait forever, and stopped reading a
+  response of a certain size. It now respects the windows of the call and of the
+  connection, reads while it sends, gives credit back while it reads, and follows a
+  change of the initial window of the server.
+- A deadline stops a call that waits to send, and no longer leaves the socket open.
+- A reset, a GOAWAY and a closed connection each give an error that says which it
+  was, and the reason the server gave.
+- After a reset or an early response, the client stops sending the request.
+- Frames with padding or priority are read, and frames of an unknown type are
+  skipped, as HTTP/2 asks.
+- HPACK: wrong padding of Huffman codes and a change of the table size inside a
+  block are refused, sizes are counted in bytes, the server learns when the table
+  of the client changes, and the table size a server sets no longer changes how
+  its own headers are read.
+
 ## v0.1.0 — 2026-10-26
 
 First tagged release of the existing pure-Pharo unary gRPC client, supporting

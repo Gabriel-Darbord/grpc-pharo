@@ -1,99 +1,75 @@
 # grpc-pharo
 
-`grpc-pharo` is a pure-Pharo gRPC client library.
+[![Pharo](https://img.shields.io/badge/Pharo-12--15-%23aac9ff.svg)](https://github.com/pharo-project/Pharo)
+[![CI](https://github.com/Gabriel-Darbord/grpc-pharo/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/Gabriel-Darbord/grpc-pharo/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
 
-Current scope:
+grpc-pharo is a [gRPC](https://grpc.io) client written in Pharo. It calls a
+method of a server with one message and gets one message back. HTTP/2 and the
+compression of its headers are written in Pharo too, so there is no native
+library to install.
 
-- client-side only
-- unary RPC only
-- protobuf payloads
-- HTTP/2 transport
-- request framing
-- response parsing
-- metadata headers
-- trailers handling
-- `grpc-status` / `grpc-message`
-- deadline / timeout header support
-- optional gzip request framing support
+The messages are bytes. A protobuf library makes them and reads them.
 
-This project exists to provide a small, reusable gRPC transport for Pharo
-without depending on native `libgrpc` bindings.
-
-## Status
-
-This is early but real software.
-
-It is already good enough to back OpenTelemetry OTLP/gRPC trace export and
-related unary gRPC integrations. It is not yet a full general-purpose gRPC
-implementation.
-
-Not supported yet:
-
-- server support
-- client / server / bidi streaming
-- resolver / load balancer / service config machinery
-- generated stubs
-
-## Packages
-
-- `GRPC-Core`: request, response, metadata, status, endpoint, transport, unary call
-- `GRPC-HTTP2`: pure-Pharo HTTP/2 transport and HPACK support
-- `GRPC-Tests`: focused unit tests
-
-## Loading
-
-Supports Pharo 12–15. Releases use semantic versioning; pin an exact release
-tag for reproducible dependency loads. See [VERSIONING.md](VERSIONING.md) and
-the [changelog](CHANGELOG.md).
+## Load
 
 ```smalltalk
 Metacello new
-  baseline: 'GRPC';
-  repository: 'github://Gabriel-Darbord/grpc-pharo:v0.1.0/src';
-  load.
+	baseline: 'GRPC';
+	repository: 'github://Gabriel-Darbord/grpc-pharo:v0.1.0/src';
+	load.
 ```
 
-To load tests too:
-
-```smalltalk
-Metacello new
-  baseline: 'GRPC';
-  repository: 'github://Gabriel-Darbord/grpc-pharo:v0.1.0/src';
-  load: 'all'.
-```
+This loads a release. The [changelog](CHANGELOG.md) says what each release
+changed, and what is on `main` but in no release yet.
 
 ## Example
 
-```smalltalk
-| endpoint request channel response |
-endpoint := GRPCEndpoint fromString: 'http://127.0.0.1:4317'.
-request := GRPCRequest
-  service: 'opentelemetry.proto.collector.trace.v1.TraceService'
-  method: 'Export'
-  payload: #[ ].
-channel := GRPCChannel
-  endpoint: endpoint
-  transport: GRPCHTTP2Transport new.
-response := channel executeUnaryRequest: request.
-response status isOk.
+Start a server. This one is an OpenTelemetry collector:
+
+```sh
+docker run --rm -p 127.0.0.1:4317:4317 ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.157.0
 ```
 
-## Response size limit
+Then call it from Pharo. An empty payload is a valid message for this method:
 
-`GRPCRequest>>maxResponseSize:` sets the maximum unary response message size in
-bytes. It defaults to `nil`, preserving unlimited responses for existing callers;
-OTLP callers explicitly configure their 4 MiB default. The five-byte gRPC message envelope is excluded from that
-limit. The HTTP/2 reader checks the remaining DATA budget across frames before
-reading each payload. An oversized response signals `GRPCMessageTooLarge`, and
-the transport closes its stream. Callers should treat this as non-retryable.
+```smalltalk
+| channel request response |
+channel := GRPCChannel
+	endpoint: (GRPCEndpoint fromString: 'http://127.0.0.1:4317')
+	transport: GRPCHTTP2Transport new.
+request := GRPCRequest
+	service: 'opentelemetry.proto.collector.trace.v1.TraceService'
+	method: 'Export'
+	payload: #[ ].
+request timeoutNanos: 5 * 1000 * 1000 * 1000.
+response := channel executeUnaryRequest: request.
+response status codeName. "'OK'"
+```
 
-Compressed responses remain unsupported.
+## What it does not cover
 
-## Interoperability
+- Streaming calls, in any direction.
+- A gRPC server.
+- Code made from `.proto` files.
+- Several calls at the same time on one connection.
+- Checking the certificate of a server, see [TLS](docs/connections.md#tls).
+- Load balancing, retries, and service configuration.
 
-[interop/REPORT.md](interop/REPORT.md) says how the client behaves against the
-Go interoperability server of gRPC, and where in the code each failure comes
-from. `interop/run.sh` writes it again: it builds the server at a pinned
-version, runs the cases in a fresh Pharo image, and removes both. It needs Go,
-Git, curl and unzip. The harness has its own baseline, in `interop/src`, which
-the library's does not load.
+## Documentation
+
+- [Requests and responses](docs/requests.md): messages, metadata, and the
+  status of a call.
+- [Deadlines and errors](docs/errors.md): how a call ends when it does not
+  succeed.
+- [Compression and size limits](docs/compression.md): gzip, and how large a
+  response may be.
+- [Connections](docs/connections.md): TLS, flow control, several calls on one
+  connection, and streams of your own.
+- [Interoperability](docs/interoperability.md): the checks against the Go
+  server, with their [report](interop/REPORT.md).
+- [Development](docs/development.md): the packages, the tests and the CI.
+- [Versioning](docs/versioning.md): what a version number promises.
+
+## Licence
+
+[MIT](LICENSE)
