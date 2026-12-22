@@ -88,3 +88,12 @@ reading each payload. An oversized response signals `GRPCMessageTooLarge`, and
 the transport closes its stream. Callers should treat this as non-retryable.
 
 Compressed responses remain unsupported.
+
+## Interoperability
+
+[interop/REPORT.md](interop/REPORT.md) says how the client behaves against the
+Go interoperability server of gRPC, and where in the code each failure comes
+from. `interop/run.sh` writes it again: it builds the server at a pinned
+version, runs the cases in a fresh Pharo image, and removes both. It needs Go,
+Git, curl and unzip. The harness has its own baseline, in `interop/src`, which
+the library's does not load.

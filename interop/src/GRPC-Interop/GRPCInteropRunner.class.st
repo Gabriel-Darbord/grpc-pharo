@@ -1,0 +1,250 @@
+"
+I hold the cases, run them against a server, and write the report. interop/run.sh starts the server and calls me from a fresh image:
+
+	GRPCInteropRunner runFromEnvironment
+
+I run one call at a time, each on a connection of its own, as the transport makes them. Each case is called #callsPerCase times, for some endings depend on a race in the server.
+"
+Class {
+	#name : 'GRPCInteropRunner',
+	#superclass : 'Object',
+	#instVars : [
+		'endpoint',
+		'standardCases',
+		'uploadCases',
+		'downloadCases'
+	],
+	#category : 'GRPC-Interop',
+	#package : 'GRPC-Interop'
+}
+
+{ #category : 'instance creation' }
+GRPCInteropRunner class >> endpoint: aGRPCEndpoint [
+
+	^ self new setEndpoint: aGRPCEndpoint
+]
+
+{ #category : 'running' }
+GRPCInteropRunner class >> runFromEnvironment [
+	"The interface with run.sh"
+
+	| environment runner |
+	environment := Smalltalk os environment.
+	runner := self endpoint: (GRPCEndpoint fromString: (environment at: 'INTEROP_SERVER')).
+	runner run.
+	(GRPCInteropReport on: runner)
+		environment: environment;
+		writeTo: (environment at: 'INTEROP_REPORT') asFileReference
+]
+
+{ #category : 'accessing' }
+GRPCInteropRunner >> allCases [
+
+	^ standardCases , uploadCases , downloadCases
+]
+
+{ #category : 'accessing' }
+GRPCInteropRunner >> callsPerCase [
+	"Enough to see an ending that comes now and then, and that a case that passes does so each time"
+
+	^ 100
+]
+
+{ #category : 'accessing' }
+GRPCInteropRunner >> downloadCases [
+
+	^ downloadCases
+]
+
+{ #category : 'cases' }
+GRPCInteropRunner >> downloadOfEnvelopedSize: anInteger [
+
+	| bodySize |
+	bodySize := GRPCInteropMessage bodySizeForEnvelopedSize: anInteger.
+	^ (GRPCInteropCase named: 'download')
+		  message: (GRPCInteropMessage requestWithResponseSize: bodySize);
+		  observeStatus: 'OK';
+		  observeBodySize: bodySize;
+		  yourself
+]
+
+{ #category : 'cases' }
+GRPCInteropRunner >> downloadSizes [
+	"In the envelope. The window is 65,535; 65,540 is a message that fills it without its envelope, 314,172 the one of large_unary."
+
+	^ #( 1000 16384 65534 65535 65536 65540 131071 314172 )
+]
+
+{ #category : 'initialization' }
+GRPCInteropRunner >> initialize [
+
+	super initialize.
+	standardCases := self makeStandardCases.
+	uploadCases := (self uploadSizes collect: [ :each | self uploadOfEnvelopedSize: each ])
+	               , (self uploadSizesInOneWrite collect: [ :each | (self uploadOfEnvelopedSize: each) inOneWrite; yourself ]).
+	downloadCases := self downloadSizes collect: [ :each | self downloadOfEnvelopedSize: each ]
+]
+
+{ #category : 'cases' }
+GRPCInteropRunner >> largeUnary [
+
+	^ (GRPCInteropCase named: 'large_unary')
+		  message: self largeUnaryMessage;
+		  observeStatus: 'OK';
+		  observeBodySize: 314159;
+		  yourself
+]
+
+{ #category : 'cases' }
+GRPCInteropRunner >> largeUnaryMessage [
+
+	^ (GRPCInteropMessage requestWithResponseSize: 314159) , (GRPCInteropMessage requestWithBodySize: 271828)
+]
+
+{ #category : 'cases' }
+GRPCInteropRunner >> makeStandardCases [
+	"In the order of interop-test-descriptions.md, with the values it asks for"
+
+	| emptyUnary |
+	emptyUnary := (GRPCInteropCase named: 'empty_unary')
+		              method: 'EmptyCall';
+		              observeStatus: 'OK';
+		              observe: 'message bytes'
+		              expect: 0
+		              by: [ :response | response payload ifNotNil: [ :payload | payload size ] ];
+		              yourself.
+	^ {
+		  emptyUnary.
+		  self largeUnary.
+		  (self withEchoedMetadata: self largeUnary named: 'custom_metadata').
+		  (self withEchoedMetadata: (self uploadOfEnvelopedSize: 1000) named: 'custom_metadata, small message').
+		  (self statusCaseNamed: 'status_code_and_message' message: 'test status message').
+		  (self
+			   statusCaseNamed: 'special_status_message'
+			   message: self specialStatusMessage).
+		  (self unimplementedCaseNamed: 'unimplemented_method' service: 'grpc.testing.TestService').
+		  (self unimplementedCaseNamed: 'unimplemented_service' service: 'grpc.testing.UnimplementedService') }
+]
+
+{ #category : 'running' }
+GRPCInteropRunner >> run [
+
+	self allCases do: [ :each |
+		each runAgainst: endpoint times: self callsPerCase within: self timeLimit.
+		Stdio stdout
+			<< (each isPassed
+					 ifTrue: [ 'pass  ' ]
+					 ifFalse: [ 'FAIL  ' ]);
+			<< each name;
+			<< ', sends ';
+			<< (GRPCInteropReport integer: each envelopedRequestSize);
+			<< ' bytes, asks for ';
+			<< (each responseBodySize
+					 ifNil: [ 'none' ]
+					 ifNotNil: [ :size | GRPCInteropReport integer: size ]);
+			lf;
+			flush ]
+]
+
+{ #category : 'initialization' }
+GRPCInteropRunner >> setEndpoint: aGRPCEndpoint [
+
+	endpoint := aGRPCEndpoint
+]
+
+{ #category : 'cases' }
+GRPCInteropRunner >> specialStatusMessage [
+	"\t\ntest with whitespace\r\nand Unicode BMP U+263A and non-BMP U+1F608\t\n"
+
+	^ String streamContents: [ :stream |
+		  stream
+			  tab;
+			  lf;
+			  nextPutAll: 'test with whitespace';
+			  cr;
+			  lf;
+			  nextPutAll: 'and Unicode BMP ';
+			  nextPut: (Character value: 16r263A);
+			  nextPutAll: ' and non-BMP ';
+			  nextPut: (Character value: 16r1F608);
+			  tab;
+			  lf ]
+]
+
+{ #category : 'accessing' }
+GRPCInteropRunner >> standardCases [
+
+	^ standardCases
+]
+
+{ #category : 'cases' }
+GRPCInteropRunner >> statusCaseNamed: aString message: messageString [
+
+	^ (GRPCInteropCase named: aString)
+		  message: (GRPCInteropMessage requestWithStatusCode: 2 message: messageString);
+		  observeStatus: 'UNKNOWN';
+		  observe: 'status message' expect: messageString by: [ :response | response status message ];
+		  yourself
+]
+
+{ #category : 'accessing' }
+GRPCInteropRunner >> timeLimit [
+	"Of one call. A call that passes takes some ten milliseconds here."
+
+	^ 3 seconds
+]
+
+{ #category : 'cases' }
+GRPCInteropRunner >> unimplementedCaseNamed: aString service: serviceString [
+
+	^ (GRPCInteropCase named: aString)
+		  service: serviceString;
+		  method: 'UnimplementedCall';
+		  observeStatus: 'UNIMPLEMENTED';
+		  yourself
+]
+
+{ #category : 'accessing' }
+GRPCInteropRunner >> uploadCases [
+
+	^ uploadCases
+]
+
+{ #category : 'cases' }
+GRPCInteropRunner >> uploadOfEnvelopedSize: anInteger [
+	"The answer is asked to be empty, so that only the request can meet a limit."
+
+	^ (GRPCInteropCase named: 'upload')
+		  message: (GRPCInteropMessage requestWithBodySize: (GRPCInteropMessage bodySizeForEnvelopedSize: anInteger));
+		  observeStatus: 'OK';
+		  observeBodySize: 0;
+		  yourself
+]
+
+{ #category : 'cases' }
+GRPCInteropRunner >> uploadSizes [
+	"In the envelope. A quarter of the window is 16,383, where grpc-go first gives bytes back; a DATA frame holds 16,384; the window is 65,535; 65,540 is a message that fills it without its envelope, 271,841 the one of large_unary."
+
+	^ #( 1000 16382 16383 16384 16385 65534 65535 65536 65540 131071 271841 )
+]
+
+{ #category : 'cases' }
+GRPCInteropRunner >> uploadSizesInOneWrite [
+	"Past the window an upload ends in one of two ways, by a race in the server. As the client writes, the reset came from never to four times in ten, by the load of the computer; in one write, more than eight times in ten. These cases are there so that each run shows it."
+
+	^ #( 65536 271841 )
+]
+
+{ #category : 'cases' }
+GRPCInteropRunner >> withEchoedMetadata: aCase named: aString [
+
+	^ aCase
+		  name: aString;
+		  metadataAt: 'x-grpc-test-echo-initial' put: 'test_initial_metadata_value';
+		  metadataAt: 'x-grpc-test-echo-trailing-bin' put: #[ 171 171 171 ];
+		  observe: 'initial metadata' expect: 'test_initial_metadata_value' by: [ :response |
+			  response initialMetadata valueAt: 'x-grpc-test-echo-initial' ifAbsent: [ nil ] ];
+		  observe: 'trailing metadata' expect: #[ 171 171 171 ] by: [ :response |
+			  response trailingMetadata valueAt: 'x-grpc-test-echo-trailing-bin' ifAbsent: [ nil ] ];
+		  yourself
+]
