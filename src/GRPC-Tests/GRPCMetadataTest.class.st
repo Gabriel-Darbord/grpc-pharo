@@ -1,3 +1,6 @@
+"
+I check how metadata goes to HTTP headers and comes back, and what may not be sent.
+"
 Class {
 	#name : 'GRPCMetadataTest',
 	#superclass : 'TestCase',
@@ -8,35 +11,57 @@ Class {
 { #category : 'tests' }
 GRPCMetadataTest >> testDecodesCommaJoinedBinaryHeadersIntoSeparateEntries [
 
-	| metadata values |
-	metadata := GRPCMetadata fromHttpHeaderAssociations: {
-			'trace-bin' -> 'AQI,AwQ=' }.
-	values := metadata allValuesAt: 'trace-bin'.
-	self assert: values size equals: 2.
-	self assert: values first equals: #[ 1 2 ].
-	self assert: values second equals: #[ 3 4 ]
+	| metadata |
+	metadata := GRPCMetadata fromHttpHeaderAssociations: { ('trace-bin' -> 'AQI,AwQ=') }.
+	self assert: (metadata allValuesAt: 'trace-bin') equals: {
+		#[ 1 2 ].
+		#[ 3 4 ] }
 ]
 
 { #category : 'tests' }
 GRPCMetadataTest >> testEncodesAsciiAndBinaryHeadersForHttp [
 
-	| metadata headers |
+	| metadata |
 	metadata := GRPCMetadata new.
 	metadata
 		addKey: 'authorization' value: 'Bearer 42';
 		addKey: 'trace-bin' value: #[ 1 2 3 ].
-	headers := metadata httpHeaderAssociations.
-	self assert: headers size equals: 2.
-	self assert: headers first equals: 'authorization' -> 'Bearer 42'.
-	self assert: headers second equals: 'trace-bin' -> 'AQID'
+	self assert: metadata httpHeaderAssociations asArray equals: {
+		('authorization' -> 'Bearer 42').
+		('trace-bin' -> 'AQID') }
 ]
 
 { #category : 'tests' }
-GRPCMetadataTest >> testRejectsInvalidOutgoingMetadataKeys [
+GRPCMetadataTest >> testKeepsEmptyBinaryValues [
 
 	| metadata |
 	metadata := GRPCMetadata new.
-	self
-		should: [ metadata addKey: 'Bad-Key' value: 'value' ]
-		raise: GRPCProtocolError
+	metadata addKey: 'trace-bin' value: #[  ].
+	self assert: metadata httpHeaderAssociations asArray equals: { ('trace-bin' -> '') }.
+	{
+		('' -> { #[  ] }).
+		('AQI,,AwQ=' -> {
+			 #[ 1 2 ].
+			 #[  ].
+			 #[ 3 4 ] }).
+		('AQI, ' -> {
+			 #[ 1 2 ].
+			 #[  ] }) } do: [ :each |
+		metadata := GRPCMetadata fromHttpHeaderAssociations: { ('trace-bin' -> each key) }.
+		self assert: (metadata allValuesAt: 'trace-bin') equals: each value ]
+]
+
+{ #category : 'tests' }
+GRPCMetadataTest >> testRejectsInvalidOutgoingMetadata [
+
+	| metadata |
+	metadata := GRPCMetadata new.
+	{
+		('Bad-Key' -> 'value').
+		('' -> 'value').
+		('key' -> '').
+		('key' -> #[ 1 ]).
+		('key' -> String lf).
+		('key-bin' -> 'text') } do: [ :each | self should: [ metadata addKey: each key value: each value ] raise: GRPCProtocolError ].
+	self assertEmpty: metadata
 ]

@@ -1,0 +1,100 @@
+# grpc-pharo against the Go interoperability server
+
+Written by `interop/run.sh`. Run it again instead of editing this file.
+
+- Library: the directory `src` with the Git tree `47f277323575`
+- Server: `google.golang.org/grpc/interop/server` v1.86.0, without TLS
+- Image: Pharo14.0-SNAPSHOT.build.830.sha.869e4afb96.arch.64bit
+- Each case: 100 calls, one after the other, each stopped after 3 seconds. A case ends at its first call that hangs.
+
+**32 of 32 cases pass.** A case passes when all its calls give what is expected, and none sends more DATA than the server had allowed by then.
+
+## Standard cases
+
+The unary ones of the [interoperability test descriptions](https://github.com/grpc/grpc/blob/master/doc/interop-test-descriptions.md).
+
+The last column is the Go client of the same version against the same server, run once for each case. In its `custom_metadata` it sends and asks for one byte, instead of the sizes of the description. The second `custom_metadata` here does the same.
+
+| Case | Expected | Happened | Result | Go client |
+|---|---|---|---|---|
+| empty_unary | status `'OK'`, messages `1`, message `ByteArray['']` | As expected | pass | pass |
+| large_unary | status `'OK'`, messages `1`, payload body bytes `314159` | As expected | pass | pass |
+| custom_metadata | status `'OK'`, messages `1`, payload body bytes `314159`, initial metadata `['test_initial_metadata_value']`, trailing metadata `[ByteArray['ababab']]` | As expected | pass | no such call |
+| custom_metadata, as the Go client sends it | status `'OK'`, messages `1`, payload body bytes `1`, initial metadata `['test_initial_metadata_value']`, trailing metadata `[ByteArray['0a0b0a0b0a0b']]` | As expected | pass | pass |
+| status_code_and_message | status `'UNKNOWN'`, messages `0`, status message `'test status message'` | As expected | pass | pass |
+| special_status_message | status `'UNKNOWN'`, messages `0`, status message `'\t\ntest with whitespace\r\nand Unicode BMP ☺ and non-BMP 😈\t\n'` | As expected | pass | pass |
+| unimplemented_method | status `'UNIMPLEMENTED'`, messages `0` | As expected | pass | pass |
+| unimplemented_service | status `'UNIMPLEMENTED'`, messages `0` | As expected | pass | pass |
+
+## Upload size
+
+A request with a body of the size given, whose answer is empty. "Past the window" is the most bytes that were sent beyond what the server had allowed. "In one write" gives TCP the same bytes in fewer pieces.
+
+| Enveloped | Message | Body | Past the window | Expected | Happened | Result |
+|---:|---:|---:|---:|---|---|---|
+| 1,000 | 995 | 989 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 16,382 | 16,377 | 16,371 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 16,383 | 16,378 | 16,372 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 16,384 | 16,379 | 16,373 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 16,385 | 16,380 | 16,374 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 65,534 | 65,529 | 65,521 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 65,535 | 65,530 | 65,522 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 65,536 | 65,531 | 65,523 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 65,540 | 65,535 | 65,527 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 131,071 | 131,066 | 131,058 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 271,841 | 271,836 | 271,828 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 65,536, in one write | 65,531 | 65,523 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 271,841, in one write | 271,836 | 271,828 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+
+## Download size
+
+A request of a few bytes that asks for a body of the size given.
+
+| Enveloped | Message | Body | Expected | Happened | Result |
+|---:|---:|---:|---|---|---|
+| 1,000 | 995 | 989 | status `'OK'`, messages `1`, payload body bytes `989` | As expected | pass |
+| 16,384 | 16,379 | 16,373 | status `'OK'`, messages `1`, payload body bytes `16373` | As expected | pass |
+| 65,534 | 65,529 | 65,521 | status `'OK'`, messages `1`, payload body bytes `65521` | As expected | pass |
+| 65,535 | 65,530 | 65,522 | status `'OK'`, messages `1`, payload body bytes `65522` | As expected | pass |
+| 65,536 | 65,531 | 65,523 | status `'OK'`, messages `1`, payload body bytes `65523` | As expected | pass |
+| 65,540 | 65,535 | 65,527 | status `'OK'`, messages `1`, payload body bytes `65527` | As expected | pass |
+| 131,071 | 131,066 | 131,058 | status `'OK'`, messages `1`, payload body bytes `131058` | As expected | pass |
+| 314,172 | 314,167 | 314,159 | status `'OK'`, messages `1`, payload body bytes `314159` | As expected | pass |
+
+## Calls that share a connection
+
+In the other cases each call has a connection of its own. Here all calls of a case use the same one, so they also share its windows and its header tables.
+
+| Case | Expected | Happened | Result |
+|---|---|---|---|
+| empty_unary | status `'OK'`, messages `1`, message `ByteArray['']` | As expected | pass |
+| large_unary | status `'OK'`, messages `1`, payload body bytes `314159` | As expected | pass |
+| status_code_and_message | status `'UNKNOWN'`, messages `0`, status message `'test status message'` | As expected | pass |
+
+## Header blocks
+
+The [HPACK test cases](https://github.com/http2jp/hpack-test-case) at `8a1406e7d14bfcb6c046021f13cc15cfb162726d`: the same headers, written by several encoders, and decoded by this library. The library also encodes those of `raw-data`, and decodes the result.
+
+| Encoder | Blocks decoded | Result |
+|---|---:|---|
+| go-hpack | 3,384 | pass |
+| haskell-http2-linear | 3,384 | pass |
+| haskell-http2-linear-huffman | 3,384 | pass |
+| haskell-http2-naive | 3,384 | pass |
+| haskell-http2-naive-huffman | 3,384 | pass |
+| haskell-http2-static | 3,384 | pass |
+| haskell-http2-static-huffman | 3,384 | pass |
+| nghttp2 | 3,384 | pass |
+| nghttp2-16384-4096 | 3,267 | pass |
+| nghttp2-change-table-size | 3,267 | pass |
+| node-http2-hpack | 3,384 | pass |
+| python-hpack | 3,384 | pass |
+| raw-data | 3,384 | pass |
+| swift-nio-hpack-huffman | 3,384 | pass |
+| swift-nio-hpack-plain-text | 3,384 | pass |
+
+## Not covered
+
+- The streaming cases, and the streaming half of `custom_metadata` and `status_code_and_message`: the client is unary only.
+- `client_compressed_unary` and `server_compressed_unary`: this server does not support compression. The tests of the library cover it.
+- The cases for credentials and load balancers, and TLS.

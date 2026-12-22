@@ -1,3 +1,9 @@
+"
+I write and read the envelope that gRPC puts around each message: one byte that says whether it is compressed, and four with its size.
+
+	bytes := GRPCMessageFramer frameMessage: #[ 1 2 3 ] compressed: false.
+	(GRPCMessageFramer readFramesFromBytes: bytes) first payload
+"
 Class {
 	#name : 'GRPCMessageFramer',
 	#superclass : 'Object',
@@ -9,9 +15,12 @@ Class {
 GRPCMessageFramer class >> frame: aGRPCMessageFrame [
 
 	^ ByteArray streamContents: [ :stream |
-		stream nextPut: (aGRPCMessageFrame isCompressed ifTrue: [ 1 ] ifFalse: [ 0 ]).
-		self writeLength: aGRPCMessageFrame payload size on: stream.
-		stream nextPutAll: aGRPCMessageFrame payload ]
+		  stream
+			  nextPut: (aGRPCMessageFrame isCompressed
+				   ifTrue: [ 1 ]
+				   ifFalse: [ 0 ]);
+			  nextPutAll: (aGRPCMessageFrame payload size asByteArrayOfSize: 4);
+			  nextPutAll: aGRPCMessageFrame payload ]
 ]
 
 { #category : 'encoding' }
@@ -25,8 +34,7 @@ GRPCMessageFramer class >> readFramesFrom: aReadStream [
 
 	| frames |
 	frames := OrderedCollection new.
-	[ aReadStream atEnd ] whileFalse: [
-		frames add: (self readSingleFrameFrom: aReadStream) ].
+	[ aReadStream atEnd ] whileFalse: [ frames add: (self readSingleFrameFrom: aReadStream) ].
 	^ frames asArray
 ]
 
@@ -40,14 +48,9 @@ GRPCMessageFramer class >> readFramesFromBytes: aByteArray [
 GRPCMessageFramer class >> readLengthFrom: aReadStream [
 
 	| bytes |
-	bytes := (1 to: 4) collect: [ :ignored |
-		aReadStream atEnd ifTrue: [
-			GRPCProtocolError signal: 'Truncated gRPC length prefix' ].
-		aReadStream next ].
-	^ (((bytes first bitShift: 24)
-		bitOr: (bytes second bitShift: 16))
-		bitOr: (bytes third bitShift: 8))
-		bitOr: bytes fourth
+	bytes := aReadStream next: 4.
+	bytes size = 4 ifFalse: [ GRPCProtocolError signal: 'Truncated gRPC length prefix' ].
+	^ bytes unsignedLongAt: 1 bigEndian: true
 ]
 
 { #category : 'private' }
@@ -55,8 +58,7 @@ GRPCMessageFramer class >> readPayloadOfLength: anInteger from: aReadStream [
 
 	| payload |
 	payload := aReadStream next: anInteger.
-	payload size = anInteger ifFalse: [
-		GRPCProtocolError signal: 'Truncated gRPC message payload' ].
+	payload size = anInteger ifFalse: [ GRPCProtocolError signal: 'Truncated gRPC message payload' ].
 	^ payload
 ]
 
@@ -64,21 +66,10 @@ GRPCMessageFramer class >> readPayloadOfLength: anInteger from: aReadStream [
 GRPCMessageFramer class >> readSingleFrameFrom: aReadStream [
 
 	| compressedFlag length payload |
-	aReadStream atEnd ifTrue: [
-		GRPCProtocolError signal: 'Missing gRPC frame data' ].
+	aReadStream atEnd ifTrue: [ GRPCProtocolError signal: 'Missing gRPC frame data' ].
 	compressedFlag := aReadStream next.
-	((compressedFlag = 0) or: [ compressedFlag = 1 ]) ifFalse: [
-		GRPCProtocolError signal: 'Invalid gRPC compressed flag' ].
+	(compressedFlag between: 0 and: 1) ifFalse: [ GRPCProtocolError signal: 'Invalid gRPC compressed flag' ].
 	length := self readLengthFrom: aReadStream.
 	payload := self readPayloadOfLength: length from: aReadStream.
 	^ GRPCMessageFrame payload: payload compressed: compressedFlag = 1
-]
-
-{ #category : 'private' }
-GRPCMessageFramer class >> writeLength: anInteger on: aWriteStream [
-
-	anInteger < 0 ifTrue: [
-		GRPCProtocolError signal: 'gRPC frame lengths must be non-negative' ].
-	24 to: 0 by: -8 do: [ :shift |
-		aWriteStream nextPut: ((anInteger bitShift: shift negated) bitAnd: 16rFF) ]
 ]

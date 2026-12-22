@@ -1,3 +1,8 @@
+"
+I am one message as gRPC sends it: the bytes, and whether they are compressed.
+
+	GRPCMessageFrame payload: #[ 1 2 3 ] compressed: false
+"
 Class {
 	#name : 'GRPCMessageFrame',
 	#superclass : 'Object',
@@ -13,9 +18,9 @@ Class {
 GRPCMessageFrame class >> payload: aByteArray compressed: aBoolean [
 
 	^ self new
-		payload: aByteArray;
-		compressed: aBoolean;
-		yourself
+		  payload: aByteArray;
+		  compressed: aBoolean;
+		  yourself
 ]
 
 { #category : 'accessing' }

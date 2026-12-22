@@ -1,3 +1,12 @@
+"
+I am the table of recent headers that both sides of a connection keep, the newest first. When a new header does not fit, the oldest ones leave.
+
+	table := GRPCHPACKDynamicTable new.
+	table insert: (GRPCHPACKHeaderField name: 'x-tenant' value: 'blue').
+	table nameIndexOf: 'x-tenant'
+
+My size is counted in bytes as RFC 7541 says, 4.1.
+"
 Class {
 	#name : 'GRPCHPACKDynamicTable',
 	#superclass : 'Object',
@@ -20,16 +29,14 @@ GRPCHPACKDynamicTable >> clear [
 { #category : 'accessing' }
 GRPCHPACKDynamicTable >> exactIndexOf: aGRPCHPACKHeaderField [
 
-	entries withIndexDo: [ :eachEntry :index |
-		eachEntry = aGRPCHPACKHeaderField ifTrue: [ ^ index ] ].
+	entries withIndexDo: [ :eachEntry :index | eachEntry = aGRPCHPACKHeaderField ifTrue: [ ^ index ] ].
 	^ nil
 ]
 
 { #category : 'accessing' }
 GRPCHPACKDynamicTable >> fieldAtOffset: anInteger [
 
-	^ entries at: anInteger + 1 ifAbsent: [
-		GRPCProtocolError signal: 'Invalid HPACK dynamic table index' ]
+	^ entries at: anInteger + 1 ifAbsent: [ GRPCProtocolError signal: 'Invalid HPACK dynamic table index' ]
 ]
 
 { #category : 'initialization' }
@@ -70,8 +77,7 @@ GRPCHPACKDynamicTable >> maxByteCount: anInteger [
 { #category : 'accessing' }
 GRPCHPACKDynamicTable >> nameIndexOf: aNameString [
 
-	entries withIndexDo: [ :eachEntry :index |
-		eachEntry name = aNameString ifTrue: [ ^ index ] ].
+	entries withIndexDo: [ :eachEntry :index | eachEntry name = aNameString ifTrue: [ ^ index ] ].
 	^ nil
 ]
 

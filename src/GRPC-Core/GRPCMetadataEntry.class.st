@@ -1,3 +1,8 @@
+"
+I am one key of a GRPCMetadata with one value. I know how the value is written in an HTTP header: bytes become base64.
+
+	(GRPCMetadataEntry key: 'x-trace-bin' value: #[ 1 2 3 ]) httpHeaderValues
+"
 Class {
 	#name : 'GRPCMetadataEntry',
 	#superclass : 'Object',
@@ -13,24 +18,24 @@ Class {
 GRPCMetadataEntry class >> key: aString value: anObject [
 
 	^ self new
-		key: aString;
-		value: anObject;
-		yourself
+		  key: aString;
+		  value: anObject;
+		  yourself
 ]
 
 { #category : 'private' }
 GRPCMetadataEntry >> base64Encoder [
 
 	^ ZnBase64Encoder new
-		noPadding;
-		yourself
+		  noPadding;
+		  yourself
 ]
 
 { #category : 'accessing' }
 GRPCMetadataEntry >> httpHeaderValues [
 
 	self isBinary ifFalse: [ ^ { self value } ].
-	^ { self base64Encoder encode: self value }
+	^ { (self base64Encoder encode: self value) }
 ]
 
 { #category : 'testing' }
@@ -51,7 +56,7 @@ GRPCMetadataEntry >> key: aString [
 	key := aString
 ]
 
-{ #category : 'accessing' }
+{ #category : 'evaluating' }
 GRPCMetadataEntry >> value [
 
 	^ value

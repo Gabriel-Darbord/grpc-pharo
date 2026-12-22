@@ -1,3 +1,8 @@
+"
+I ask the other side for a sign of life, or give it with the same eight bytes.
+
+	GRPCHTTP2PingFrame ack: true payload1: 0 payload2: 42
+"
 Class {
 	#name : 'GRPCHTTP2PingFrame',
 	#superclass : 'GRPCHTTP2Frame',
@@ -14,11 +19,23 @@ Class {
 GRPCHTTP2PingFrame class >> ack: aBoolean payload1: firstInteger payload2: secondInteger [
 
 	^ self new
-		streamId: 0;
-		acknowledgment: aBoolean;
-		payload1: firstInteger;
-		payload2: secondInteger;
-		yourself
+		  streamId: 0;
+		  acknowledgment: aBoolean;
+		  payload1: firstInteger;
+		  payload2: secondInteger;
+		  yourself
+]
+
+{ #category : 'reading' }
+GRPCHTTP2PingFrame class >> read: aGRPCHTTP2FrameHeader from: aReadStream using: aGRPCHTTP2FrameReader [
+
+	^ aGRPCHTTP2FrameReader readPingFrame: aGRPCHTTP2FrameHeader from: aReadStream
+]
+
+{ #category : 'constants' }
+GRPCHTTP2PingFrame class >> type [
+
+	^ 6
 ]
 
 { #category : 'accessing' }
@@ -55,6 +72,12 @@ GRPCHTTP2PingFrame >> payload2 [
 GRPCHTTP2PingFrame >> payload2: anInteger [
 
 	payload2 := anInteger
+]
+
+{ #category : 'dispatching' }
+GRPCHTTP2PingFrame >> receivedBy: aGRPCHTTP2Connection [
+
+	aGRPCHTTP2Connection receivePing: self
 ]
 
 { #category : 'writing' }

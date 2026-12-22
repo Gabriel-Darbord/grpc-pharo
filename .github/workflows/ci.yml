@@ -1,30 +1,68 @@
 name: CI
 
-env:
-  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+# Every push and pull request runs this workflow, so its gate always reports.
+# changes.yml tells whether a job reads what the change touches; without one the
+# jobs are skipped whole and take no runner. The job no merge waits for runs in
+# optional.yml.
 
 on:
   push:
     branches: [ main ]
   pull_request:
-    branches: [ main ]
+
+permissions:
+  contents: read
 
 jobs:
+  changes:
+    uses: ./.github/workflows/changes.yml
+
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        smalltalk:
-          - Pharo64-12
-          - Pharo64-13
-          - Pharo64-14
-          - Pharo64-15
+        smalltalk: [ Pharo64-12, Pharo64-13, Pharo64-14 ]
     name: ${{ matrix.smalltalk }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: hpi-swa/setup-smalltalkCI@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hpi-swa/setup-smalltalkCI@c0a3a3b942ac515b6c3846ca2f65802d353757ef # 1.6.3
         with:
           smalltalk-image: ${{ matrix.smalltalk }}
-      - run: smalltalkci -s ${{ matrix.smalltalk }} .smalltalk.ston
+      - run: smalltalkci -s ${{ matrix.smalltalk }}
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         timeout-minutes: 15
+
+  # The cases of interop/REPORT.md. The report of this run is in the summary of
+  # the job, also when a case fails.
+  interop:
+    name: Interoperability
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26'
+          cache: false
+      - run: interop/run.sh "$RUNNER_TEMP/report.md"
+      - name: Show the report
+        if: always()
+        run: if [ -f "$RUNNER_TEMP/report.md" ]; then cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+
+  # The one check to require: it passes when every job above passed, or was
+  # skipped because the change touches nothing it reads.
+  gate:
+    name: All jobs passed
+    needs: [ changes, test, interop ]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check every job
+        run: test "${{ needs.changes.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}" = true

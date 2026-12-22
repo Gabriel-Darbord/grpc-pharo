@@ -1,3 +1,12 @@
+"
+I am what a server answered to a request. Look at my status first: a call that the server refused also gives a response.
+
+	response status isOk
+		ifTrue: [ response payload ]
+		ifFalse: [ response status message ]
+
+My payload is the bytes of the message, or nil when the call failed. The metadata the server sent is in initialMetadata and trailingMetadata.
+"
 Class {
 	#name : 'GRPCResponse',
 	#superclass : 'Object',
@@ -13,6 +22,16 @@ Class {
 	#package : 'GRPC-Core'
 }
 
+{ #category : 'validating' }
+GRPCResponse >> checkIsUnary [
+	"A unary call has one message. Only a call that failed may have none."
+
+	messageFrames size > 1 ifTrue: [
+		GRPCProtocolError signal: ('The server sent {1} messages, and a unary call has one' format: { messageFrames size }) ].
+	(messageFrames isEmpty and: [ self status isOk ]) ifTrue: [
+		GRPCProtocolError signal: 'The server sent the status OK and no message' ]
+]
+
 { #category : 'accessing' }
 GRPCResponse >> contentType [
 
@@ -23,6 +42,17 @@ GRPCResponse >> contentType [
 GRPCResponse >> contentType: aStringOrNil [
 
 	contentType := aStringOrNil
+]
+
+{ #category : 'decoding' }
+GRPCResponse >> decompressMessagesUpTo: anInteger [
+	"Replaces the messages the server compressed. None may grow past the size given."
+
+	| decoder |
+	decoder := GRPCMessageDecoder
+		           encoding: (initialMetadata valueAt: 'grpc-encoding' ifAbsent: [ 'identity' ])
+		           maximumSize: anInteger.
+	messageFrames := messageFrames collect: [ :each | decoder decode: each ]
 ]
 
 { #category : 'accessing' }
@@ -37,15 +67,6 @@ GRPCResponse >> httpStatus: anIntegerOrNil [
 	httpStatus := anIntegerOrNil
 ]
 
-{ #category : 'initialization' }
-GRPCResponse >> initialize [
-
-	super initialize.
-	initialMetadata := GRPCMetadata new.
-	trailingMetadata := GRPCMetadata new.
-	messageFrames := #(  )
-]
-
 { #category : 'accessing' }
 GRPCResponse >> initialMetadata [
 
@@ -56,6 +77,15 @@ GRPCResponse >> initialMetadata [
 GRPCResponse >> initialMetadata: aGRPCMetadata [
 
 	initialMetadata := aGRPCMetadata
+]
+
+{ #category : 'initialization' }
+GRPCResponse >> initialize [
+
+	super initialize.
+	initialMetadata := GRPCMetadata new.
+	trailingMetadata := GRPCMetadata new.
+	messageFrames := #(  )
 ]
 
 { #category : 'accessing' }
@@ -77,6 +107,16 @@ GRPCResponse >> payload [
 	^ messageFrames first payload
 ]
 
+{ #category : 'private' }
+GRPCResponse >> resolvedStatus [
+	"A response without a gRPC status can come from something else, such as a proxy. Its HTTP status then says what happened, unless that is 200."
+
+	(trailingMetadata allValuesAt: 'grpc-status') ifEmpty: [
+		(trailingMetadata isEmpty or: [ httpStatus ~= 200 ]) ifTrue: [
+			^ GRPCStatus synthesizedFromHttpStatus: httpStatus contentType: contentType ] ].
+	^ GRPCStatus fromTrailers: trailingMetadata
+]
+
 { #category : 'accessing' }
 GRPCResponse >> status [
 
@@ -87,15 +127,6 @@ GRPCResponse >> status [
 GRPCResponse >> status: aGRPCStatus [
 
 	status := aGRPCStatus
-]
-
-{ #category : 'private' }
-GRPCResponse >> resolvedStatus [
-
-	trailingMetadata isEmpty ifFalse: [ ^ GRPCStatus fromTrailers: trailingMetadata ].
-	^ GRPCStatus
-		synthesizedFromHttpStatus: httpStatus
-		contentType: contentType
 ]
 
 { #category : 'accessing' }

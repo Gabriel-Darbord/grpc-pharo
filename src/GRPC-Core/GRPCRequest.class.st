@@ -1,3 +1,19 @@
+"
+I am a request to call one method of a service with one message. The message is bytes, which a protobuf library makes.
+
+	request := GRPCRequest service: 'my.package.Greeter' method: 'Hello' payload: #[ ].
+	request timeoutNanos: 5 * 1000 * 1000 * 1000.
+	request maxResponseSize: 4 * 1024 * 1024.
+	request metadata addKey: 'authorization' value: 'Bearer token'
+
+To send a message compressed, give me the bytes already compressed and name the encoding. I do not compress them:
+
+	request
+		payload: compressedBytes;
+		messageEncoding: 'gzip'
+
+Everything but the service, the method and the payload is optional.
+"
 Class {
 	#name : 'GRPCRequest',
 	#superclass : 'Object',
@@ -17,31 +33,43 @@ Class {
 	#package : 'GRPC-Core'
 }
 
+{ #category : 'constants' }
+GRPCRequest class >> defaultMaxDecompressedSize [
+
+	^ 4 * 1024 * 1024
+]
+
 { #category : 'instance creation' }
 GRPCRequest class >> service: aServiceName method: aMethodName payload: aByteArray [
 
 	^ self new
-		serviceName: aServiceName;
-		methodName: aMethodName;
-		payload: aByteArray;
-		yourself
+		  serviceName: aServiceName;
+		  methodName: aMethodName;
+		  payload: aByteArray;
+		  yourself
 ]
 
 { #category : 'timeouts' }
 GRPCRequest class >> timeoutHeaderValueForNanos: aPositiveInteger [
+	"The header holds eight digits at most, so a longer timeout takes a larger unit and is rounded down."
 
-	| cutoff timeoutNanos |
-	cutoff := 100000000.
-	timeoutNanos := aPositiveInteger max: 1.
-	timeoutNanos < cutoff ifTrue: [ ^ timeoutNanos asString , 'n' ].
-	timeoutNanos < (cutoff * 1000) ifTrue: [ ^ (timeoutNanos // 1000) asString , 'u' ].
-	timeoutNanos < (cutoff * 1000 * 1000) ifTrue: [
-		^ (timeoutNanos // 1000000) asString , 'm' ].
-	timeoutNanos < (cutoff * 1000 * 1000 * 1000) ifTrue: [
-		^ (timeoutNanos // 1000000000) asString , 'S' ].
-	timeoutNanos < (cutoff * 1000 * 1000 * 1000 * 60) ifTrue: [
-		^ (timeoutNanos // 60000000000) asString , 'M' ].
-	^ (timeoutNanos // 3600000000000) asString , 'H'
+	| nanos unit |
+	nanos := aPositiveInteger max: 1.
+	unit := self timeoutUnits detect: [ :each | nanos // each key < 100000000 ] ifNone: [ self timeoutUnits last ].
+	^ (nanos // unit key) printString , unit value
+]
+
+{ #category : 'timeouts' }
+GRPCRequest class >> timeoutUnits [
+	"The nanoseconds in each unit that grpc-timeout knows, the smallest first"
+
+	^ {
+		  (1 -> 'n').
+		  (1000 -> 'u').
+		  (1000000 -> 'm').
+		  (1000000000 -> 'S').
+		  (60 * 1000000000 -> 'M').
+		  (3600 * 1000000000 -> 'H') }
 ]
 
 { #category : 'accessing' }
@@ -52,7 +80,11 @@ GRPCRequest >> acceptedMessageEncodings [
 
 { #category : 'accessing' }
 GRPCRequest >> acceptedMessageEncodings: aCollection [
+	"What the server may compress its response with. Only what this library can read makes sense."
 
+	aCollection do: [ :each |
+		(GRPCMessageDecoder supportedEncodings includes: each) ifFalse: [
+			GRPCProtocolError signal: ('This library cannot read messages compressed with {1}' format: { each }) ] ].
 	acceptedMessageEncodings := aCollection asArray
 ]
 
@@ -71,34 +103,25 @@ GRPCRequest >> contentType: aString [
 { #category : 'encoding' }
 GRPCRequest >> framedPayload [
 
-	^ GRPCMessageFramer
-		frameMessage: self payload
-		compressed: self usesMessageCompression
+	^ GRPCMessageFramer frameMessage: self payload compressed: self usesMessageCompression
 ]
 
 { #category : 'headers' }
 GRPCRequest >> grpcAcceptEncodingHeaderValue [
 
-	^ String streamContents: [ :stream |
-		self acceptedMessageEncodings
-			do: [ :eachEncoding | stream nextPutAll: eachEncoding ]
-			separatedBy: [ stream nextPut: $, ] ]
+	^ ',' join: self acceptedMessageEncodings
 ]
 
 { #category : 'headers' }
 GRPCRequest >> grpcTimeoutHeaderValue [
 
-	timeoutNanos ifNil: [ ^ nil ].
-	^ self class timeoutHeaderValueForNanos: timeoutNanos
+	^ timeoutNanos ifNotNil: [ :nanos | self class timeoutHeaderValueForNanos: nanos ]
 ]
 
 { #category : 'headers' }
 GRPCRequest >> headerFieldsForEndpoint: aGRPCEndpoint [
 
-	^ self
-		headerFieldsForEndpoint: aGRPCEndpoint
-		defaultMetadata: GRPCMetadata new
-		userAgent: nil
+	^ self headerFieldsForEndpoint: aGRPCEndpoint defaultMetadata: GRPCMetadata new userAgent: nil
 ]
 
 { #category : 'headers' }
@@ -118,8 +141,7 @@ GRPCRequest >> headerFieldsForEndpoint: aGRPCEndpoint defaultMetadata: defaultMe
 	headers
 		add: 'te' -> 'trailers';
 		add: 'content-type' -> self contentType.
-	self usesMessageCompression ifTrue: [
-		headers add: 'grpc-encoding' -> self messageEncoding ].
+	self usesMessageCompression ifTrue: [ headers add: 'grpc-encoding' -> self messageEncoding ].
 	headers add: 'grpc-accept-encoding' -> self grpcAcceptEncodingHeaderValue.
 	effectiveUserAgent ifNotNil: [ headers add: 'user-agent' -> effectiveUserAgent ].
 	headers addAll: effectiveMetadata httpHeaderAssociations.
@@ -130,14 +152,22 @@ GRPCRequest >> headerFieldsForEndpoint: aGRPCEndpoint defaultMetadata: defaultMe
 GRPCRequest >> initialize [
 
 	super initialize.
-	payload := #[ ].
+	payload := #[  ].
 	metadata := GRPCMetadata new.
-	acceptedMessageEncodings := #( 'identity' 'gzip' ).
+	acceptedMessageEncodings := GRPCMessageDecoder supportedEncodings.
 	contentType := 'application/grpc+proto'
 ]
 
 { #category : 'accessing' }
+GRPCRequest >> maxDecompressedSize [
+	"The size a compressed response may grow to. There is always one, for a small response can hold a very large message."
+
+	^ maxResponseSize ifNil: [ self class defaultMaxDecompressedSize ]
+]
+
+{ #category : 'accessing' }
 GRPCRequest >> maxResponseSize [
+	"The size of the largest message to accept, compressed and not. nil sets no limit on what the server sends."
 
 	^ maxResponseSize
 ]
@@ -191,11 +221,11 @@ GRPCRequest >> methodName: aString [
 GRPCRequest >> path [
 
 	^ String streamContents: [ :stream |
-		stream
-			nextPut: $/;
-			nextPutAll: self serviceName;
-			nextPut: $/;
-			nextPutAll: self methodName ]
+		  stream
+			  nextPut: $/;
+			  nextPutAll: self serviceName;
+			  nextPut: $/;
+			  nextPutAll: self methodName ]
 ]
 
 { #category : 'accessing' }
@@ -207,8 +237,7 @@ GRPCRequest >> payload [
 { #category : 'accessing' }
 GRPCRequest >> payload: aByteArray [
 
-	(aByteArray isKindOf: ByteArray) ifFalse: [
-		GRPCProtocolError signal: 'gRPC request payloads must be ByteArrays' ].
+	(aByteArray isKindOf: ByteArray) ifFalse: [ GRPCProtocolError signal: 'gRPC request payloads must be ByteArrays' ].
 	payload := aByteArray
 ]
 
@@ -232,8 +261,17 @@ GRPCRequest >> timeoutNanos [
 
 { #category : 'accessing' }
 GRPCRequest >> timeoutNanos: anIntegerOrNil [
+	"The deadline of the call, counted from its start. nil sets none."
 
 	timeoutNanos := anIntegerOrNil
+]
+
+{ #category : 'timeouts' }
+GRPCRequest >> timeoutSecondsIfNone: aBlock [
+	"My deadline in the unit of socket streams, never shorter than it is"
+
+	timeoutNanos ifNil: [ ^ aBlock value ].
+	^ (timeoutNanos / 1000000000) ceiling max: 1
 ]
 
 { #category : 'accessing' }
@@ -251,6 +289,18 @@ GRPCRequest >> userAgent: aStringOrNil [
 { #category : 'testing' }
 GRPCRequest >> usesMessageCompression [
 
-	^ self messageEncoding notNil
-		and: [ (#( 'identity' 'none' ) includes: self messageEncoding) not ]
+	^ messageEncoding isNotNil and: [ (#( 'identity' 'none' ) includes: messageEncoding) not ]
+]
+
+{ #category : 'timeouts' }
+GRPCRequest >> valueWithinDeadline: aBlock [
+	"Answers the value of the block. Stops it wherever it waits when my deadline passes, then signals GRPCDeadlineExceeded."
+
+	| milliseconds |
+	timeoutNanos ifNil: [ ^ aBlock value ].
+	milliseconds := (timeoutNanos / 1000000) ceiling max: 1.
+	[ ^ aBlock value ] valueWithin: milliseconds milliSeconds onTimeout: [ "Signals below, once the block is unwound" ].
+	GRPCDeadlineExceeded signal: ('The call {1} took longer than its deadline of {2} ms' format: {
+		 self path.
+		 milliseconds })
 ]

@@ -1,3 +1,12 @@
+"
+I write HTTP/2 frames on a binary stream, and encode their headers. One of me serves one connection, since the headers refer to those before them.
+
+	writer := GRPCHTTP2FrameWriter new.
+	bytes := ByteArray streamContents: [ :stream |
+		         writer
+			         writeClientConnectionPrefaceOn: stream;
+			         writeFrame: GRPCHTTP2SettingsFrame acknowledgment on: stream ]
+"
 Class {
 	#name : 'GRPCHTTP2FrameWriter',
 	#superclass : 'Object',
@@ -11,8 +20,9 @@ Class {
 
 { #category : 'constants' }
 GRPCHTTP2FrameWriter class >> connectionPreface [
+	"What a client sends first on a connection (RFC 9113, 3.4)"
 
-	^ 'PRI * HTTP/2.0', String crlf, String crlf, 'SM', String crlf, String crlf
+	^ 'PRI * HTTP/2.0{1}{1}SM{1}{1}' format: { String crlf }
 ]
 
 { #category : 'constants' }
@@ -21,112 +31,16 @@ GRPCHTTP2FrameWriter class >> defaultMaxFrameSize [
 	^ 16384
 ]
 
-{ #category : 'writing' }
-GRPCHTTP2FrameWriter >> writeClientConnectionPrefaceOn: aWriteStream [
-
-	aWriteStream nextPutAll: self class connectionPreface asByteArray
-]
-
-{ #category : 'writing' }
-GRPCHTTP2FrameWriter >> writeDataFrame: aGRPCHTTP2DataFrame on: aWriteStream [
-
-	| payload offset remaining |
-	payload := aGRPCHTTP2DataFrame payload.
-	offset := 1.
-	remaining := payload size.
-	remaining = 0 ifTrue: [
-		self
-			writeFrameHeaderLength: 0
-			type: 0
-			flags: (aGRPCHTTP2DataFrame endStream ifTrue: [ 1 ] ifFalse: [ 0 ])
-			streamId: aGRPCHTTP2DataFrame streamId
-			on: aWriteStream.
-		^ self ].
-	[ remaining > 0 ] whileTrue: [
-		| chunkSize chunkFlags |
-		chunkSize := self maxFrameSize min: remaining.
-		chunkFlags := remaining = chunkSize
-			ifTrue: [ aGRPCHTTP2DataFrame endStream ifTrue: [ 1 ] ifFalse: [ 0 ] ]
-			ifFalse: [ 0 ].
-		self
-			writeFrameHeaderLength: chunkSize
-			type: 0
-			flags: chunkFlags
-			streamId: aGRPCHTTP2DataFrame streamId
-			on: aWriteStream.
-		aWriteStream
-			nextPutAll:
-			(payload copyFrom: offset to: offset + chunkSize - 1).
-		offset := offset + chunkSize.
-		remaining := remaining - chunkSize ]
-]
-
-{ #category : 'writing' }
-GRPCHTTP2FrameWriter >> writeFrame: aGRPCHTTP2Frame on: aWriteStream [
-
-	aGRPCHTTP2Frame writeOn: aWriteStream using: self
-]
-
 { #category : 'private' }
-GRPCHTTP2FrameWriter >> writeFrameHeaderLength: length type: typeInteger flags: flagsInteger streamId: streamIdInteger on: aWriteStream [
+GRPCHTTP2FrameWriter >> checkLengthOf: aGRPCHTTP2FrameHeader [
 
-	length > self maxFrameSize ifTrue: [
-		GRPCProtocolError signal: 'HTTP/2 frame exceeds configured max frame size' ].
-	self writeMedium: length on: aWriteStream.
-	aWriteStream
-		nextPut: typeInteger;
-		nextPut: flagsInteger.
-	self writeUInt32: (streamIdInteger bitAnd: 16r7FFFFFFF) on: aWriteStream
+	aGRPCHTTP2FrameHeader length > maxFrameSize ifTrue: [ GRPCProtocolError signal: 'HTTP/2 frame exceeds configured max frame size' ]
 ]
 
-{ #category : 'writing' }
-GRPCHTTP2FrameWriter >> writeGoAwayFrame: aGRPCHTTP2GoAwayFrame on: aWriteStream [
+{ #category : 'accessing' }
+GRPCHTTP2FrameWriter >> headerTableSizeSetting: anInteger [
 
-	| debugData |
-	debugData := aGRPCHTTP2GoAwayFrame debugData ifNil: [ #[ ] ].
-	self
-		writeFrameHeaderLength: 8 + debugData size
-		type: 7
-		flags: 0
-		streamId: 0
-		on: aWriteStream.
-	self writeUInt32: (aGRPCHTTP2GoAwayFrame lastStreamId bitAnd: 16r7FFFFFFF) on: aWriteStream.
-	self writeUInt32: aGRPCHTTP2GoAwayFrame errorCode on: aWriteStream.
-	aWriteStream nextPutAll: debugData
-]
-
-{ #category : 'writing' }
-GRPCHTTP2FrameWriter >> writeHeadersFrame: aGRPCHTTP2HeadersFrame on: aWriteStream [
-
-	| encodedHeaders firstChunkLength flags remaining offset |
-	encodedHeaders := hpackEncoder encodeHeaderBlock: aGRPCHTTP2HeadersFrame headers.
-	firstChunkLength := self maxFrameSize min: encodedHeaders size.
-	flags := encodedHeaders size = firstChunkLength ifTrue: [ 4 ] ifFalse: [ 0 ].
-	aGRPCHTTP2HeadersFrame endStream ifTrue: [ flags := flags bitOr: 1 ].
-	self
-		writeFrameHeaderLength: firstChunkLength
-		type: 1
-		flags: flags
-		streamId: aGRPCHTTP2HeadersFrame streamId
-		on: aWriteStream.
-	aWriteStream nextPutAll: (encodedHeaders first: firstChunkLength).
-	offset := firstChunkLength + 1.
-	remaining := encodedHeaders size - firstChunkLength.
-	[ remaining > 0 ] whileTrue: [
-		| chunkSize continuationFlags |
-		chunkSize := self maxFrameSize min: remaining.
-		continuationFlags := remaining = chunkSize ifTrue: [ 4 ] ifFalse: [ 0 ].
-		self
-			writeFrameHeaderLength: chunkSize
-			type: 9
-			flags: continuationFlags
-			streamId: aGRPCHTTP2HeadersFrame streamId
-			on: aWriteStream.
-		aWriteStream
-			nextPutAll:
-			(encodedHeaders copyFrom: offset to: offset + chunkSize - 1).
-		offset := offset + chunkSize.
-		remaining := remaining - chunkSize ]
+	hpackEncoder headerTableSizeSetting: anInteger
 ]
 
 { #category : 'initialization' }
@@ -135,12 +49,6 @@ GRPCHTTP2FrameWriter >> initialize [
 	super initialize.
 	hpackEncoder := GRPCHPACKEncoder new.
 	maxFrameSize := self class defaultMaxFrameSize
-]
-
-{ #category : 'accessing' }
-GRPCHTTP2FrameWriter >> headerTableSizeSetting: anInteger [
-
-	hpackEncoder headerTableSizeSetting: anInteger
 ]
 
 { #category : 'accessing' }
@@ -155,81 +63,142 @@ GRPCHTTP2FrameWriter >> maxFrameSize: anInteger [
 	maxFrameSize := anInteger
 ]
 
-{ #category : 'writing' }
-GRPCHTTP2FrameWriter >> writeMedium: anInteger on: aWriteStream [
+{ #category : 'private' }
+GRPCHTTP2FrameWriter >> piecesOf: aByteArray do: aBlock [
+	"Cuts the bytes into pieces that a frame can hold. The block takes a piece, and whether it is the last one. No bytes make one empty piece."
 
+	| stream |
+	stream := aByteArray readStream.
+	[
+		aBlock value: (stream next: maxFrameSize) value: stream atEnd.
+		stream atEnd ] whileFalse
+]
+
+{ #category : 'private' }
+GRPCHTTP2FrameWriter >> uInt32: anInteger [
+
+	^ anInteger asByteArrayOfSize: 4
+]
+
+{ #category : 'writing' }
+GRPCHTTP2FrameWriter >> writeClientConnectionPrefaceOn: aWriteStream [
+
+	aWriteStream nextPutAll: self class connectionPreface asByteArray
+]
+
+{ #category : 'writing' }
+GRPCHTTP2FrameWriter >> writeDataFrame: aGRPCHTTP2DataFrame on: aWriteStream [
+
+	self piecesOf: aGRPCHTTP2DataFrame payload do: [ :piece :isLast |
+		| header |
+		header := GRPCHTTP2FrameHeader type: GRPCHTTP2DataFrame type streamId: aGRPCHTTP2DataFrame streamId length: piece size.
+		(isLast and: [ aGRPCHTTP2DataFrame endStream ]) ifTrue: [ header beEndStream ].
+		self writeHeader: header payload: piece on: aWriteStream ]
+]
+
+{ #category : 'writing' }
+GRPCHTTP2FrameWriter >> writeFrame: aGRPCHTTP2Frame on: aWriteStream [
+
+	aGRPCHTTP2Frame writeOn: aWriteStream using: self
+]
+
+{ #category : 'writing' }
+GRPCHTTP2FrameWriter >> writeGoAwayFrame: aGRPCHTTP2GoAwayFrame on: aWriteStream [
+
+	| payload |
+	payload := (self uInt32: aGRPCHTTP2GoAwayFrame lastStreamId) , (self uInt32: aGRPCHTTP2GoAwayFrame errorCode)
+	           , (aGRPCHTTP2GoAwayFrame debugData ifNil: [ #[  ] ]).
+	self
+		writeType: GRPCHTTP2GoAwayFrame type
+		streamId: 0
+		payload: payload
+		on: aWriteStream
+]
+
+{ #category : 'private' }
+GRPCHTTP2FrameWriter >> writeHeader: aGRPCHTTP2FrameHeader payload: aByteArray on: aWriteStream [
+
+	self checkLengthOf: aGRPCHTTP2FrameHeader.
 	aWriteStream
-		nextPut: ((anInteger bitShift: -16) bitAnd: 16rFF);
-		nextPut: ((anInteger bitShift: -8) bitAnd: 16rFF);
-		nextPut: (anInteger bitAnd: 16rFF)
+		nextPutAll: aGRPCHTTP2FrameHeader asByteArray;
+		nextPutAll: aByteArray
+]
+
+{ #category : 'writing' }
+GRPCHTTP2FrameWriter >> writeHeadersFrame: aGRPCHTTP2HeadersFrame on: aWriteStream [
+	"What does not fit in the frame goes in CONTINUATION frames. Only the first frame says whether the stream ends."
+
+	| type |
+	type := GRPCHTTP2HeadersFrame type.
+	self piecesOf: (hpackEncoder encodeHeaderBlock: aGRPCHTTP2HeadersFrame headers) do: [ :piece :isLast |
+		| header |
+		header := GRPCHTTP2FrameHeader type: type streamId: aGRPCHTTP2HeadersFrame streamId length: piece size.
+		(aGRPCHTTP2HeadersFrame endStream and: [ type = GRPCHTTP2HeadersFrame type ]) ifTrue: [ header beEndStream ].
+		isLast ifTrue: [ header beEndHeaders ].
+		self writeHeader: header payload: piece on: aWriteStream.
+		type := GRPCHTTP2HeadersFrame continuationType ]
 ]
 
 { #category : 'writing' }
 GRPCHTTP2FrameWriter >> writePingFrame: aGRPCHTTP2PingFrame on: aWriteStream [
 
-	self
-		writeFrameHeaderLength: 8
-		type: 6
-		flags: (aGRPCHTTP2PingFrame acknowledgment ifTrue: [ 1 ] ifFalse: [ 0 ])
-		streamId: 0
-		on: aWriteStream.
-	self writeUInt32: aGRPCHTTP2PingFrame payload1 on: aWriteStream.
-	self writeUInt32: aGRPCHTTP2PingFrame payload2 on: aWriteStream
+	| header payload |
+	payload := (self uInt32: aGRPCHTTP2PingFrame payload1) , (self uInt32: aGRPCHTTP2PingFrame payload2).
+	header := GRPCHTTP2FrameHeader type: GRPCHTTP2PingFrame type streamId: 0 length: payload size.
+	aGRPCHTTP2PingFrame acknowledgment ifTrue: [ header beAcknowledgment ].
+	self writeHeader: header payload: payload on: aWriteStream
 ]
 
 { #category : 'writing' }
 GRPCHTTP2FrameWriter >> writeRstStreamFrame: aGRPCHTTP2RstStreamFrame on: aWriteStream [
 
 	self
-		writeFrameHeaderLength: 4
-		type: 3
-		flags: 0
+		writeType: GRPCHTTP2RstStreamFrame type
 		streamId: aGRPCHTTP2RstStreamFrame streamId
-		on: aWriteStream.
-	self writeUInt32: aGRPCHTTP2RstStreamFrame errorCode on: aWriteStream
+		payload: (self uInt32: aGRPCHTTP2RstStreamFrame errorCode)
+		on: aWriteStream
+]
+
+{ #category : 'private' }
+GRPCHTTP2FrameWriter >> writeSettingsAcknowledgmentOn: aWriteStream [
+
+	| header |
+	header := GRPCHTTP2FrameHeader type: GRPCHTTP2SettingsFrame type streamId: 0 length: 0.
+	header beAcknowledgment.
+	self writeHeader: header payload: #[  ] on: aWriteStream
 ]
 
 { #category : 'writing' }
 GRPCHTTP2FrameWriter >> writeSettingsFrame: aGRPCHTTP2SettingsFrame on: aWriteStream [
 
-	aGRPCHTTP2SettingsFrame acknowledgment
-		ifTrue: [
-			self writeFrameHeaderLength: 0 type: 4 flags: 1 streamId: 0 on: aWriteStream.
-			^ self ].
+	aGRPCHTTP2SettingsFrame acknowledgment ifTrue: [ ^ self writeSettingsAcknowledgmentOn: aWriteStream ].
 	self
-		writeFrameHeaderLength: aGRPCHTTP2SettingsFrame settings size * 6
-		type: 4
-		flags: 0
+		writeType: GRPCHTTP2SettingsFrame type
 		streamId: 0
-		on: aWriteStream.
-	aGRPCHTTP2SettingsFrame settings entriesDo: [ :id :value |
-		self writeUInt16: id on: aWriteStream.
-		self writeUInt32: value on: aWriteStream ]
+		payload: (ByteArray streamContents: [ :stream |
+			 aGRPCHTTP2SettingsFrame settings entriesDo: [ :id :value |
+				 stream
+					 nextPutAll: (id asByteArrayOfSize: 2);
+					 nextPutAll: (self uInt32: value) ] ])
+		on: aWriteStream
 ]
 
-{ #category : 'writing' }
-GRPCHTTP2FrameWriter >> writeUInt16: anInteger on: aWriteStream [
+{ #category : 'private' }
+GRPCHTTP2FrameWriter >> writeType: typeInteger streamId: streamInteger payload: aByteArray on: aWriteStream [
+	"Writes a frame without any flag."
 
-	aWriteStream
-		nextPut: ((anInteger bitShift: -8) bitAnd: 16rFF);
-		nextPut: (anInteger bitAnd: 16rFF)
-]
-
-{ #category : 'writing' }
-GRPCHTTP2FrameWriter >> writeUInt32: anInteger on: aWriteStream [
-
-	24 to: 0 by: -8 do: [ :shift |
-		aWriteStream nextPut: ((anInteger bitShift: shift negated) bitAnd: 16rFF) ]
+	self
+		writeHeader: (GRPCHTTP2FrameHeader type: typeInteger streamId: streamInteger length: aByteArray size)
+		payload: aByteArray
+		on: aWriteStream
 ]
 
 { #category : 'writing' }
 GRPCHTTP2FrameWriter >> writeWindowUpdateFrame: aGRPCHTTP2WindowUpdateFrame on: aWriteStream [
 
 	self
-		writeFrameHeaderLength: 4
-		type: 8
-		flags: 0
+		writeType: GRPCHTTP2WindowUpdateFrame type
 		streamId: aGRPCHTTP2WindowUpdateFrame streamId
-		on: aWriteStream.
-	self writeUInt32: (aGRPCHTTP2WindowUpdateFrame increment bitAnd: 16r7FFFFFFF) on: aWriteStream
+		payload: (self uInt32: aGRPCHTTP2WindowUpdateFrame increment)
+		on: aWriteStream
 ]

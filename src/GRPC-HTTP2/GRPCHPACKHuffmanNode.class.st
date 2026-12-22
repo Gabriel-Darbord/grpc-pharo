@@ -1,3 +1,9 @@
+"
+I am a step in the tree that GRPCHPACKHuffmanCodec decodes with. An internal node has a child for each value of the next eight bits. A terminal node has a symbol, and the number of those bits that belong to it.
+
+	node := GRPCHPACKHuffmanNode new.
+	node makeTerminalSymbol: 97 bits: 5
+"
 Class {
 	#name : 'GRPCHPACKHuffmanNode',
 	#superclass : 'Object',

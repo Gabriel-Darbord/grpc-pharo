@@ -1,3 +1,15 @@
+"
+I bring a request to a server and answer its response. GRPCHTTP2Transport does so over the network. A test can use a subclass that needs no server:
+
+	GRPCTransport << #MyTransport
+		slots: {};
+		package: 'MyTests'
+
+	MyTransport >> executeUnaryRequest: aRequest endpoint: anEndpoint defaultMetadata: aMetadata userAgent: aString
+		^ GRPCResponse new
+			  status: GRPCStatus ok;
+			  yourself
+"
 Class {
 	#name : 'GRPCTransport',
 	#superclass : 'Object',

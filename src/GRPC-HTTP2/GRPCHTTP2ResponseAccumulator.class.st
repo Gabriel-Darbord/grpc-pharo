@@ -1,81 +1,49 @@
+"
+I build a GRPCResponse from the frames of one stream: headers, then data, then trailers. A server that has only an error to say sends the headers alone.
+
+	accumulator := GRPCHTTP2ResponseAccumulator new.
+	accumulator consumeHeadersFrame: (GRPCHTTP2HeadersFrame
+			 streamId: 1
+			 headers: { ':status' -> '200'. 'grpc-status' -> '5' }
+			 endStream: true).
+	accumulator isComplete. ""true""
+	accumulator response status codeName ""'NOT_FOUND'""
+"
 Class {
 	#name : 'GRPCHTTP2ResponseAccumulator',
 	#superclass : 'Object',
 	#instVars : [
 		'response',
-		'payloadChunks',
-		'complete'
+		'complete',
+		'payload'
 	],
 	#category : 'GRPC-HTTP2',
 	#package : 'GRPC-HTTP2'
 }
 
-{ #category : 'private' }
-GRPCHTTP2ResponseAccumulator >> completeResponse [
-
-	| payload |
-	payload := ByteArray streamContents: [ :stream |
-		payloadChunks do: [ :eachChunk |
-			stream nextPutAll: eachChunk ] ].
-	payload isEmpty ifFalse: [
-		response messageFrames: (GRPCMessageFramer readFramesFromBytes: payload) ].
-	complete := true
-]
-
-{ #category : 'private' }
+{ #category : 'accumulating' }
 GRPCHTTP2ResponseAccumulator >> consumeDataFrame: aGRPCHTTP2DataFrame [
 
-	payloadChunks add: aGRPCHTTP2DataFrame payload.
-	aGRPCHTTP2DataFrame endStream ifTrue: [
-		self completeResponse ]
+	response httpStatus ifNil: [ GRPCProtocolError signal: 'The server sent DATA before the headers of its response' ].
+	payload nextPutAll: aGRPCHTTP2DataFrame payload.
+	complete := aGRPCHTTP2DataFrame endStream
 ]
 
-{ #category : 'private' }
+{ #category : 'accumulating' }
 GRPCHTTP2ResponseAccumulator >> consumeHeadersFrame: aGRPCHTTP2HeadersFrame [
+	"The first ones start the response, and the next ones are its trailers."
 
-	| headers metadata |
-	headers := aGRPCHTTP2HeadersFrame headers.
-	(response httpStatus isNil and: [ (self statusHeaderFrom: headers ifAbsent: [ nil ]) notNil ])
-		ifTrue: [
-			response httpStatus: (self parseStatusCode: (self statusHeaderFrom: headers ifAbsent: [ nil ])).
-			response contentType: (self headerNamed: 'content-type' in: headers ifAbsent: [ nil ]).
-			metadata := self metadataFromHeaders: headers.
-			response initialMetadata: metadata.
-			(aGRPCHTTP2HeadersFrame endStream and: [
-				(self headerNamed: 'grpc-status' in: headers ifAbsent: [ nil ]) notNil ])
-				ifTrue: [ response trailingMetadata: metadata ] ]
-		ifFalse: [
-			response trailingMetadata: (self metadataFromHeaders: headers) ].
-	aGRPCHTTP2HeadersFrame endStream ifTrue: [
-		self completeResponse ]
+	response httpStatus
+		ifNil: [ self startResponse: aGRPCHTTP2HeadersFrame ]
+		ifNotNil: [ self endResponse: aGRPCHTTP2HeadersFrame ]
 ]
 
 { #category : 'private' }
-GRPCHTTP2ResponseAccumulator >> consumeUnexpectedFrame: aGRPCHTTP2Frame [
+GRPCHTTP2ResponseAccumulator >> endResponse: aGRPCHTTP2HeadersFrame [
 
-	GRPCProtocolError
-		signal:
-		'Unexpected HTTP/2 frame in gRPC response: ',
-		aGRPCHTTP2Frame class name
-]
-
-{ #category : 'accessing' }
-GRPCHTTP2ResponseAccumulator >> consume: aGRPCHTTP2Frame [
-
-	aGRPCHTTP2Frame class = GRPCHTTP2HeadersFrame ifTrue: [
-		^ self consumeHeadersFrame: aGRPCHTTP2Frame ].
-	aGRPCHTTP2Frame class = GRPCHTTP2DataFrame ifTrue: [
-		^ self consumeDataFrame: aGRPCHTTP2Frame ].
-	self consumeUnexpectedFrame: aGRPCHTTP2Frame
-]
-
-{ #category : 'private' }
-GRPCHTTP2ResponseAccumulator >> headerNamed: aKeyString in: headers ifAbsent: aBlock [
-
-	^ headers
-		detect: [ :each | each key = aKeyString ]
-		ifFound: [ :match | match value ]
-		ifNone: aBlock
+	aGRPCHTTP2HeadersFrame endStream ifFalse: [ GRPCProtocolError signal: 'The server sent trailers that do not end its response' ].
+	response trailingMetadata: (self metadataFromHeaders: aGRPCHTTP2HeadersFrame headers).
+	complete := true
 ]
 
 { #category : 'initialization' }
@@ -83,7 +51,7 @@ GRPCHTTP2ResponseAccumulator >> initialize [
 
 	super initialize.
 	response := GRPCResponse new.
-	payloadChunks := OrderedCollection new.
+	payload := WriteStream on: #[  ].
 	complete := false
 ]
 
@@ -96,25 +64,47 @@ GRPCHTTP2ResponseAccumulator >> isComplete [
 { #category : 'private' }
 GRPCHTTP2ResponseAccumulator >> metadataFromHeaders: headers [
 
-	^ GRPCMetadata fromHttpHeaderAssociations:
-		(headers reject: [ :each | each key beginsWith: ':' ])
-]
-
-{ #category : 'private' }
-GRPCHTTP2ResponseAccumulator >> parseStatusCode: aStringOrNil [
-
-	aStringOrNil ifNil: [ ^ nil ].
-	^ [ aStringOrNil asInteger ] on: Error do: [ nil ]
+	^ GRPCMetadata fromHttpHeaderAssociations: (headers reject: [ :each | each key beginsWith: ':' ])
 ]
 
 { #category : 'accessing' }
 GRPCHTTP2ResponseAccumulator >> response [
+	"Ask me once I am complete. The body of a call that failed is not read. It can be the page of a proxy, or a message that was cut, and only the status says what happened."
 
+	response status isOk ifTrue: [ response messageFrames: (GRPCMessageFramer readFramesFromBytes: payload contents) ].
 	^ response
 ]
 
 { #category : 'private' }
-GRPCHTTP2ResponseAccumulator >> statusHeaderFrom: headers ifAbsent: aBlock [
+GRPCHTTP2ResponseAccumulator >> startResponse: aGRPCHTTP2HeadersFrame [
+	"A status from 100 to 199 only says that the response is still to come (RFC 9113, 8.1). Headers that also end the stream are the trailers too, when they have a 'grpc-status'."
 
-	^ self headerNamed: ':status' in: headers ifAbsent: aBlock
+	| metadata status |
+	status := self statusIn: aGRPCHTTP2HeadersFrame headers.
+	status ifNil: [ GRPCProtocolError signal: 'The server sent a response without an HTTP status' ].
+	(status between: 100 and: 199) ifTrue: [
+		aGRPCHTTP2HeadersFrame endStream ifTrue: [
+			GRPCProtocolError signal: ('The server ended its response with the HTTP status {1}' format: { status }) ].
+		^ self ].
+	metadata := self metadataFromHeaders: aGRPCHTTP2HeadersFrame headers.
+	self startResponseWithStatus: status metadata: metadata.
+	aGRPCHTTP2HeadersFrame endStream ifFalse: [ ^ self ].
+	(metadata allValuesAt: 'grpc-status') ifNotEmpty: [ response trailingMetadata: metadata ].
+	complete := true
+]
+
+{ #category : 'private' }
+GRPCHTTP2ResponseAccumulator >> startResponseWithStatus: anInteger metadata: aGRPCMetadata [
+
+	response
+		httpStatus: anInteger;
+		contentType: (aGRPCMetadata valueAt: 'content-type' ifAbsent: [ nil ]);
+		initialMetadata: aGRPCMetadata
+]
+
+{ #category : 'private' }
+GRPCHTTP2ResponseAccumulator >> statusIn: headers [
+	"Answers nil when no header gives the HTTP status."
+
+	^ headers detect: [ :each | each key = ':status' ] ifFound: [ :header | header value asInteger ] ifNone: [ nil ]
 ]
