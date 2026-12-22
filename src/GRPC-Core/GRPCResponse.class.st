@@ -57,15 +57,6 @@ GRPCResponse >> httpStatus: anIntegerOrNil [
 	httpStatus := anIntegerOrNil
 ]
 
-{ #category : 'initialization' }
-GRPCResponse >> initialize [
-
-	super initialize.
-	initialMetadata := GRPCMetadata new.
-	trailingMetadata := GRPCMetadata new.
-	messageFrames := #(  )
-]
-
 { #category : 'accessing' }
 GRPCResponse >> initialMetadata [
 
@@ -76,6 +67,15 @@ GRPCResponse >> initialMetadata [
 GRPCResponse >> initialMetadata: aGRPCMetadata [
 
 	initialMetadata := aGRPCMetadata
+]
+
+{ #category : 'initialization' }
+GRPCResponse >> initialize [
+
+	super initialize.
+	initialMetadata := GRPCMetadata new.
+	trailingMetadata := GRPCMetadata new.
+	messageFrames := #(  )
 ]
 
 { #category : 'accessing' }
@@ -97,6 +97,13 @@ GRPCResponse >> payload [
 	^ messageFrames first payload
 ]
 
+{ #category : 'private' }
+GRPCResponse >> resolvedStatus [
+
+	trailingMetadata isEmpty ifFalse: [ ^ GRPCStatus fromTrailers: trailingMetadata ].
+	^ GRPCStatus synthesizedFromHttpStatus: httpStatus contentType: contentType
+]
+
 { #category : 'accessing' }
 GRPCResponse >> status [
 
@@ -107,15 +114,6 @@ GRPCResponse >> status [
 GRPCResponse >> status: aGRPCStatus [
 
 	status := aGRPCStatus
-]
-
-{ #category : 'private' }
-GRPCResponse >> resolvedStatus [
-
-	trailingMetadata isEmpty ifFalse: [ ^ GRPCStatus fromTrailers: trailingMetadata ].
-	^ GRPCStatus
-		synthesizedFromHttpStatus: httpStatus
-		contentType: contentType
 ]
 
 { #category : 'accessing' }

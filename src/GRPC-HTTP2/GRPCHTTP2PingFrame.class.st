@@ -19,11 +19,23 @@ Class {
 GRPCHTTP2PingFrame class >> ack: aBoolean payload1: firstInteger payload2: secondInteger [
 
 	^ self new
-		streamId: 0;
-		acknowledgment: aBoolean;
-		payload1: firstInteger;
-		payload2: secondInteger;
-		yourself
+		  streamId: 0;
+		  acknowledgment: aBoolean;
+		  payload1: firstInteger;
+		  payload2: secondInteger;
+		  yourself
+]
+
+{ #category : 'reading' }
+GRPCHTTP2PingFrame class >> read: aGRPCHTTP2FrameHeader from: aReadStream using: aGRPCHTTP2FrameReader [
+
+	^ aGRPCHTTP2FrameReader readPingFrame: aGRPCHTTP2FrameHeader from: aReadStream
+]
+
+{ #category : 'constants' }
+GRPCHTTP2PingFrame class >> type [
+
+	^ 6
 ]
 
 { #category : 'accessing' }
@@ -62,14 +74,14 @@ GRPCHTTP2PingFrame >> payload2: anInteger [
 	payload2 := anInteger
 ]
 
-{ #category : 'writing' }
-GRPCHTTP2PingFrame >> writeOn: aWriteStream using: aGRPCHTTP2FrameWriter [
-
-	aGRPCHTTP2FrameWriter writePingFrame: self on: aWriteStream
-]
-
 { #category : 'dispatching' }
 GRPCHTTP2PingFrame >> receivedBy: aGRPCHTTP2Connection [
 
 	aGRPCHTTP2Connection receivePing: self
+]
+
+{ #category : 'writing' }
+GRPCHTTP2PingFrame >> writeOn: aWriteStream using: aGRPCHTTP2FrameWriter [
+
+	aGRPCHTTP2FrameWriter writePingFrame: self on: aWriteStream
 ]

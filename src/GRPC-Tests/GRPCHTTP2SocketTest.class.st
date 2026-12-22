@@ -21,14 +21,11 @@ GRPCHTTP2SocketTest >> assertDeadlineStops: aGRPCRequest scheme: aString [
 	| start |
 	start := Time millisecondClockValue.
 	self
-		should: [
-			(GRPCChannel
-				 endpoint: (GRPCEndpoint scheme: aString host: '127.0.0.1' port: listener localPort)
-				 transport: transport) executeUnaryRequest: aGRPCRequest ]
+		should: [ (self channelWithScheme: aString) executeUnaryRequest: aGRPCRequest ]
 		raise: GRPCDeadlineExceeded
 		whoseDescriptionIncludes: '/test.Service/Call'
 		description: 'The error names the call'.
-	self assert: (Time millisecondsSince: start) < 5000.
+	self assert: (Time millisecondsSince: start) < 5000 description: 'The deadline did not end the call'.
 	self assertServerDidItsPart
 ]
 
@@ -36,6 +33,18 @@ GRPCHTTP2SocketTest >> assertDeadlineStops: aGRPCRequest scheme: aString [
 GRPCHTTP2SocketTest >> assertServerDidItsPart [
 
 	self assert: serverEnding equals: nil
+]
+
+{ #category : 'helpers' }
+GRPCHTTP2SocketTest >> bytesOf: aGRPCHTTP2Frame [
+
+	^ ByteArray streamContents: [ :stream | GRPCHTTP2FrameWriter new writeFrame: aGRPCHTTP2Frame on: stream ]
+]
+
+{ #category : 'helpers' }
+GRPCHTTP2SocketTest >> channelWithScheme: aString [
+
+	^ GRPCChannel endpoint: (GRPCEndpoint scheme: aString host: '127.0.0.1' port: listener localPort) transport: transport
 ]
 
 { #category : 'helpers' }
@@ -52,15 +61,18 @@ GRPCHTTP2SocketTest >> serve: aBlock [
 
 	serverEnding := 'nobody connected'.
 	serverProcess := [
-	                 (listener waitForAcceptFor: 10) ifNotNil: [ :socket |
-		                 serverEnding := nil.
-		                 [ [ aBlock value: socket ] on: Error do: [ :error | serverEnding := error description ] ] ensure: [ socket destroy ] ] ] newProcess.
+		                 (listener waitForAcceptFor: 10) ifNotNil: [ :socket |
+			                 serverEnding := nil.
+			                 [
+				                 [ aBlock value: socket ]
+					                 on: Error
+					                 do: [ :error | serverEnding := error description ] ] ensure: [ socket destroy ] ] ] newProcess.
 	serverProcess
 		priority: Processor activePriority + 1;
 		resume
 ]
 
-{ #category : 'initialization' }
+{ #category : 'running' }
 GRPCHTTP2SocketTest >> setUp [
 
 	super setUp.
@@ -69,12 +81,35 @@ GRPCHTTP2SocketTest >> setUp [
 	transport := GRPCHTTP2Transport new
 ]
 
-{ #category : 'initialization' }
+{ #category : 'running' }
 GRPCHTTP2SocketTest >> tearDown [
 
 	serverProcess ifNotNil: [ serverProcess terminate ].
 	listener destroy.
 	super tearDown
+]
+
+{ #category : 'tests' }
+GRPCHTTP2SocketTest >> testClosesTheSocketOfTheCallItStops [
+	"A frame may be cut in the middle, so nobody may use the connection again."
+
+	| connection stream |
+	self serve: [ :socket | (Delay forSeconds: 10) wait ].
+	stream := ZdcSocketStream openConnectionToHost: NetNameResolver loopBackAddress port: listener localPort.
+	connection := GRPCHTTP2Connection
+		              endpoint: (GRPCEndpoint scheme: 'http' host: '127.0.0.1' port: listener localPort)
+		              stream: stream.
+	self
+		should: [ connection executeUnaryRequest: (self request: #[ 1 ]) defaultMetadata: GRPCMetadata new userAgent: nil ]
+		raise: GRPCDeadlineExceeded.
+	self assertServerDidItsPart.
+	self deny: connection isUsable.
+	self assert: stream socket equals: nil.
+	self
+		should: [ connection executeUnaryRequest: (self request: #[ 1 ]) defaultMetadata: GRPCMetadata new userAgent: nil ]
+		raise: GRPCTransportError
+		whoseDescriptionIncludes: 'is closed'
+		description: 'A closed connection says so'
 ]
 
 { #category : 'tests' }
@@ -89,18 +124,30 @@ GRPCHTTP2SocketTest >> testReadsAnEmptyFrameThatComesAlone [
 			(GRPCHTTP2HeadersFrame
 				 streamId: 1
 				 headers: {
-						 (':status' -> '200').
-						 ('content-type' -> 'application/grpc').
-						 ('grpc-status' -> '5') }
+					 (':status' -> '200').
+					 ('content-type' -> 'application/grpc').
+					 ('grpc-status' -> '5') }
 				 endStream: true) } do: [ :each |
-			socket sendData: (ByteArray streamContents: [ :stream | GRPCHTTP2FrameWriter new writeFrame: each on: stream ]).
-			(Delay forMilliseconds: 100) wait ].
+				socket sendData: (self bytesOf: each).
+				(Delay forMilliseconds: 100) wait ].
 		(Delay forSeconds: 10) wait ].
-	response := (GRPCChannel
-		             endpoint: (GRPCEndpoint scheme: 'http' host: '127.0.0.1' port: listener localPort)
-		             transport: transport) executeUnaryRequest: (GRPCRequest service: 'test.Service' method: 'Call' payload: #[ 1 ]).
-	self assert: response status code equals: 5.
+	response := (self channelWithScheme: 'http') executeUnaryRequest:
+		            (GRPCRequest service: 'test.Service' method: 'Call' payload: #[ 1 ]).
+	self assert: response status codeName equals: 'NOT_FOUND'.
 	self assertServerDidItsPart
+]
+
+{ #category : 'tests' }
+GRPCHTTP2SocketTest >> testRefusedConnectionIsATransportError [
+
+	| channel |
+	channel := self channelWithScheme: 'http'.
+	listener destroy.
+	self
+		should: [ channel executeUnaryRequest: (GRPCRequest service: 'test.Service' method: 'Call' payload: #[  ]) ]
+		raise: GRPCTransportError
+		whoseDescriptionIncludes: 'Cannot connect to ' , channel endpoint authority
+		description: 'The error names the server'
 ]
 
 { #category : 'tests' }
@@ -115,31 +162,32 @@ GRPCHTTP2SocketTest >> testStopsACallThatWaitsToRead [
 GRPCHTTP2SocketTest >> testStopsACallThatWaitsToWrite [
 	"The server gives all the credit there is, then does not read. The request is too large for the buffers of the system."
 
-	| bytes |
-	bytes := ByteArray streamContents: [ :stream |
-		         GRPCHTTP2FrameWriter new
-			         writeFrame: (GRPCHTTP2SettingsFrame settings: (GRPCHTTP2Settings withAssociation: 4 -> 16r7FFFFFFF)) on: stream;
-			         writeFrame: (GRPCHTTP2WindowUpdateFrame streamId: 0 increment: 16r7FFF0000) on: stream ].
+	| credit settings |
+	settings := self bytesOf: (GRPCHTTP2SettingsFrame settings: (GRPCHTTP2Settings withAssociation: 4 -> 16r7FFFFFFF)).
+	credit := self bytesOf: (GRPCHTTP2WindowUpdateFrame streamId: 0 increment: 16r7FFF0000).
 	self serve: [ :socket |
-		socket sendData: bytes.
+		socket
+			sendData: settings;
+			sendData: credit.
 		(Delay forSeconds: 10) wait ].
 	self assertDeadlineStops: (self request: (ByteArray new: 32 * 1024 * 1024)) scheme: 'http'
 ]
 
 { #category : 'tests' }
 GRPCHTTP2SocketTest >> testStopsACallWhoseServerKeepsTalking [
-	"Each wait for the server is short, but the call as a whole is not."
+	"Each wait for the server is short, but the call as a whole is not. The client then leaves while the server still sends."
 
 	| ping settings |
-	settings := ByteArray streamContents: [ :stream |
-		            GRPCHTTP2FrameWriter new writeFrame: (GRPCHTTP2SettingsFrame settings: GRPCHTTP2Settings new) on: stream ].
-	ping := ByteArray streamContents: [ :stream |
-		        GRPCHTTP2FrameWriter new writeFrame: (GRPCHTTP2PingFrame ack: true payload1: 0 payload2: 0) on: stream ].
+	settings := self bytesOf: (GRPCHTTP2SettingsFrame settings: GRPCHTTP2Settings new).
+	ping := self bytesOf: (GRPCHTTP2PingFrame ack: true payload1: 0 payload2: 0).
 	self serve: [ :socket |
 		socket sendData: settings.
-		[ 200 timesRepeat: [
-			socket sendData: ping.
-			(Delay forMilliseconds: 50) wait ] ] on: NetworkError do: [ :error | "the client left" ] ].
+		[
+			200 timesRepeat: [
+				socket sendData: ping.
+				(Delay forMilliseconds: 50) wait ] ]
+			on: NetworkError
+			do: [ :error | error return ] ].
 	self assertDeadlineStops: (self request: #[ 1 ]) scheme: 'http'
 ]
 
@@ -148,40 +196,4 @@ GRPCHTTP2SocketTest >> testStopsTheHandshakeOfTls [
 
 	self serve: [ :socket | (Delay forSeconds: 10) wait ].
 	self assertDeadlineStops: (self request: #[ 1 ]) scheme: 'https'
-]
-
-{ #category : 'tests' }
-GRPCHTTP2SocketTest >> testClosesTheSocketOfTheCallItStops [
-	"A frame may be cut in the middle, so nobody may use the connection again."
-
-	| connection stream |
-	self serve: [ :socket | (Delay forSeconds: 10) wait ].
-	stream := ZdcSocketStream openConnectionToHost: NetNameResolver loopBackAddress port: listener localPort.
-	connection := GRPCHTTP2Connection endpoint: (GRPCEndpoint scheme: 'http' host: '127.0.0.1' port: listener localPort) stream: stream.
-	self
-		should: [ connection executeUnaryRequest: (self request: #[ 1 ]) defaultMetadata: GRPCMetadata new userAgent: nil ]
-		raise: GRPCDeadlineExceeded.
-	self assertServerDidItsPart.
-	self deny: connection isUsable.
-	self assert: stream socket isNil.
-	self
-		should: [ connection executeUnaryRequest: (self request: #[ 1 ]) defaultMetadata: GRPCMetadata new userAgent: nil ]
-		raise: GRPCTransportError
-		whoseDescriptionIncludes: 'is closed'
-		description: 'A closed connection says so'
-]
-
-{ #category : 'tests' }
-GRPCHTTP2SocketTest >> testRefusedConnectionIsATransportError [
-
-	| port |
-	port := listener localPort.
-	listener destroy.
-	self
-		should: [
-			(GRPCChannel endpoint: (GRPCEndpoint scheme: 'http' host: '127.0.0.1' port: port) transport: transport)
-				executeUnaryRequest: (GRPCRequest service: 'test.Service' method: 'Call' payload: #[  ]) ]
-		raise: GRPCTransportError
-		whoseDescriptionIncludes: 'Cannot connect to 127.0.0.1:' , port printString
-		description: 'The error names the server'
 ]

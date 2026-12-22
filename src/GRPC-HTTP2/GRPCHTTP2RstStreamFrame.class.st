@@ -13,13 +13,25 @@ Class {
 	#package : 'GRPC-HTTP2'
 }
 
+{ #category : 'reading' }
+GRPCHTTP2RstStreamFrame class >> read: aGRPCHTTP2FrameHeader from: aReadStream using: aGRPCHTTP2FrameReader [
+
+	^ aGRPCHTTP2FrameReader readRstStreamFrame: aGRPCHTTP2FrameHeader from: aReadStream
+]
+
 { #category : 'instance creation' }
 GRPCHTTP2RstStreamFrame class >> streamId: anInteger errorCode: errorCodeInteger [
 
 	^ self new
-		streamId: anInteger;
-		errorCode: errorCodeInteger;
-		yourself
+		  streamId: anInteger;
+		  errorCode: errorCodeInteger;
+		  yourself
+]
+
+{ #category : 'constants' }
+GRPCHTTP2RstStreamFrame class >> type [
+
+	^ 3
 ]
 
 { #category : 'accessing' }
@@ -34,14 +46,14 @@ GRPCHTTP2RstStreamFrame >> errorCode: anInteger [
 	errorCode := anInteger
 ]
 
-{ #category : 'writing' }
-GRPCHTTP2RstStreamFrame >> writeOn: aWriteStream using: aGRPCHTTP2FrameWriter [
-
-	aGRPCHTTP2FrameWriter writeRstStreamFrame: self on: aWriteStream
-]
-
 { #category : 'dispatching' }
 GRPCHTTP2RstStreamFrame >> receivedBy: aGRPCHTTP2Connection [
 
 	aGRPCHTTP2Connection receiveReset: self
+]
+
+{ #category : 'writing' }
+GRPCHTTP2RstStreamFrame >> writeOn: aWriteStream using: aGRPCHTTP2FrameWriter [
+
+	aGRPCHTTP2FrameWriter writeRstStreamFrame: self on: aWriteStream
 ]

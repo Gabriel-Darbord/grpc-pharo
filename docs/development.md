@@ -25,9 +25,10 @@ machine.
 
 Two classes stand for a server:
 
-- `GRPCHTTP2FakeServer` answers in memory what the client does. It counts the
-  windows of flow control, and fails the test when the client goes past them or
-  waits for something that will never come.
+- `GRPCHTTP2FakeServer` answers in memory what the client does. Its `stream` is
+  the one to give to the client. It counts the windows of flow control, and fails
+  the test when the client goes past them or waits for something that will never
+  come.
 - `GRPCHTTP2MockStream` gives bytes that were written beforehand.
 
 `GRPCHTTP2SocketTest` uses real sockets, for what only a socket shows, such as a

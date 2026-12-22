@@ -19,8 +19,8 @@ Class {
 GRPCHTTP2Settings class >> withAssociation: anAssociation [
 
 	^ self new
-		at: anAssociation key put: anAssociation value;
-		yourself
+		  at: anAssociation key put: anAssociation value;
+		  yourself
 ]
 
 { #category : 'accessing' }

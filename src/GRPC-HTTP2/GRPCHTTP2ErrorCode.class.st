@@ -19,14 +19,17 @@ GRPCHTTP2ErrorCode class >> cancel [
 { #category : 'printing' }
 GRPCHTTP2ErrorCode class >> describe: anInteger [
 
-	^ (self names at: anInteger + 1 ifAbsent: [ 'unknown error code' ]) , ' (' , anInteger printString , ')'
+	^ '{1} ({2})' format: {
+		  (self names at: anInteger + 1 ifAbsent: [ 'unknown error code' ]).
+		  anInteger }
 ]
 
 { #category : 'constants' }
 GRPCHTTP2ErrorCode class >> names [
 
 	^ #( 'NO_ERROR' 'PROTOCOL_ERROR' 'INTERNAL_ERROR' 'FLOW_CONTROL_ERROR' 'SETTINGS_TIMEOUT' 'STREAM_CLOSED' 'FRAME_SIZE_ERROR'
-	     'REFUSED_STREAM' 'CANCEL' 'COMPRESSION_ERROR' 'CONNECT_ERROR' 'ENHANCE_YOUR_CALM' 'INADEQUATE_SECURITY' 'HTTP_1_1_REQUIRED' )
+	     'REFUSED_STREAM' 'CANCEL' 'COMPRESSION_ERROR' 'CONNECT_ERROR' 'ENHANCE_YOUR_CALM' 'INADEQUATE_SECURITY'
+	     'HTTP_1_1_REQUIRED' )
 ]
 
 { #category : 'constants' }

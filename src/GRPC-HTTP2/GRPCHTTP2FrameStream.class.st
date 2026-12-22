@@ -1,0 +1,142 @@
+"
+I read and write the frames of one connection, on the binary stream that goes to the server.
+
+	frames := GRPCHTTP2FrameStream on: (ZdcSocketStream openConnectionToHostNamed: 'localhost' port: 4317).
+	frames
+		writeConnectionPreface;
+		writeFrame: (GRPCHTTP2SettingsFrame settings: GRPCHTTP2Settings new);
+		flush.
+	frames nextFrame. ""the SETTINGS of the server""
+	frames close
+
+What I write stays in the buffer of the stream until I am flushed. I answer nil instead of a frame when the server has closed the connection.
+"
+Class {
+	#name : 'GRPCHTTP2FrameStream',
+	#superclass : 'Object',
+	#instVars : [
+		'stream',
+		'reader',
+		'writer',
+		'closed'
+	],
+	#category : 'GRPC-HTTP2',
+	#package : 'GRPC-HTTP2'
+}
+
+{ #category : 'instance creation' }
+GRPCHTTP2FrameStream class >> on: aStream [
+	"The stream understands what the comment of GRPCHTTP2Transport names."
+
+	^ self new setStream: aStream
+]
+
+{ #category : 'initialization' }
+GRPCHTTP2FrameStream >> close [
+	"Closes the socket at once. All that was to be sent is flushed by then; what is left in the buffer is a frame a deadline cut, and flushing it would wait again for a server that does not read. The stream still flushes when it closes, which fails on the closed socket."
+
+	closed ifTrue: [ ^ self ].
+	closed := true.
+	stream socket ifNotNil: [ :socket |
+		socket isValid ifTrue: [ socket close ].
+		socket destroy ].
+	[ stream close ]
+		on: NetworkError
+		do: [ :error | error return ]
+]
+
+{ #category : 'writing' }
+GRPCHTTP2FrameStream >> flush [
+
+	stream flush
+]
+
+{ #category : 'settings' }
+GRPCHTTP2FrameStream >> headerTableSizeSetting: anInteger [
+	"The largest table of headers that the server keeps for what I write"
+
+	writer headerTableSizeSetting: anInteger
+]
+
+{ #category : 'initialization' }
+GRPCHTTP2FrameStream >> initialize [
+
+	super initialize.
+	reader := GRPCHTTP2FrameReader new.
+	writer := GRPCHTTP2FrameWriter new.
+	closed := false
+]
+
+{ #category : 'testing' }
+GRPCHTTP2FrameStream >> isClosed [
+
+	^ closed
+]
+
+{ #category : 'testing' }
+GRPCHTTP2FrameStream >> isDataAvailable [
+	"Whether the server has sent something that is still to read"
+
+	^ stream isDataAvailable
+]
+
+{ #category : 'settings' }
+GRPCHTTP2FrameStream >> maxFrameSize [
+
+	^ writer maxFrameSize
+]
+
+{ #category : 'settings' }
+GRPCHTTP2FrameStream >> maxFrameSize: anInteger [
+	"The largest frame that the server reads"
+
+	writer maxFrameSize: anInteger
+]
+
+{ #category : 'settings' }
+GRPCHTTP2FrameStream >> maximumDataSize: anIntegerOrNil [
+	"How many bytes of DATA may still come. nil sets no limit."
+
+	reader maximumDataSize: anIntegerOrNil
+]
+
+{ #category : 'reading' }
+GRPCHTTP2FrameStream >> nextFrame [
+	"Waits for the server. Answers nil when it has closed the connection."
+
+	^ reader readNextFrameFrom: stream
+]
+
+{ #category : 'reading' }
+GRPCHTTP2FrameStream >> nextFrameAlreadyHere [
+	"Answers nil when nothing is here to read, or when the connection has failed."
+
+	^ [ stream isDataAvailable ifTrue: [ self nextFrame ] ]
+		  on: Error
+		  do: [ nil ]
+]
+
+{ #category : 'initialization' }
+GRPCHTTP2FrameStream >> setStream: aStream [
+
+	stream := aStream
+]
+
+{ #category : 'settings' }
+GRPCHTTP2FrameStream >> timeout: anInteger [
+	"In seconds, for each wait"
+
+	stream timeout: anInteger
+]
+
+{ #category : 'writing' }
+GRPCHTTP2FrameStream >> writeConnectionPreface [
+
+	writer writeClientConnectionPrefaceOn: stream
+]
+
+{ #category : 'writing' }
+GRPCHTTP2FrameStream >> writeFrame: aGRPCHTTP2Frame [
+
+	writer writeFrame: aGRPCHTTP2Frame on: stream
+]

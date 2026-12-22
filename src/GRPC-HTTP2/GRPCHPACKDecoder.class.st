@@ -25,37 +25,29 @@ GRPCHPACKDecoder >> addDecodedField: aGRPCHPACKHeaderField [
 { #category : 'private' }
 GRPCHPACKDecoder >> checkLowercaseName: aString [
 
-	(aString anySatisfy: [ :eachCharacter | eachCharacter between: $A and: $Z ])
-		ifTrue: [
-			GRPCProtocolError
-				signal: 'HPACK header names must be lowercase in HTTP/2' ]
+	(aString anySatisfy: [ :eachCharacter | eachCharacter between: $A and: $Z ]) ifTrue: [
+		GRPCProtocolError signal: 'HPACK header names must be lowercase in HTTP/2' ]
 ]
 
 { #category : 'accessing' }
 GRPCHPACKDecoder >> decodeHeaderBlock: aByteArray [
+	"Answers associations of a header name with its value, in their order."
 
 	| stream |
 	stream := aByteArray readStream.
 	decodedFields removeAll.
-	[ stream atEnd ] whileFalse: [
-		self readHeaderFrom: stream ].
-	^ (decodedFields collect: [ :each | each asAssociation ]) asArray
-]
-
-{ #category : 'private' }
-GRPCHPACKDecoder >> fieldAtStaticIndex: anInteger [
-
-	^ GRPCHPACKHeaderField staticTable at: anInteger ifAbsent: [
-		GRPCProtocolError signal: 'Invalid HPACK static index' ]
+	[ stream atEnd ] whileFalse: [ self readHeaderFrom: stream ].
+	^ decodedFields collect: [ :each | each asAssociation ] as: Array
 ]
 
 { #category : 'private' }
 GRPCHPACKDecoder >> fieldAtTableIndex: anInteger [
+	"The dynamic table comes after the static one, whose first index is 1."
 
-	anInteger <= GRPCHPACKHeaderField staticTable size
-		ifTrue: [ ^ self fieldAtStaticIndex: anInteger ].
-	^ dynamicTable
-		fieldAtOffset: anInteger - GRPCHPACKHeaderField staticTable size - 1
+	| staticTable |
+	staticTable := GRPCHPACKHeaderField staticTable.
+	anInteger = 0 ifTrue: [ GRPCProtocolError signal: 'Invalid HPACK index 0' ].
+	^ staticTable at: anInteger ifAbsent: [ dynamicTable fieldAtOffset: anInteger - staticTable size - 1 ]
 ]
 
 { #category : 'accessing' }
@@ -75,38 +67,21 @@ GRPCHPACKDecoder >> initialize [
 ]
 
 { #category : 'private' }
-GRPCHPACKDecoder >> readFieldNameAtIndex: anInteger [
+GRPCHPACKDecoder >> readHeaderFrom: aReadStream [
+	"The first bits say what follows, and the other bits of that byte start its number (RFC 7541, 6)."
 
-	^ (self fieldAtTableIndex: anInteger) name
+	| firstByte |
+	firstByte := aReadStream next.
+	firstByte >= 16r80 ifTrue: [ ^ self readIndexedFieldFrom: aReadStream firstByte: firstByte ].
+	firstByte >= 16r40 ifTrue: [ ^ self readLiteralKeptInTableFrom: aReadStream firstByte: firstByte ].
+	firstByte >= 16r20 ifTrue: [ ^ self readTableSizeUpdateFrom: aReadStream firstByte: firstByte ].
+	self addDecodedField: (self readLiteralFrom: aReadStream firstByte: firstByte prefixMask: 16r0F)
 ]
 
 { #category : 'private' }
-GRPCHPACKDecoder >> readHeaderFrom: aReadStream [
+GRPCHPACKDecoder >> readIndexedFieldFrom: aReadStream firstByte: anInteger [
 
-	| firstByte index |
-	firstByte := aReadStream next.
-	firstByte = 16r80 ifTrue: [
-		GRPCProtocolError signal: 'Invalid HPACK index 0' ].
-	(firstByte bitAnd: 16r80) = 16r80 ifTrue: [
-		index := self readIntegerFrom: aReadStream firstByte: firstByte prefixMask: 16r7F.
-		self addDecodedField: (self fieldAtTableIndex: index).
-		^ self ].
-	firstByte = 16r40 ifTrue: [ ^ self readLiteralWithIndexingNewNameFrom: aReadStream ].
-	(firstByte bitAnd: 16r40) = 16r40 ifTrue: [
-		index := self readIntegerFrom: aReadStream firstByte: firstByte prefixMask: 16r3F.
-		^ self readLiteralWithIndexingNameIndex: index from: aReadStream ].
-	(firstByte bitAnd: 16r20) = 16r20 ifTrue: [
-		decodedFields isEmpty ifFalse: [
-			GRPCProtocolError signal: 'HPACK dynamic table size update after the start of a header block' ].
-		index := self readIntegerFrom: aReadStream firstByte: firstByte prefixMask: 16r1F.
-		(index between: 0 and: headerTableSizeSetting)
-			ifFalse: [ GRPCProtocolError signal: 'Invalid HPACK dynamic table size update' ].
-		dynamicTable maxByteCount: index.
-		^ self ].
-	(firstByte = 16r10 or: [ firstByte = 0 ])
-		ifTrue: [ ^ self readLiteralWithoutIndexingNewNameFrom: aReadStream ].
-	index := self readIntegerFrom: aReadStream firstByte: firstByte prefixMask: 16r0F.
-	self readLiteralWithoutIndexingNameIndex: index from: aReadStream
+	self addDecodedField: (self fieldAtTableIndex: (self readIntegerFrom: aReadStream firstByte: anInteger prefixMask: 16r7F))
 ]
 
 { #category : 'private' }
@@ -118,72 +93,64 @@ GRPCHPACKDecoder >> readIntegerFrom: aReadStream firstByte: firstByte prefixMask
 	result := prefixMask.
 	shift := 0.
 	[
-		aReadStream atEnd ifTrue: [
-			GRPCProtocolError signal: 'Truncated HPACK integer' ].
+		aReadStream atEnd ifTrue: [ GRPCProtocolError signal: 'Truncated HPACK integer' ].
 		nextByte := aReadStream next.
-		(nextByte bitAnd: 16r80) = 16r80 ]
-		whileTrue: [
+		nextByte >= 16r80 ] whileTrue: [
 			result := result + ((nextByte bitAnd: 16r7F) bitShift: shift).
 			shift := shift + 7.
-			shift >= 28 ifTrue: [
-				GRPCProtocolError signal: 'HPACK integer overflow' ] ].
+			shift >= 28 ifTrue: [ GRPCProtocolError signal: 'HPACK integer overflow' ] ].
 	^ result + (nextByte bitShift: shift)
 ]
 
 { #category : 'private' }
-GRPCHPACKDecoder >> readLiteralWithoutIndexingNameIndex: anInteger from: aReadStream [
+GRPCHPACKDecoder >> readLiteralFrom: aReadStream firstByte: firstByte prefixMask: prefixMask [
 
-	| field |
-	field := GRPCHPACKHeaderField
-		name: (self readFieldNameAtIndex: anInteger)
-		value: (self readStringFrom: aReadStream).
-	self addDecodedField: field
+	| index |
+	index := self readIntegerFrom: aReadStream firstByte: firstByte prefixMask: prefixMask.
+	^ GRPCHPACKHeaderField
+		  name: (index = 0
+			   ifTrue: [ self readNewNameFrom: aReadStream ]
+			   ifFalse: [ (self fieldAtTableIndex: index) name ])
+		  value: (self readStringFrom: aReadStream)
 ]
 
 { #category : 'private' }
-GRPCHPACKDecoder >> readLiteralWithoutIndexingNewNameFrom: aReadStream [
-
-	| name field |
-	name := self readStringFrom: aReadStream.
-	self checkLowercaseName: name.
-	field := GRPCHPACKHeaderField name: name value: (self readStringFrom: aReadStream).
-	self addDecodedField: field
-]
-
-{ #category : 'private' }
-GRPCHPACKDecoder >> readLiteralWithIndexingNameIndex: anInteger from: aReadStream [
+GRPCHPACKDecoder >> readLiteralKeptInTableFrom: aReadStream firstByte: anInteger [
 
 	| field |
-	field := GRPCHPACKHeaderField
-		name: (self readFieldNameAtIndex: anInteger)
-		value: (self readStringFrom: aReadStream).
+	field := self readLiteralFrom: aReadStream firstByte: anInteger prefixMask: 16r3F.
 	dynamicTable insert: field.
 	self addDecodedField: field
 ]
 
 { #category : 'private' }
-GRPCHPACKDecoder >> readLiteralWithIndexingNewNameFrom: aReadStream [
+GRPCHPACKDecoder >> readNewNameFrom: aReadStream [
 
-	| name field |
+	| name |
 	name := self readStringFrom: aReadStream.
 	self checkLowercaseName: name.
-	field := GRPCHPACKHeaderField name: name value: (self readStringFrom: aReadStream).
-	dynamicTable insert: field.
-	self addDecodedField: field
+	^ name
 ]
 
 { #category : 'private' }
 GRPCHPACKDecoder >> readStringFrom: aReadStream [
 
-	| bytes firstByte huffman length |
-	aReadStream atEnd ifTrue: [
-		GRPCProtocolError signal: 'Missing HPACK string length' ].
+	| bytes firstByte length |
+	aReadStream atEnd ifTrue: [ GRPCProtocolError signal: 'Missing HPACK string length' ].
 	firstByte := aReadStream next.
-	huffman := (firstByte bitAnd: 16r80) = 16r80.
 	length := self readIntegerFrom: aReadStream firstByte: firstByte prefixMask: 16r7F.
 	bytes := aReadStream next: length.
-	bytes size = length ifFalse: [
-		GRPCProtocolError signal: 'Truncated HPACK string bytes' ].
-	huffman ifTrue: [ bytes := GRPCHPACKHuffmanCodec default decode: bytes ].
+	bytes size = length ifFalse: [ GRPCProtocolError signal: 'Truncated HPACK string bytes' ].
+	firstByte >= 16r80 ifTrue: [ bytes := GRPCHPACKHuffmanCodec default decode: bytes ].
 	^ bytes asString
+]
+
+{ #category : 'private' }
+GRPCHPACKDecoder >> readTableSizeUpdateFrom: aReadStream firstByte: anInteger [
+
+	| size |
+	decodedFields ifNotEmpty: [ GRPCProtocolError signal: 'HPACK dynamic table size update after the start of a header block' ].
+	size := self readIntegerFrom: aReadStream firstByte: anInteger prefixMask: 16r1F.
+	size > headerTableSizeSetting ifTrue: [ GRPCProtocolError signal: 'Invalid HPACK dynamic table size update' ].
+	dynamicTable maxByteCount: size
 ]

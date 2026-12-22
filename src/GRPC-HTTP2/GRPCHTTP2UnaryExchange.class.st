@@ -28,10 +28,7 @@ Class {
 { #category : 'instance creation' }
 GRPCHTTP2UnaryExchange class >> streamId: anInteger request: aGRPCRequest sendWindowSize: sizeInteger [
 
-	^ self new
-		  setStreamId: anInteger
-		  request: aGRPCRequest
-		  sendWindowSize: sizeInteger
+	^ self new setStreamId: anInteger request: aGRPCRequest sendWindowSize: sizeInteger
 ]
 
 { #category : 'initialization' }
@@ -49,15 +46,15 @@ GRPCHTTP2UnaryExchange >> isFinished [
 ]
 
 { #category : 'testing' }
-GRPCHTTP2UnaryExchange >> isReset [
-
-	^ resetCode isNotNil
-]
-
-{ #category : 'testing' }
 GRPCHTTP2UnaryExchange >> isRequestSent [
 
 	^ unsentBytes atEnd
+]
+
+{ #category : 'testing' }
+GRPCHTTP2UnaryExchange >> isReset [
+
+	^ resetCode isNotNil
 ]
 
 { #category : 'sending' }
@@ -122,12 +119,12 @@ GRPCHTTP2UnaryExchange >> setStreamId: anInteger request: aGRPCRequest sendWindo
 GRPCHTTP2UnaryExchange >> signalReset [
 
 	GRPCTransportError signal: (String streamContents: [ :stream |
-			 stream
-				 nextPutAll: 'The server reset the call ';
-				 nextPutAll: request path;
-				 nextPutAll: ' (RST_STREAM) with ';
-				 nextPutAll: (GRPCHTTP2ErrorCode describe: resetCode).
-			 resetCode = GRPCHTTP2ErrorCode refusedStream ifTrue: [ stream nextPutAll: ', before it started on the call' ] ])
+		 stream
+			 nextPutAll: 'The server reset the call ';
+			 nextPutAll: request path;
+			 nextPutAll: ' (RST_STREAM) with ';
+			 nextPutAll: (GRPCHTTP2ErrorCode describe: resetCode).
+		 resetCode = GRPCHTTP2ErrorCode refusedStream ifTrue: [ stream nextPutAll: ', before it started on the call' ] ])
 ]
 
 { #category : 'accessing' }

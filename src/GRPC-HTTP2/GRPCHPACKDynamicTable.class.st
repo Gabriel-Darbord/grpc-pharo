@@ -29,16 +29,14 @@ GRPCHPACKDynamicTable >> clear [
 { #category : 'accessing' }
 GRPCHPACKDynamicTable >> exactIndexOf: aGRPCHPACKHeaderField [
 
-	entries withIndexDo: [ :eachEntry :index |
-		eachEntry = aGRPCHPACKHeaderField ifTrue: [ ^ index ] ].
+	entries withIndexDo: [ :eachEntry :index | eachEntry = aGRPCHPACKHeaderField ifTrue: [ ^ index ] ].
 	^ nil
 ]
 
 { #category : 'accessing' }
 GRPCHPACKDynamicTable >> fieldAtOffset: anInteger [
 
-	^ entries at: anInteger + 1 ifAbsent: [
-		GRPCProtocolError signal: 'Invalid HPACK dynamic table index' ]
+	^ entries at: anInteger + 1 ifAbsent: [ GRPCProtocolError signal: 'Invalid HPACK dynamic table index' ]
 ]
 
 { #category : 'initialization' }
@@ -79,8 +77,7 @@ GRPCHPACKDynamicTable >> maxByteCount: anInteger [
 { #category : 'accessing' }
 GRPCHPACKDynamicTable >> nameIndexOf: aNameString [
 
-	entries withIndexDo: [ :eachEntry :index |
-		eachEntry name = aNameString ifTrue: [ ^ index ] ].
+	entries withIndexDo: [ :eachEntry :index | eachEntry name = aNameString ifTrue: [ ^ index ] ].
 	^ nil
 ]
 

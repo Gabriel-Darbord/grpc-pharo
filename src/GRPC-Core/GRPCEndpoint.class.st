@@ -26,32 +26,28 @@ GRPCEndpoint class >> fromString: aString [
 { #category : 'instance creation' }
 GRPCEndpoint class >> fromZnUrl: aZnUrl [
 
-	^ self
-		scheme: aZnUrl scheme
-		host: aZnUrl host
-		port: aZnUrl port
+	^ self scheme: aZnUrl scheme host: aZnUrl host port: aZnUrl port
 ]
 
 { #category : 'instance creation' }
 GRPCEndpoint class >> scheme: aSchemeString host: aHostString port: anIntegerOrNil [
 
 	^ self new
-		scheme: aSchemeString;
-		host: aHostString;
-		port: anIntegerOrNil;
-		yourself
+		  scheme: aSchemeString;
+		  host: aHostString;
+		  port: anIntegerOrNil;
+		  yourself
 ]
 
 { #category : 'accessing' }
 GRPCEndpoint >> authority [
 
-	(self port isNil or: [ self port = self defaultPort ])
-		ifTrue: [ ^ self host ].
+	(self port isNil or: [ self port = self defaultPort ]) ifTrue: [ ^ self host ].
 	^ String streamContents: [ :stream |
-		stream
-			nextPutAll: self host;
-			nextPut: $:;
-			print: self port ]
+		  stream
+			  nextPutAll: self host;
+			  nextPut: $:;
+			  print: self port ]
 ]
 
 { #category : 'private' }

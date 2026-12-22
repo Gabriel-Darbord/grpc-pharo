@@ -14,14 +14,33 @@ Class {
 	#package : 'GRPC-HTTP2'
 }
 
+{ #category : 'constants' }
+GRPCHTTP2HeadersFrame class >> continuationType [
+	"The type of the frames that carry on a block of headers too large for one frame"
+
+	^ 9
+]
+
+{ #category : 'reading' }
+GRPCHTTP2HeadersFrame class >> read: aGRPCHTTP2FrameHeader from: aReadStream using: aGRPCHTTP2FrameReader [
+
+	^ aGRPCHTTP2FrameReader readHeadersFrame: aGRPCHTTP2FrameHeader from: aReadStream
+]
+
 { #category : 'instance creation' }
 GRPCHTTP2HeadersFrame class >> streamId: anInteger headers: associations endStream: aBoolean [
 
 	^ self new
-		streamId: anInteger;
-		headers: associations;
-		endStream: aBoolean;
-		yourself
+		  streamId: anInteger;
+		  headers: associations;
+		  endStream: aBoolean;
+		  yourself
+]
+
+{ #category : 'constants' }
+GRPCHTTP2HeadersFrame class >> type [
+
+	^ 1
 ]
 
 { #category : 'accessing' }
@@ -48,14 +67,14 @@ GRPCHTTP2HeadersFrame >> headers: associations [
 	headers := associations asArray
 ]
 
-{ #category : 'writing' }
-GRPCHTTP2HeadersFrame >> writeOn: aWriteStream using: aGRPCHTTP2FrameWriter [
-
-	aGRPCHTTP2FrameWriter writeHeadersFrame: self on: aWriteStream
-]
-
 { #category : 'dispatching' }
 GRPCHTTP2HeadersFrame >> receivedBy: aGRPCHTTP2Connection [
 
 	aGRPCHTTP2Connection receiveHeaders: self
+]
+
+{ #category : 'writing' }
+GRPCHTTP2HeadersFrame >> writeOn: aWriteStream using: aGRPCHTTP2FrameWriter [
+
+	aGRPCHTTP2FrameWriter writeHeadersFrame: self on: aWriteStream
 ]

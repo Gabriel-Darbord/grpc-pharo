@@ -81,8 +81,7 @@ GRPCHPACKHuffmanCodec >> addCodeFor: symbolIndex code: codeInteger bitLength: bi
 	shift := 8 - remainingBits.
 	start := (codeInteger bitShift: shift) bitAnd: 16rFF.
 	count := 1 bitShift: shift.
-	0 to: count - 1 do: [ :offset |
-		currentNode childAt: start + offset put: terminalNode ]
+	0 to: count - 1 do: [ :offset | currentNode childAt: start + offset put: terminalNode ]
 ]
 
 { #category : 'private' }
@@ -91,49 +90,7 @@ GRPCHPACKHuffmanCodec >> buildTree [
 	root := GRPCHPACKHuffmanNode new.
 	root makeInternal.
 	1 to: self class codes size do: [ :index |
-		self
-			addCodeFor: index - 1
-			code: (self class codes at: index)
-			bitLength: (self class codeLengths at: index) ]
-]
-
-{ #category : 'encoding' }
-GRPCHPACKHuffmanCodec >> encode: aByteArray [
-
-	| current bitCount |
-	^ ByteArray streamContents: [ :stream |
-			  current := 0.
-			  bitCount := 0.
-			  aByteArray do: [ :eachByte |
-					  | code length |
-					  code := self class codes at: eachByte + 1.
-					  length := self class codeLengths at: eachByte + 1.
-					  current := (current bitShift: length) bitOr: code.
-					  bitCount := bitCount + length.
-					  [ bitCount >= 8 ] whileTrue: [
-							  bitCount := bitCount - 8.
-							  stream nextPut: ((current bitShift: bitCount negated) bitAnd: 16rFF) ] ].
-			  bitCount > 0 ifTrue: [
-					  current := current bitShift: 8 - bitCount.
-					  current := current bitOr: (16rFF bitShift: bitCount negated).
-					  stream nextPut: (current bitAnd: 16rFF) ] ]
-]
-
-{ #category : 'encoding' }
-GRPCHPACKHuffmanCodec >> encodedLengthOf: aByteArray [
-
-	| bitLength |
-	bitLength := 0.
-	aByteArray do: [ :eachByte |
-		bitLength := bitLength + (self class codeLengths at: eachByte + 1) ].
-	^ (bitLength + 7) // 8
-]
-
-{ #category : 'initialization' }
-GRPCHPACKHuffmanCodec >> initialize [
-
-	super initialize.
-	self buildTree
+	self addCodeFor: index - 1 code: (self class codes at: index) bitLength: (self class codeLengths at: index) ]
 ]
 
 { #category : 'decoding' }
@@ -156,7 +113,11 @@ GRPCHPACKHuffmanCodec >> decode: aByteArray [
 						  node := root ]
 					  ifFalse: [ bitCount := bitCount - 8 ].
 				  bits := bits bitAnd: (1 bitShift: bitCount) - 1 ] ].
-		  self decodeLast: bitCount of: bits from: node on: output ]
+		  self
+			  decodeLast: bitCount
+			  of: bits
+			  from: node
+			  on: output ]
 ]
 
 { #category : 'private' }
@@ -168,13 +129,51 @@ GRPCHPACKHuffmanCodec >> decodeLast: countInteger of: bitsInteger from: aNode on
 	bits := bitsInteger.
 	node := aNode.
 	[
-	child := node childAt: ((bits bitShift: 8 - bitCount) bitAnd: 255).
-	bitCount > 0 and: [ child isNotNil and: [ child isTerminal and: [ child terminalBits <= bitCount ] ] ] ] whileTrue: [
-		aWriteStream nextPut: child symbol.
-		bitCount := bitCount - child terminalBits.
-		bits := bits bitAnd: (1 bitShift: bitCount) - 1.
-		node := root ].
+		child := node childAt: ((bits bitShift: 8 - bitCount) bitAnd: 255).
+		bitCount > 0 and: [ child isNotNil and: [ child isTerminal and: [ child terminalBits <= bitCount ] ] ] ] whileTrue: [
+			aWriteStream nextPut: child symbol.
+			bitCount := bitCount - child terminalBits.
+			bits := bits bitAnd: (1 bitShift: bitCount) - 1.
+			node := root ].
 	(node == root and: [ bits = ((1 bitShift: bitCount) - 1) ]) ifFalse: [ self signalInvalidCode ]
+]
+
+{ #category : 'encoding' }
+GRPCHPACKHuffmanCodec >> encode: aByteArray [
+
+	| current bitCount |
+	^ ByteArray streamContents: [ :stream |
+		  current := 0.
+		  bitCount := 0.
+		  aByteArray do: [ :eachByte |
+			  | code length |
+			  code := self class codes at: eachByte + 1.
+			  length := self class codeLengths at: eachByte + 1.
+			  current := (current bitShift: length) bitOr: code.
+			  bitCount := bitCount + length.
+			  [ bitCount >= 8 ] whileTrue: [
+				  bitCount := bitCount - 8.
+				  stream nextPut: ((current bitShift: bitCount negated) bitAnd: 16rFF) ] ].
+		  bitCount > 0 ifTrue: [
+			  current := current bitShift: 8 - bitCount.
+			  current := current bitOr: (16rFF bitShift: bitCount negated).
+			  stream nextPut: (current bitAnd: 16rFF) ] ]
+]
+
+{ #category : 'encoding' }
+GRPCHPACKHuffmanCodec >> encodedLengthOf: aByteArray [
+
+	| bitLength codeLengths |
+	codeLengths := self class codeLengths.
+	bitLength := aByteArray inject: 0 into: [ :sum :each | sum + (codeLengths at: each + 1) ].
+	^ bitLength + 7 // 8
+]
+
+{ #category : 'initialization' }
+GRPCHPACKHuffmanCodec >> initialize [
+
+	super initialize.
+	self buildTree
 ]
 
 { #category : 'private' }

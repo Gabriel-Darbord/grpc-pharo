@@ -19,26 +19,22 @@ Class {
 }
 
 { #category : 'accessing' }
-GRPCHTTP2Frame >> streamId [
+GRPCHTTP2Frame class >> classForType: anInteger [
+	"Answers nil for a type that this library does not read."
 
-	^ streamId
+	^ self subclasses detect: [ :each | each type = anInteger ] ifNone: [ nil ]
 ]
 
-{ #category : 'accessing' }
-GRPCHTTP2Frame >> streamId: anInteger [
-
-	streamId := anInteger
-]
-
-{ #category : 'writing' }
-GRPCHTTP2Frame >> writeOn: aWriteStream using: aGRPCHTTP2FrameWriter [
+{ #category : 'reading' }
+GRPCHTTP2Frame class >> read: aGRPCHTTP2FrameHeader from: aReadStream using: aGRPCHTTP2FrameReader [
+	"Tells the reader which type of frame follows the header."
 
 	self subclassResponsibility
 ]
 
-{ #category : 'dispatching' }
-GRPCHTTP2Frame >> receivedBy: aGRPCHTTP2Connection [
-	"Tells the connection what I am."
+{ #category : 'constants' }
+GRPCHTTP2Frame class >> type [
+	"The number of my type in HTTP/2 (RFC 9113, 6)"
 
 	self subclassResponsibility
 ]
@@ -54,4 +50,29 @@ GRPCHTTP2Frame >> isServerPreface [
 	"Whether a server may send me first"
 
 	^ false
+]
+
+{ #category : 'dispatching' }
+GRPCHTTP2Frame >> receivedBy: aGRPCHTTP2Connection [
+	"Tells the connection what I am."
+
+	self subclassResponsibility
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2Frame >> streamId [
+
+	^ streamId
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2Frame >> streamId: anInteger [
+
+	streamId := anInteger
+]
+
+{ #category : 'writing' }
+GRPCHTTP2Frame >> writeOn: aWriteStream using: aGRPCHTTP2FrameWriter [
+
+	self subclassResponsibility
 ]

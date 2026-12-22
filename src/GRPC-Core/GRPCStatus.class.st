@@ -23,57 +23,36 @@ Class {
 GRPCStatus class >> code: anInteger message: aStringOrNil details: aByteArrayOrNil [
 
 	^ self new
-		code: anInteger;
-		message: aStringOrNil;
-		details: aByteArrayOrNil;
-		yourself
+		  code: anInteger;
+		  message: aStringOrNil;
+		  details: aByteArrayOrNil;
+		  yourself
 ]
 
 { #category : 'accessing' }
 GRPCStatus class >> codeNames [
 
-	^ #(
-		'OK'
-		'CANCELLED'
-		'UNKNOWN'
-		'INVALID_ARGUMENT'
-		'DEADLINE_EXCEEDED'
-		'NOT_FOUND'
-		'ALREADY_EXISTS'
-		'PERMISSION_DENIED'
-		'RESOURCE_EXHAUSTED'
-		'FAILED_PRECONDITION'
-		'ABORTED'
-		'OUT_OF_RANGE'
-		'UNIMPLEMENTED'
-		'INTERNAL'
-		'UNAVAILABLE'
-		'DATA_LOSS'
-		'UNAUTHENTICATED' )
+	^ #( 'OK' 'CANCELLED' 'UNKNOWN' 'INVALID_ARGUMENT' 'DEADLINE_EXCEEDED' 'NOT_FOUND' 'ALREADY_EXISTS' 'PERMISSION_DENIED'
+	     'RESOURCE_EXHAUSTED' 'FAILED_PRECONDITION' 'ABORTED' 'OUT_OF_RANGE' 'UNIMPLEMENTED' 'INTERNAL' 'UNAVAILABLE' 'DATA_LOSS'
+	     'UNAUTHENTICATED' )
 ]
 
 { #category : 'decoding' }
 GRPCStatus class >> decodePercentEncoded: aString [
+	"A message that is not UTF-8 once decoded is answered as it came."
 
-	| decodedBytes index |
-	decodedBytes := ByteArray streamContents: [ :stream |
-		index := 1.
-		[ index <= aString size ] whileTrue: [
-			| character |
-			character := aString at: index.
-			(character = $% and: [ index + 2 <= aString size and: [
-				self isHexDigit: (aString at: index + 1)
-					and: (aString at: index + 2) ] ])
-				ifTrue: [
-					stream
-						nextPut:
-						((self hexDigitValue: (aString at: index + 1)) * 16
-							+ (self hexDigitValue: (aString at: index + 2))).
-					index := index + 3 ]
-				ifFalse: [
-					stream nextPut: character asciiValue.
-					index := index + 1 ] ] ].
-	^ [ decodedBytes utf8Decoded ] on: Error do: [ aString ]
+	| bytes input |
+	input := aString readStream.
+	bytes := ByteArray streamContents: [ :output |
+		         [ input atEnd ] whileFalse: [
+			         | character |
+			         character := input next.
+			         character = $%
+				         ifTrue: [ output nextPut: (self readEncodedByteFrom: input) ]
+				         ifFalse: [ output nextPutAll: character asString utf8Encoded ] ] ].
+	^ [ bytes utf8Decoded ]
+		  on: ZnCharacterEncodingError
+		  do: [ aString ]
 ]
 
 { #category : 'instance creation' }
@@ -87,14 +66,6 @@ GRPCStatus class >> fromTrailers: aGRPCMetadata [
 	details := aGRPCMetadata valueAt: 'grpc-status-details-bin' ifAbsent: [ nil ].
 	parsedCode := self parseCodeString: codeString.
 	^ self code: parsedCode message: (messageText ifNotNil: [ self decodePercentEncoded: messageText ]) details: details
-]
-
-{ #category : 'private' }
-GRPCStatus class >> hexDigitValue: aCharacter [
-
-	(aCharacter between: $0 and: $9) ifTrue: [ ^ aCharacter asciiValue - $0 asciiValue ].
-	(aCharacter between: $A and: $F) ifTrue: [ ^ 10 + aCharacter asciiValue - $A asciiValue ].
-	^ 10 + aCharacter asciiValue - $a asciiValue
 ]
 
 { #category : 'mapping' }
@@ -112,20 +83,6 @@ GRPCStatus class >> httpStatusToGRPCCode: anInteger [
 	^ 2
 ]
 
-{ #category : 'testing' }
-GRPCStatus class >> isHexDigit: aCharacter [
-
-	^ (aCharacter between: $0 and: $9)
-		or: [ (aCharacter between: $A and: $F)
-			or: [ aCharacter between: $a and: $f ] ]
-]
-
-{ #category : 'testing' }
-GRPCStatus class >> isHexDigit: firstCharacter and: secondCharacter [
-
-	^ (self isHexDigit: firstCharacter) and: [ self isHexDigit: secondCharacter ]
-]
-
 { #category : 'instance creation' }
 GRPCStatus class >> ok [
 
@@ -134,12 +91,24 @@ GRPCStatus class >> ok [
 
 { #category : 'private' }
 GRPCStatus class >> parseCodeString: aString [
+	"A code that is not one or two digits stands for UNKNOWN."
 
-	((aString isEmpty or: [ aString size > 2 ]) or: [
-		 aString anySatisfy: [ :eachCharacter |
-			 eachCharacter isDigit not ] ])
-		ifTrue: [ ^ 2 ].
-	^ aString asInteger
+	^ ((aString size between: 1 and: 2) and: [ aString allSatisfy: [ :each | each isDigit ] ])
+		  ifTrue: [ aString asInteger ]
+		  ifFalse: [ 2 ]
+]
+
+{ #category : 'decoding' }
+GRPCStatus class >> readEncodedByteFrom: aReadStream [
+	"Answers the byte that the two digits after a % give. A % without them stands for itself."
+
+	| digits position |
+	position := aReadStream position.
+	digits := (aReadStream next: 2) asUppercase.
+	(digits size = 2 and: [ digits allSatisfy: [ :each | '0123456789ABCDEF' includes: each ] ]) ifTrue: [
+		^ digits first digitValue * 16 + digits second digitValue ].
+	aReadStream position: position.
+	^ $% asciiValue
 ]
 
 { #category : 'instance creation' }
@@ -147,17 +116,14 @@ GRPCStatus class >> synthesizedFromHttpStatus: anInteger contentType: aStringOrN
 
 	| description |
 	description := String streamContents: [ :stream |
-		stream
-			nextPutAll: 'HTTP status code ';
-			print: (anInteger ifNil: [ 0 ] ifNotNil: [ anInteger ]).
-		aStringOrNil ifNotNil: [
-			stream
-				nextPutAll: ' with content-type ';
-				nextPutAll: aStringOrNil ] ].
-	^ self
-		code: (self httpStatusToGRPCCode: anInteger)
-		message: description
-		details: nil
+		               stream
+			               nextPutAll: 'HTTP status code ';
+			               print: (anInteger ifNil: [ 0 ]).
+		               aStringOrNil ifNotNil: [
+			               stream
+				               nextPutAll: ' with content-type ';
+				               nextPutAll: aStringOrNil ] ].
+	^ self code: (self httpStatusToGRPCCode: anInteger) message: description details: nil
 ]
 
 { #category : 'accessing' }
@@ -175,9 +141,7 @@ GRPCStatus >> code: anInteger [
 { #category : 'accessing' }
 GRPCStatus >> codeName [
 
-	((self code between: 0 and: self class codeNames size - 1) not)
-		ifTrue: [ ^ 'UNKNOWN' ].
-	^ self class codeNames at: self code + 1
+	^ self class codeNames at: self code + 1 ifAbsent: [ 'UNKNOWN' ]
 ]
 
 { #category : 'accessing' }

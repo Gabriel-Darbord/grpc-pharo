@@ -18,9 +18,9 @@ Class {
 GRPCMessageFrame class >> payload: aByteArray compressed: aBoolean [
 
 	^ self new
-		payload: aByteArray;
-		compressed: aBoolean;
-		yourself
+		  payload: aByteArray;
+		  compressed: aBoolean;
+		  yourself
 ]
 
 { #category : 'accessing' }

@@ -30,7 +30,9 @@ These can need a change in a program:
 - A stream of a `streamFactory:` has to understand `isDataAvailable`, and `socket`,
   which can answer `nil`. The streams of Zodiac do.
 - `acceptedMessageEncodings:` refuses an encoding that the library cannot read.
-- `GRPCHTTP2ResponseAccumulator>>consume:` is gone.
+- `GRPCHTTP2ResponseAccumulator>>consume:` is gone. So are the messages of
+  `GRPCHTTP2FrameWriter` and `GRPCMessageFramer` that wrote a frame header or a
+  number: `GRPCHTTP2FrameHeader` now holds the header of a frame.
 
 ### Fixed
 
@@ -43,6 +45,8 @@ These can need a change in a program:
 - A reset, a GOAWAY and a closed connection each give an error that says which it
   was, and the reason the server gave.
 - After a reset or an early response, the client stops sending the request.
+- A status message with a character that the server did not encode, such as `€`, is
+  kept as it is. Before, it made the whole call fail.
 - Frames with padding or priority are read, and frames of an unknown type are
   skipped, as HTTP/2 asks.
 - HPACK: wrong padding of Huffman codes and a change of the table size inside a

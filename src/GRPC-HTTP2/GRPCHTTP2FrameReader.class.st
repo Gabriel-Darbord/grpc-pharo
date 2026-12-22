@@ -22,86 +22,47 @@ Class {
 }
 
 { #category : 'private' }
-GRPCHTTP2FrameReader >> checkIsConnectionFrame: aString streamId: streamId [
+GRPCHTTP2FrameReader >> checkIsForConnection: aGRPCHTTP2FrameHeader named: aString [
 
-	streamId = 0 ifFalse: [ GRPCProtocolError signal: aString , ' frames require stream id 0' ]
+	aGRPCHTTP2FrameHeader streamId = 0 ifFalse: [ GRPCProtocolError signal: aString , ' frames require stream id 0' ]
 ]
 
 { #category : 'private' }
-GRPCHTTP2FrameReader >> checkIsStreamFrame: aString streamId: streamId [
+GRPCHTTP2FrameReader >> checkIsForStream: aGRPCHTTP2FrameHeader named: aString [
 
-	streamId = 0 ifTrue: [ GRPCProtocolError signal: aString , ' frames require non-zero stream ids' ]
+	aGRPCHTTP2FrameHeader streamId = 0 ifTrue: [ GRPCProtocolError signal: aString , ' frames require non-zero stream ids' ]
 ]
 
 { #category : 'private' }
-GRPCHTTP2FrameReader >> checkSize: aByteArray is: anInteger of: aString [
+GRPCHTTP2FrameReader >> checkLengthOf: aGRPCHTTP2FrameHeader is: anInteger named: aString [
 
-	aByteArray size = anInteger ifFalse: [ GRPCProtocolError signal: 'Invalid ' , aString , ' frame length' ]
+	aGRPCHTTP2FrameHeader length = anInteger ifFalse: [ GRPCProtocolError signal: ('Invalid {1} frame length' format: { aString }) ]
 ]
 
 { #category : 'private' }
-GRPCHTTP2FrameReader >> frameOfType: type flags: flags streamId: streamId length: length from: aReadStream [
-	"Answers nil for a frame to skip: PRIORITY, or a type I do not know."
-
-	| payload |
-	type = 0 ifTrue: [ ^ self readDataFrameLength: length flags: flags streamId: streamId from: aReadStream ].
-	payload := self readBytes: length from: aReadStream.
-	type = 1 ifTrue: [ ^ self headersFrameWith: payload flags: flags streamId: streamId from: aReadStream ].
-	type = 3 ifTrue: [ ^ self resetFrameWith: payload streamId: streamId ].
-	type = 4 ifTrue: [ ^ self settingsFrameWith: payload flags: flags streamId: streamId ].
-	type = 5 ifTrue: [ GRPCProtocolError signal: 'The server sent PUSH_PROMISE, which this client disabled' ].
-	type = 6 ifTrue: [ ^ self pingFrameWith: payload flags: flags streamId: streamId ].
-	type = 7 ifTrue: [ ^ self goAwayFrameWith: payload streamId: streamId ].
-	type = 8 ifTrue: [ ^ self windowUpdateFrameWith: payload streamId: streamId ].
-	type = 9 ifTrue: [ GRPCProtocolError signal: 'CONTINUATION frame without a HEADERS block' ].
-	^ nil
-]
-
-{ #category : 'private' }
-GRPCHTTP2FrameReader >> goAwayFrameWith: payload streamId: streamId [
-
-	self checkIsConnectionFrame: 'GOAWAY' streamId: streamId.
-	payload size < 8 ifTrue: [ GRPCProtocolError signal: 'Invalid GOAWAY frame length' ].
-	^ GRPCHTTP2GoAwayFrame
-		  lastStreamId: ((self uInt32In: payload at: 1) bitAnd: 16r7FFFFFFF)
-		  errorCode: (self uInt32In: payload at: 5)
-		  debugData: (payload allButFirst: 8)
-]
-
-{ #category : 'private' }
-GRPCHTTP2FrameReader >> headersFrameWith: payload flags: flags streamId: streamId from: aReadStream [
-
-	| block currentFlags |
-	self checkIsStreamFrame: 'HEADERS' streamId: streamId.
-	currentFlags := flags.
-	block := ByteArray streamContents: [ :stream |
-		         stream nextPutAll: (self headerFragmentIn: payload flags: flags).
-		         [ currentFlags anyMask: 4 ] whileFalse: [
-			         | header |
-			         header := self readFrameHeaderFrom: aReadStream.
-			         ((header at: 4) = 9 and: [ (self streamIdIn: header) = streamId ]) ifFalse: [
-				         GRPCProtocolError signal: 'Expected CONTINUATION frame for HEADERS block' ].
-			         currentFlags := header at: 5.
-			         stream nextPutAll: (self readBytes: (self lengthIn: header) from: aReadStream) ] ].
-	^ GRPCHTTP2HeadersFrame
-		  streamId: streamId
-		  headers: (hpackDecoder decodeHeaderBlock: block)
-		  endStream: (flags anyMask: 1)
-]
-
-{ #category : 'private' }
-GRPCHTTP2FrameReader >> headerFragmentIn: payload flags: flags [
+GRPCHTTP2FrameReader >> headerFragmentIn: aByteArray of: aGRPCHTTP2FrameHeader [
 	"Without the padding and the priority that can surround it"
 
 	| start stop |
 	start := 1.
-	stop := payload size.
-	(flags anyMask: 8) ifTrue: [
+	stop := aByteArray size.
+	aGRPCHTTP2FrameHeader isPadded ifTrue: [
 		start := 2.
-		stop := stop - (payload at: 1 ifAbsent: [ self signalInvalidPadding ]) ].
-	(flags anyMask: 32) ifTrue: [ start := start + 5 ].
+		stop := stop - (aByteArray at: 1 ifAbsent: [ self signalInvalidPadding ]) ].
+	aGRPCHTTP2FrameHeader hasPriority ifTrue: [ start := start + 5 ].
 	start > (stop + 1) ifTrue: [ self signalInvalidPadding ].
-	^ payload copyFrom: start to: stop
+	^ aByteArray copyFrom: start to: stop
+]
+
+{ #category : 'private' }
+GRPCHTTP2FrameReader >> headerIn: aByteArray [
+
+	| header |
+	header := GRPCHTTP2FrameHeader fromBytes: aByteArray.
+	header length > maxFrameSize ifTrue: [
+		GRPCProtocolError signal:
+			('The peer sent a frame of {1} bytes, larger than allowed (FRAME_SIZE_ERROR)' format: { header length }) ].
+	^ header
 ]
 
 { #category : 'initialization' }
@@ -110,16 +71,6 @@ GRPCHTTP2FrameReader >> initialize [
 	super initialize.
 	hpackDecoder := GRPCHPACKDecoder new.
 	maxFrameSize := GRPCHTTP2FrameWriter defaultMaxFrameSize
-]
-
-{ #category : 'private' }
-GRPCHTTP2FrameReader >> lengthIn: header [
-
-	| length |
-	length := (((header at: 1) bitShift: 16) bitOr: ((header at: 2) bitShift: 8)) bitOr: (header at: 3).
-	length > maxFrameSize ifTrue: [
-		GRPCProtocolError signal: 'The peer sent a frame of ' , length printString , ' bytes, larger than allowed (FRAME_SIZE_ERROR)' ].
-	^ length
 ]
 
 { #category : 'accessing' }
@@ -134,17 +85,6 @@ GRPCHTTP2FrameReader >> maximumDataSize: anIntegerOrNil [
 	"How many bytes of DATA may follow, in all frames together. nil sets no limit."
 
 	remainingDataSize := anIntegerOrNil
-]
-
-{ #category : 'private' }
-GRPCHTTP2FrameReader >> pingFrameWith: payload flags: flags streamId: streamId [
-
-	self checkIsConnectionFrame: 'PING' streamId: streamId.
-	self checkSize: payload is: 8 of: 'PING'.
-	^ GRPCHTTP2PingFrame
-		  ack: (flags anyMask: 1)
-		  payload1: (self uInt32In: payload at: 1)
-		  payload2: (self uInt32In: payload at: 5)
 ]
 
 { #category : 'private' }
@@ -164,83 +104,159 @@ GRPCHTTP2FrameReader >> readClientConnectionPrefaceFrom: aReadStream [
 	| expected actual |
 	expected := GRPCHTTP2FrameWriter connectionPreface asByteArray.
 	actual := aReadStream next: expected size.
-	actual = expected ifFalse: [
-		GRPCProtocolError signal: 'Invalid HTTP/2 client connection preface' ]
+	actual = expected ifFalse: [ GRPCProtocolError signal: 'Invalid HTTP/2 client connection preface' ]
 ]
 
 { #category : 'private' }
-GRPCHTTP2FrameReader >> readDataFrameLength: length flags: flags streamId: streamId from: aReadStream [
+GRPCHTTP2FrameReader >> readContinuationHeaderOf: aGRPCHTTP2FrameHeader from: aReadStream [
+	"No other frame may come before the end of a block of headers."
 
-	| paddingSize paddingFieldSize payload |
-	self checkIsStreamFrame: 'DATA' streamId: streamId.
-	paddingSize := paddingFieldSize := 0.
-	(flags anyMask: 8) ifTrue: [
-		length = 0 ifTrue: [ self signalInvalidPadding ].
-		paddingFieldSize := 1.
-		paddingSize := (self readBytes: 1 from: aReadStream) first.
-		paddingSize < length ifFalse: [ self signalInvalidPadding ] ].
-	self spendDataSize: length - paddingFieldSize - paddingSize.
-	payload := self readBytes: length - paddingFieldSize - paddingSize from: aReadStream.
-	self readBytes: paddingSize from: aReadStream.
-	^ (GRPCHTTP2DataFrame streamId: streamId payload: payload endStream: (flags anyMask: 1))
-		  paddingSize: paddingFieldSize + paddingSize;
+	| header |
+	header := self headerIn: (self readBytes: GRPCHTTP2FrameHeader byteCount from: aReadStream).
+	(header type = GRPCHTTP2HeadersFrame continuationType and: [ header streamId = aGRPCHTTP2FrameHeader streamId ]) ifFalse: [
+		GRPCProtocolError signal: 'Expected CONTINUATION frame for HEADERS block' ].
+	^ header
+]
+
+{ #category : 'reading - frames' }
+GRPCHTTP2FrameReader >> readDataFrame: aGRPCHTTP2FrameHeader from: aReadStream [
+
+	| paddingSize payload payloadSize |
+	self checkIsForStream: aGRPCHTTP2FrameHeader named: 'DATA'.
+	paddingSize := self readPaddingSizeOf: aGRPCHTTP2FrameHeader from: aReadStream.
+	payloadSize := aGRPCHTTP2FrameHeader length - paddingSize.
+	self spendDataSize: payloadSize.
+	payload := self readBytes: payloadSize from: aReadStream.
+	self readBytes: (paddingSize - 1 max: 0) from: aReadStream.
+	^ (GRPCHTTP2DataFrame streamId: aGRPCHTTP2FrameHeader streamId payload: payload endStream: aGRPCHTTP2FrameHeader isEndStream)
+		  paddingSize: paddingSize;
 		  yourself
 ]
 
 { #category : 'private' }
-GRPCHTTP2FrameReader >> readFrameHeaderFrom: aReadStream [
+GRPCHTTP2FrameReader >> readFrame: aGRPCHTTP2FrameHeader from: aReadStream [
+	"Answers nil for a frame that is skipped."
 
-	^ self readBytes: 9 from: aReadStream
+	^ (GRPCHTTP2Frame classForType: aGRPCHTTP2FrameHeader type)
+		  ifNil: [
+			  self skipFrame: aGRPCHTTP2FrameHeader from: aReadStream.
+			  nil ]
+		  ifNotNil: [ :frameClass | frameClass read: aGRPCHTTP2FrameHeader from: aReadStream using: self ]
+]
+
+{ #category : 'reading - frames' }
+GRPCHTTP2FrameReader >> readGoAwayFrame: aGRPCHTTP2FrameHeader from: aReadStream [
+
+	| payload |
+	self checkIsForConnection: aGRPCHTTP2FrameHeader named: 'GOAWAY'.
+	aGRPCHTTP2FrameHeader length < 8 ifTrue: [ GRPCProtocolError signal: 'Invalid GOAWAY frame length' ].
+	payload := self readPayloadOf: aGRPCHTTP2FrameHeader from: aReadStream.
+	^ GRPCHTTP2GoAwayFrame
+		  lastStreamId: ((payload unsignedLongAt: 1 bigEndian: true) bitAnd: 16r7FFFFFFF)
+		  errorCode: (payload unsignedLongAt: 5 bigEndian: true)
+		  debugData: (payload allButFirst: 8)
+]
+
+{ #category : 'reading - frames' }
+GRPCHTTP2FrameReader >> readHeadersFrame: aGRPCHTTP2FrameHeader from: aReadStream [
+
+	| block |
+	self checkIsForStream: aGRPCHTTP2FrameHeader named: 'HEADERS'.
+	block := ByteArray streamContents: [ :output |
+		         | header |
+		         header := aGRPCHTTP2FrameHeader.
+		         output nextPutAll: (self headerFragmentIn: (self readPayloadOf: header from: aReadStream) of: header).
+		         [ header isEndHeaders ] whileFalse: [
+			         header := self readContinuationHeaderOf: aGRPCHTTP2FrameHeader from: aReadStream.
+			         output nextPutAll: (self readPayloadOf: header from: aReadStream) ] ].
+	^ GRPCHTTP2HeadersFrame
+		  streamId: aGRPCHTTP2FrameHeader streamId
+		  headers: (hpackDecoder decodeHeaderBlock: block)
+		  endStream: aGRPCHTTP2FrameHeader isEndStream
 ]
 
 { #category : 'reading' }
 GRPCHTTP2FrameReader >> readNextFrameFrom: aReadStream [
 	"Answers nil when the stream has ended."
 
-	| firstByte frame |
+	| firstByte frame header |
 	[
-	firstByte := aReadStream next: 1.
-	firstByte isEmpty ifTrue: [ ^ nil ].
-	frame := self readFrameWithHeader: firstByte , (self readBytes: 8 from: aReadStream) from: aReadStream.
-	frame isNil ] whileTrue.
+		firstByte := aReadStream next: 1.
+		firstByte isEmpty ifTrue: [ ^ nil ].
+		header := self headerIn: firstByte , (self readBytes: GRPCHTTP2FrameHeader byteCount - 1 from: aReadStream).
+		frame := self readFrame: header from: aReadStream.
+		frame isNil ] whileTrue.
 	^ frame
 ]
 
 { #category : 'private' }
-GRPCHTTP2FrameReader >> readFrameWithHeader: header from: aReadStream [
+GRPCHTTP2FrameReader >> readPaddingSizeOf: aGRPCHTTP2FrameHeader from: aReadStream [
+	"Answers how many bytes of a DATA frame are padding, with the byte that says so, which is read here."
 
-	^ self
-		  frameOfType: (header at: 4)
-		  flags: (header at: 5)
-		  streamId: (self streamIdIn: header)
-		  length: (self lengthIn: header)
-		  from: aReadStream
+	| size |
+	aGRPCHTTP2FrameHeader isPadded ifFalse: [ ^ 0 ].
+	aGRPCHTTP2FrameHeader length = 0 ifTrue: [ self signalInvalidPadding ].
+	size := (self readBytes: 1 from: aReadStream) first + 1.
+	size > aGRPCHTTP2FrameHeader length ifTrue: [ self signalInvalidPadding ].
+	^ size
 ]
 
 { #category : 'private' }
-GRPCHTTP2FrameReader >> resetFrameWith: payload streamId: streamId [
+GRPCHTTP2FrameReader >> readPayloadOf: aGRPCHTTP2FrameHeader from: aReadStream [
 
-	self checkIsStreamFrame: 'RST_STREAM' streamId: streamId.
-	self checkSize: payload is: 4 of: 'RST_STREAM'.
-	^ GRPCHTTP2RstStreamFrame streamId: streamId errorCode: (self uInt32In: payload at: 1)
+	^ self readBytes: aGRPCHTTP2FrameHeader length from: aReadStream
 ]
 
-{ #category : 'private' }
-GRPCHTTP2FrameReader >> settingsFrameWith: payload flags: flags streamId: streamId [
+{ #category : 'reading - frames' }
+GRPCHTTP2FrameReader >> readPingFrame: aGRPCHTTP2FrameHeader from: aReadStream [
 
-	| settings |
-	self checkIsConnectionFrame: 'SETTINGS' streamId: streamId.
-	(flags anyMask: 1) ifTrue: [
-		payload isEmpty ifFalse: [ GRPCProtocolError signal: 'SETTINGS ack frames must be empty' ].
+	| payload |
+	self
+		checkIsForConnection: aGRPCHTTP2FrameHeader named: 'PING';
+		checkLengthOf: aGRPCHTTP2FrameHeader is: 8 named: 'PING'.
+	payload := self readPayloadOf: aGRPCHTTP2FrameHeader from: aReadStream.
+	^ GRPCHTTP2PingFrame
+		  ack: aGRPCHTTP2FrameHeader isAcknowledgment
+		  payload1: (payload unsignedLongAt: 1 bigEndian: true)
+		  payload2: (payload unsignedLongAt: 5 bigEndian: true)
+]
+
+{ #category : 'reading - frames' }
+GRPCHTTP2FrameReader >> readRstStreamFrame: aGRPCHTTP2FrameHeader from: aReadStream [
+
+	| payload |
+	self
+		checkIsForStream: aGRPCHTTP2FrameHeader named: 'RST_STREAM';
+		checkLengthOf: aGRPCHTTP2FrameHeader is: 4 named: 'RST_STREAM'.
+	payload := self readPayloadOf: aGRPCHTTP2FrameHeader from: aReadStream.
+	^ GRPCHTTP2RstStreamFrame streamId: aGRPCHTTP2FrameHeader streamId errorCode: (payload unsignedLongAt: 1 bigEndian: true)
+]
+
+{ #category : 'reading - frames' }
+GRPCHTTP2FrameReader >> readSettingsFrame: aGRPCHTTP2FrameHeader from: aReadStream [
+
+	| payload settings |
+	self checkIsForConnection: aGRPCHTTP2FrameHeader named: 'SETTINGS'.
+	aGRPCHTTP2FrameHeader isAcknowledgment ifTrue: [
+		aGRPCHTTP2FrameHeader length = 0 ifFalse: [ GRPCProtocolError signal: 'SETTINGS ack frames must be empty' ].
 		^ GRPCHTTP2SettingsFrame acknowledgment ].
-	payload size \\ 6 = 0 ifFalse: [
-		GRPCProtocolError signal: 'SETTINGS payload length must be a multiple of 6' ].
+	aGRPCHTTP2FrameHeader length \\ 6 = 0 ifFalse: [ GRPCProtocolError signal: 'SETTINGS payload length must be a multiple of 6' ].
+	payload := self readPayloadOf: aGRPCHTTP2FrameHeader from: aReadStream.
 	settings := GRPCHTTP2Settings new.
 	1 to: payload size by: 6 do: [ :index |
-		settings
-			at: (((payload at: index) bitShift: 8) bitOr: (payload at: index + 1))
-			put: (self uInt32In: payload at: index + 2) ].
+	settings at: (payload unsignedShortAt: index bigEndian: true) put: (payload unsignedLongAt: index + 2 bigEndian: true) ].
 	^ GRPCHTTP2SettingsFrame settings: settings
+]
+
+{ #category : 'reading - frames' }
+GRPCHTTP2FrameReader >> readWindowUpdateFrame: aGRPCHTTP2FrameHeader from: aReadStream [
+
+	| payload |
+	self checkLengthOf: aGRPCHTTP2FrameHeader is: 4 named: 'WINDOW_UPDATE'.
+	payload := self readPayloadOf: aGRPCHTTP2FrameHeader from: aReadStream.
+	^ GRPCHTTP2WindowUpdateFrame
+		  streamId: aGRPCHTTP2FrameHeader streamId
+		  increment: ((payload unsignedLongAt: 1 bigEndian: true) bitAnd: 16r7FFFFFFF)
 ]
 
 { #category : 'private' }
@@ -256,34 +272,19 @@ GRPCHTTP2FrameReader >> signalInvalidPadding [
 ]
 
 { #category : 'private' }
+GRPCHTTP2FrameReader >> skipFrame: aGRPCHTTP2FrameHeader from: aReadStream [
+	"PRIORITY has no use here, and a type nobody knows is no error. PUSH_PROMISE has the number 5."
+
+	aGRPCHTTP2FrameHeader type = 5 ifTrue: [ GRPCProtocolError signal: 'The server sent PUSH_PROMISE, which this client disabled' ].
+	aGRPCHTTP2FrameHeader type = GRPCHTTP2HeadersFrame continuationType ifTrue: [
+		GRPCProtocolError signal: 'CONTINUATION frame without a HEADERS block' ].
+	self readPayloadOf: aGRPCHTTP2FrameHeader from: aReadStream
+]
+
+{ #category : 'private' }
 GRPCHTTP2FrameReader >> spendDataSize: anInteger [
 
 	remainingDataSize ifNil: [ ^ self ].
-	anInteger > remainingDataSize ifTrue: [
-		GRPCMessageTooLarge signal: 'gRPC response exceeds its maximum message size' ].
+	anInteger > remainingDataSize ifTrue: [ GRPCMessageTooLarge signal: 'gRPC response exceeds its maximum message size' ].
 	remainingDataSize := remainingDataSize - anInteger
-]
-
-{ #category : 'private' }
-GRPCHTTP2FrameReader >> streamIdIn: header [
-
-	^ (self uInt32In: header at: 6) bitAnd: 16r7FFFFFFF
-]
-
-{ #category : 'private' }
-GRPCHTTP2FrameReader >> uInt32In: aByteArray at: index [
-
-	^ ((((aByteArray at: index) bitShift: 24)
-		   bitOr: ((aByteArray at: index + 1) bitShift: 16))
-		   bitOr: ((aByteArray at: index + 2) bitShift: 8))
-		  bitOr: (aByteArray at: index + 3)
-]
-
-{ #category : 'private' }
-GRPCHTTP2FrameReader >> windowUpdateFrameWith: payload streamId: streamId [
-
-	self checkSize: payload is: 4 of: 'WINDOW_UPDATE'.
-	^ GRPCHTTP2WindowUpdateFrame
-		  streamId: streamId
-		  increment: ((self uInt32In: payload at: 1) bitAnd: 16r7FFFFFFF)
 ]

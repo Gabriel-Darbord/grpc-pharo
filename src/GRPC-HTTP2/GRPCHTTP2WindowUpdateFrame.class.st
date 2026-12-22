@@ -13,13 +13,25 @@ Class {
 	#package : 'GRPC-HTTP2'
 }
 
+{ #category : 'reading' }
+GRPCHTTP2WindowUpdateFrame class >> read: aGRPCHTTP2FrameHeader from: aReadStream using: aGRPCHTTP2FrameReader [
+
+	^ aGRPCHTTP2FrameReader readWindowUpdateFrame: aGRPCHTTP2FrameHeader from: aReadStream
+]
+
 { #category : 'instance creation' }
 GRPCHTTP2WindowUpdateFrame class >> streamId: anInteger increment: incrementInteger [
 
 	^ self new
-		streamId: anInteger;
-		increment: incrementInteger;
-		yourself
+		  streamId: anInteger;
+		  increment: incrementInteger;
+		  yourself
+]
+
+{ #category : 'constants' }
+GRPCHTTP2WindowUpdateFrame class >> type [
+
+	^ 8
 ]
 
 { #category : 'accessing' }
@@ -34,14 +46,14 @@ GRPCHTTP2WindowUpdateFrame >> increment: anInteger [
 	increment := anInteger
 ]
 
-{ #category : 'writing' }
-GRPCHTTP2WindowUpdateFrame >> writeOn: aWriteStream using: aGRPCHTTP2FrameWriter [
-
-	aGRPCHTTP2FrameWriter writeWindowUpdateFrame: self on: aWriteStream
-]
-
 { #category : 'dispatching' }
 GRPCHTTP2WindowUpdateFrame >> receivedBy: aGRPCHTTP2Connection [
 
 	aGRPCHTTP2Connection receiveWindowUpdate: self
+]
+
+{ #category : 'writing' }
+GRPCHTTP2WindowUpdateFrame >> writeOn: aWriteStream using: aGRPCHTTP2FrameWriter [
+
+	aGRPCHTTP2FrameWriter writeWindowUpdateFrame: self on: aWriteStream
 ]

@@ -57,8 +57,10 @@ GRPCHTTP2Transport >> defaultSocketTimeoutSeconds: anInteger [
 { #category : 'private' }
 GRPCHTTP2Transport >> effectivePortFor: aGRPCEndpoint [
 
-	^ aGRPCEndpoint port
-		ifNil: [ aGRPCEndpoint isSecure ifTrue: [ 443 ] ifFalse: [ 80 ] ]
+	^ aGRPCEndpoint port ifNil: [
+		  aGRPCEndpoint isSecure
+			  ifTrue: [ 443 ]
+			  ifFalse: [ 80 ] ]
 ]
 
 { #category : 'executing' }
@@ -83,9 +85,7 @@ GRPCHTTP2Transport >> initialize [
 { #category : 'private' }
 GRPCHTTP2Transport >> newConnectionTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds [
 
-	^ (GRPCHTTP2Connection
-		   endpoint: aGRPCEndpoint
-		   stream: (self openStreamTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds))
+	^ (GRPCHTTP2Connection endpoint: aGRPCEndpoint stream: (self openStreamTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds))
 		  defaultTimeoutSeconds: defaultSocketTimeoutSeconds;
 		  yourself
 ]
@@ -98,30 +98,32 @@ GRPCHTTP2Transport >> openDefaultStreamTo: aGRPCEndpoint timeoutSeconds: timeout
 	address := self addressOf: aGRPCEndpoint timeoutSeconds: timeoutSeconds.
 	socket := Socket newTCP.
 	^ [
-	  socketStream := (aGRPCEndpoint isSecure
-		                   ifTrue: [ ZdcSecureSocketStream ]
-		                   ifFalse: [ ZdcSocketStream ]) on: socket.
-	  socketStream
-		  timeout: timeoutSeconds;
-		  connectTo: address port: (self effectivePortFor: aGRPCEndpoint).
-	  aGRPCEndpoint isSecure ifTrue: [
-		  socketStream sslSession serverName: aGRPCEndpoint host.
-		  socketStream connect ].
-	  socketStream ] ifCurtailed: [ socket destroy ]
+		  socketStream := (aGRPCEndpoint isSecure
+			                   ifTrue: [ ZdcSecureSocketStream ]
+			                   ifFalse: [ ZdcSocketStream ]) on: socket.
+		  socketStream
+			  timeout: timeoutSeconds;
+			  connectTo: address port: (self effectivePortFor: aGRPCEndpoint).
+		  aGRPCEndpoint isSecure ifTrue: [
+			  socketStream sslSession serverName: aGRPCEndpoint host.
+			  socketStream connect ].
+		  socketStream ] ifCurtailed: [ socket destroy ]
 ]
 
 { #category : 'private' }
 GRPCHTTP2Transport >> openStreamTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds [
 
 	^ [
-	  (streamFactory
-		   ifNil: [ self openDefaultStreamTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds ]
-		   ifNotNil: [ streamFactory value: aGRPCEndpoint ])
-		  timeout: timeoutSeconds;
-		  yourself ]
+		  (streamFactory
+			   ifNil: [ self openDefaultStreamTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds ]
+			   ifNotNil: [ streamFactory value: aGRPCEndpoint ])
+			  timeout: timeoutSeconds;
+			  yourself ]
 		  on: NetworkError , SocketError
 		  do: [ :error |
-			  GRPCTransportError signal: 'Cannot connect to ' , aGRPCEndpoint authority , ': ' , error messageText asString ]
+			  GRPCTransportError signal: ('Cannot connect to {1}: {2}' format: {
+				   aGRPCEndpoint authority.
+				   error messageText }) ]
 ]
 
 { #category : 'accessing' }

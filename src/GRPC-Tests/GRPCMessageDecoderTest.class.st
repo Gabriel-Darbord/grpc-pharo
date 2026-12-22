@@ -1,3 +1,6 @@
+"
+I check that compressed messages are read, up to the limit of the request, and that damaged ones are refused.
+"
 Class {
 	#name : 'GRPCMessageDecoderTest',
 	#superclass : 'TestCase',
@@ -8,8 +11,8 @@ Class {
 { #category : 'helpers' }
 GRPCMessageDecoderTest >> decode: aByteArray encoding: aString maximumSize: anInteger [
 
-	^ ((GRPCMessageDecoder encoding: aString maximumSize: anInteger) decode:
-		   (GRPCMessageFrame payload: aByteArray compressed: true)) payload
+	^ ((GRPCMessageDecoder encoding: aString maximumSize: anInteger) decode: (GRPCMessageFrame payload: aByteArray compressed: true))
+		  payload
 ]
 
 { #category : 'helpers' }
@@ -27,9 +30,7 @@ GRPCMessageDecoderTest >> testKeepsAMessageThatIsNotCompressed [
 
 	| frame |
 	frame := GRPCMessageFrame payload: #[ 1 2 3 ] compressed: false.
-	self
-		assert: ((GRPCMessageDecoder encoding: 'gzip' maximumSize: 0) decode: frame)
-		identicalTo: frame
+	self assert: ((GRPCMessageDecoder encoding: 'gzip' maximumSize: 0) decode: frame) identicalTo: frame
 ]
 
 { #category : 'tests' }
@@ -56,8 +57,7 @@ GRPCMessageDecoderTest >> testRefusesDamagedGzip [
 		(zipped allButLast: 8).
 		(zipped copy
 			 at: zipped size - 7 put: (zipped at: zipped size - 7) + 1 \\ 256;
-			 yourself) } do: [ :each |
-		self should: [ self decode: each encoding: 'gzip' maximumSize: 1000 ] raise: GRPCProtocolError ]
+			 yourself) } do: [ :each | self should: [ self decode: each encoding: 'gzip' maximumSize: 1000 ] raise: GRPCProtocolError ]
 ]
 
 { #category : 'tests' }

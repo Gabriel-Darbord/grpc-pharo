@@ -19,9 +19,9 @@ Class {
 GRPCUnaryCall class >> channel: aGRPCChannel request: aGRPCRequest [
 
 	^ self new
-		channel: aGRPCChannel;
-		request: aGRPCRequest;
-		yourself
+		  channel: aGRPCChannel;
+		  request: aGRPCRequest;
+		  yourself
 ]
 
 { #category : 'accessing' }

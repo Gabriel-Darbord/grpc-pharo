@@ -23,8 +23,8 @@ Class {
 GRPCHTTP2MockStream class >> readingBytes: aByteArray [
 
 	^ self new
-		readingBytes: aByteArray;
-		yourself
+		  readingBytes: aByteArray;
+		  yourself
 ]
 
 { #category : 'testing' }
@@ -39,26 +39,26 @@ GRPCHTTP2MockStream >> close [
 	closed := true
 ]
 
-{ #category : 'accessing' }
-GRPCHTTP2MockStream >> closed [
-
-	^ closed
-]
-
 { #category : 'stream out' }
 GRPCHTTP2MockStream >> flush [
+	"All that is written on me is kept at once."
 
-	^ self
+	
 ]
 
 { #category : 'initialization' }
 GRPCHTTP2MockStream >> initialize [
 
 	super initialize.
-	readStream := #[ ] readStream.
-	writeStream := ByteArray new writeStream.
-	timeoutSeconds := nil.
+	readStream := #[  ] readStream.
+	writeStream := WriteStream on: #[  ].
 	closed := false
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2MockStream >> isClosed [
+
+	^ closed
 ]
 
 { #category : 'testing' }
@@ -100,6 +100,7 @@ GRPCHTTP2MockStream >> readingBytes: aByteArray [
 
 { #category : 'accessing' }
 GRPCHTTP2MockStream >> socket [
+	"I have none."
 
 	^ nil
 ]
@@ -112,6 +113,7 @@ GRPCHTTP2MockStream >> timeout: anInteger [
 
 { #category : 'accessing' }
 GRPCHTTP2MockStream >> timeoutSeconds [
+	"The last timeout that the client set, nil when it set none"
 
 	^ timeoutSeconds
 ]

@@ -22,18 +22,14 @@ Class {
 	#superclass : 'Object',
 	#instVars : [
 		'endpoint',
-		'stream',
-		'frameReader',
-		'frameWriter',
 		'nextStreamId',
-		'started',
-		'closed',
 		'exchange',
 		'goAwayFrame',
 		'sendWindow',
 		'receiveWindow',
 		'peerInitialWindowSize',
-		'defaultTimeoutSeconds'
+		'defaultTimeoutSeconds',
+		'frames'
 	],
 	#category : 'GRPC-HTTP2',
 	#package : 'GRPC-HTTP2'
@@ -43,17 +39,18 @@ Class {
 GRPCHTTP2Connection class >> endpoint: aGRPCEndpoint stream: aStream [
 
 	^ self new
-		endpoint: aGRPCEndpoint;
-		stream: aStream;
-		yourself
+		  endpoint: aGRPCEndpoint;
+		  stream: aStream;
+		  yourself
 ]
 
 { #category : 'private' }
 GRPCHTTP2Connection >> applyPeerSettings: aGRPCHTTP2Settings [
 
-	aGRPCHTTP2Settings at: 1 ifPresent: [ :size | frameWriter headerTableSizeSetting: size ].
-	aGRPCHTTP2Settings at: 4 ifPresent: [ :size | self peerInitialWindowSize: size ].
-	aGRPCHTTP2Settings at: 5 ifPresent: [ :size | self peerMaxFrameSize: size ]
+	aGRPCHTTP2Settings
+		at: 1 ifPresent: [ :size | frames headerTableSizeSetting: size ];
+		at: 4 ifPresent: [ :size | self peerInitialWindowSize: size ];
+		at: 5 ifPresent: [ :size | self peerMaxFrameSize: size ]
 ]
 
 { #category : 'private' }
@@ -63,21 +60,14 @@ GRPCHTTP2Connection >> awaitServerSettings [
 	| frame |
 	frame := self readNextFrame.
 	frame isServerPreface ifFalse: [
-		GRPCProtocolError signal: 'The server at ' , endpoint authority , ' did not start with its SETTINGS' ].
+		GRPCProtocolError signal: ('The server at {1} did not start with its SETTINGS' format: { endpoint authority }) ].
 	frame receivedBy: self
 ]
 
 { #category : 'initialization' }
 GRPCHTTP2Connection >> close [
-	"Closes the socket at once. All that was to be sent is flushed by then; what is left in the buffer is a frame a deadline cut, and flushing it would wait again for a server that does not read."
 
-	closed ifTrue: [ ^ self ].
-	closed := true.
-	stream ifNil: [ ^ self ].
-	stream socket ifNotNil: [ :socket |
-		socket isValid ifTrue: [ socket close ].
-		socket destroy ].
-	[ stream close ] on: NetworkError do: [ :error | "of the flush, on the closed socket" ]
+	frames close
 ]
 
 { #category : 'accessing' }
@@ -96,20 +86,20 @@ GRPCHTTP2Connection >> endpoint: aGRPCEndpoint [
 { #category : 'private' }
 GRPCHTTP2Connection >> ensureStarted [
 
-	started ifTrue: [ ^ self ].
-	frameWriter writeClientConnectionPrefaceOn: stream.
+	self hasStarted ifTrue: [ ^ self ].
+	frames writeConnectionPreface.
 	self writeInitialSettings.
-	self awaitServerSettings.
-	started := true
+	self awaitServerSettings
 ]
 
 { #category : 'private' }
 GRPCHTTP2Connection >> ensureUsable [
 
-	closed ifTrue: [ GRPCTransportError signal: 'The connection to ' , endpoint authority , ' is closed' ].
+	frames isClosed ifTrue: [ GRPCTransportError signal: ('The connection to {1} is closed' format: { endpoint authority }) ].
 	goAwayFrame ifNotNil: [
-		GRPCTransportError signal:
-			'The connection to ' , endpoint authority , ' takes no new call, the server sent ' , goAwayFrame description ]
+		GRPCTransportError signal: ('The connection to {1} takes no new call, the server sent {2}' format: {
+			 endpoint authority.
+			 goAwayFrame description }) ]
 ]
 
 { #category : 'executing' }
@@ -118,36 +108,51 @@ GRPCHTTP2Connection >> executeUnaryRequest: aGRPCRequest defaultMetadata: aGRPCM
 	^ aGRPCRequest valueWithinDeadline: [
 		  | finished |
 		  self ensureUsable.
-		  stream timeout: (aGRPCRequest timeoutSecondsIfNone: [ defaultTimeoutSeconds ]).
+		  frames timeout: (aGRPCRequest timeoutSecondsIfNone: [ defaultTimeoutSeconds ]).
 		  finished := [
-		              self signalNetworkErrorsAsTransportErrorsDuring: [
-			              self ensureStarted.
-			              self ensureUsable.
-			              self runRequest: aGRPCRequest defaultMetadata: aGRPCMetadata userAgent: aStringOrNil ] ] ifCurtailed: [
+			              self signalNetworkErrorsAsTransportErrorsDuring: [
+				              self ensureStarted.
+				              self ensureUsable.
+				              self runRequest: aGRPCRequest defaultMetadata: aGRPCMetadata userAgent: aStringOrNil ] ] ifCurtailed: [
 			              self close ].
 		  finished response ]
+]
+
+{ #category : 'testing' }
+GRPCHTTP2Connection >> hasCreditToSend [
+
+	^ exchange isRequestSent not and: [ (sendWindow available min: exchange sendWindow available) > 0 ]
+]
+
+{ #category : 'testing' }
+GRPCHTTP2Connection >> hasStarted [
+	"Whether the server has sent its settings. A connection that fails before that is closed."
+
+	^ exchange isNotNil
 ]
 
 { #category : 'initialization' }
 GRPCHTTP2Connection >> initialize [
 
 	super initialize.
-	frameReader := GRPCHTTP2FrameReader new.
-	frameWriter := GRPCHTTP2FrameWriter new.
 	sendWindow := GRPCHTTP2FlowWindow new.
 	receiveWindow := GRPCHTTP2ReceiveWindow new.
 	peerInitialWindowSize := GRPCHTTP2FlowWindow defaultSize.
 	nextStreamId := 1.
-	started := false.
-	closed := false.
 	defaultTimeoutSeconds := 30
+]
+
+{ #category : 'testing' }
+GRPCHTTP2Connection >> isForCurrentStream: aGRPCHTTP2Frame [
+
+	^ exchange isNotNil and: [ exchange streamId = aGRPCHTTP2Frame streamId ]
 ]
 
 { #category : 'testing' }
 GRPCHTTP2Connection >> isUsable [
 	"Whether I take a new call"
 
-	^ closed not and: [ goAwayFrame isNil ]
+	^ frames isClosed not and: [ goAwayFrame isNil ]
 ]
 
 { #category : 'private' }
@@ -173,27 +178,24 @@ GRPCHTTP2Connection >> peerInitialWindowSize: anInteger [
 GRPCHTTP2Connection >> peerMaxFrameSize: anInteger [
 
 	(anInteger between: GRPCHTTP2FrameWriter defaultMaxFrameSize and: 16rFFFFFF) ifFalse: [
-		GRPCProtocolError signal: 'The server set a largest frame size out of bounds: ' , anInteger printString ].
-	frameWriter maxFrameSize: anInteger
+		GRPCProtocolError signal: ('The server set a largest frame size out of bounds: {1}' format: { anInteger }) ].
+	frames maxFrameSize: anInteger
 ]
 
 { #category : 'private' }
 GRPCHTTP2Connection >> readLastGoAway [
 	"A write fails as soon as the server has closed the connection. What it said before can still be there to read."
 
-	[
-	[ goAwayFrame isNil and: [ stream isDataAvailable ] ] whileTrue: [
+	[ goAwayFrame isNil ] whileTrue: [
 		| frame |
-		frame := (frameReader readNextFrameFrom: stream) ifNil: [ ^ self ].
-		frame isGoAway ifTrue: [ goAwayFrame := frame ] ] ]
-		on: Error
-		do: [ :error | "The connection is gone, and nothing more can be known." ]
+		frame := frames nextFrameAlreadyHere ifNil: [ ^ self ].
+		frame isGoAway ifTrue: [ goAwayFrame := frame ] ]
 ]
 
 { #category : 'private' }
 GRPCHTTP2Connection >> readNextFrame [
 
-	^ (frameReader readNextFrameFrom: stream) ifNil: [ self signalClosedByServer ]
+	^ frames nextFrame ifNil: [ self signalClosedByServer ]
 ]
 
 { #category : 'receiving' }
@@ -204,7 +206,7 @@ GRPCHTTP2Connection >> receiveData: aGRPCHTTP2DataFrame [
 	self
 		sendCredit: (exchange receiveData: aGRPCHTTP2DataFrame) onStream: exchange streamId;
 		sendCredit: receiveWindow takeCredit onStream: 0.
-	stream flush
+	frames flush
 ]
 
 { #category : 'receiving' }
@@ -213,9 +215,8 @@ GRPCHTTP2Connection >> receiveGoAway: aGRPCHTTP2GoAwayFrame [
 
 	goAwayFrame := aGRPCHTTP2GoAwayFrame.
 	(exchange isNotNil and: [ aGRPCHTTP2GoAwayFrame lastStreamId < exchange streamId ]) ifTrue: [
-		GRPCTransportError signal: 'The server at ' , endpoint authority , ' did not take the call, it sent ' , aGRPCHTTP2GoAwayFrame description ].
-	aGRPCHTTP2GoAwayFrame isGraceful ifFalse: [
-		GRPCTransportError signal: 'The server at ' , endpoint authority , ' ended the connection with ' , aGRPCHTTP2GoAwayFrame description ]
+		self signalGoAway: 'The server at {1} did not take the call, it sent {2}' ].
+	aGRPCHTTP2GoAwayFrame isGraceful ifFalse: [ self signalGoAway: 'The server at {1} ended the connection with {2}' ]
 ]
 
 { #category : 'receiving' }
@@ -229,8 +230,9 @@ GRPCHTTP2Connection >> receiveHeaders: aGRPCHTTP2HeadersFrame [
 GRPCHTTP2Connection >> receivePing: aGRPCHTTP2PingFrame [
 
 	aGRPCHTTP2PingFrame acknowledgment ifTrue: [ ^ self ].
-	self writeFrame: (GRPCHTTP2PingFrame ack: true payload1: aGRPCHTTP2PingFrame payload1 payload2: aGRPCHTTP2PingFrame payload2).
-	stream flush
+	frames
+		writeFrame: (GRPCHTTP2PingFrame ack: true payload1: aGRPCHTTP2PingFrame payload1 payload2: aGRPCHTTP2PingFrame payload2);
+		flush
 ]
 
 { #category : 'receiving' }
@@ -247,8 +249,9 @@ GRPCHTTP2Connection >> receiveSettings: aGRPCHTTP2SettingsFrame [
 
 	aGRPCHTTP2SettingsFrame acknowledgment ifTrue: [ ^ self ].
 	self applyPeerSettings: aGRPCHTTP2SettingsFrame settings.
-	self writeFrame: GRPCHTTP2SettingsFrame acknowledgment.
-	stream flush
+	frames
+		writeFrame: GRPCHTTP2SettingsFrame acknowledgment;
+		flush
 ]
 
 { #category : 'receiving' }
@@ -263,86 +266,84 @@ GRPCHTTP2Connection >> receiveWindowUpdate: aGRPCHTTP2WindowUpdateFrame [
 		ifFalse: [ self verifyIsForFinishedStream: aGRPCHTTP2WindowUpdateFrame ]
 ]
 
-{ #category : 'testing' }
-GRPCHTTP2Connection >> isForCurrentStream: aGRPCHTTP2Frame [
-
-	^ exchange isNotNil and: [ exchange streamId = aGRPCHTTP2Frame streamId ]
-]
-
 { #category : 'private' }
 GRPCHTTP2Connection >> runRequest: aGRPCRequest defaultMetadata: aGRPCMetadata userAgent: aStringOrNil [
 	"Sends while the server gives credit and has nothing to say, reads otherwise, until the response is complete."
 
-	exchange := GRPCHTTP2UnaryExchange
-		            streamId: self nextClientStreamId
-		            request: aGRPCRequest
-		            sendWindowSize: peerInitialWindowSize.
+	exchange := GRPCHTTP2UnaryExchange streamId: self nextClientStreamId request: aGRPCRequest sendWindowSize: peerInitialWindowSize.
 	"A unary response is one message in an envelope of five bytes."
-	frameReader maximumDataSize: (aGRPCRequest maxResponseSize ifNotNil: [ :limit | limit + 5 ]).
-	self writeFrame: (GRPCHTTP2HeadersFrame
+	frames
+		maximumDataSize: (aGRPCRequest maxResponseSize ifNotNil: [ :limit | limit + 5 ]);
+		writeFrame: (GRPCHTTP2HeadersFrame
 			 streamId: exchange streamId
 			 headers: (aGRPCRequest headerFieldsForEndpoint: endpoint defaultMetadata: aGRPCMetadata userAgent: aStringOrNil)
 			 endStream: false).
 	[ exchange isFinished ] whileFalse: [
-		(self hasCreditToSend and: [ stream isDataAvailable not ])
+		(self hasCreditToSend and: [ frames isDataAvailable not ])
 			ifTrue: [ self sendNextData ]
 			ifFalse: [
-				stream flush.
+				frames flush.
 				self readNextFrame receivedBy: self ] ].
 	self stopSending.
 	^ exchange
-]
-
-{ #category : 'testing' }
-GRPCHTTP2Connection >> hasCreditToSend [
-
-	^ exchange isRequestSent not and: [ (sendWindow available min: exchange sendWindow available) > 0 ]
 ]
 
 { #category : 'private' }
 GRPCHTTP2Connection >> sendCredit: anInteger onStream: streamId [
 
 	anInteger = 0 ifTrue: [ ^ self ].
-	self writeFrame: (GRPCHTTP2WindowUpdateFrame streamId: streamId increment: anInteger)
+	frames writeFrame: (GRPCHTTP2WindowUpdateFrame streamId: streamId increment: anInteger)
 ]
 
 { #category : 'private' }
 GRPCHTTP2Connection >> sendNextData [
 
 	| frame |
-	frame := exchange nextDataFrameOfAtMost: (frameWriter maxFrameSize min: sendWindow available).
+	frame := exchange nextDataFrameOfAtMost: (frames maxFrameSize min: sendWindow available).
 	sendWindow spend: frame flowControlledSize.
-	self writeFrame: frame
+	frames writeFrame: frame
 ]
 
 { #category : 'private' }
 GRPCHTTP2Connection >> signalClosedByServer [
 
 	self readLastGoAway.
-	GRPCTransportError signal: (String streamContents: [ :text |
-			 text
-				 nextPutAll: 'The server at ';
-				 nextPutAll: endpoint authority;
-				 nextPutAll: ' closed the connection before the response was complete'.
-			 goAwayFrame ifNotNil: [ :frame |
-				 text
-					 nextPutAll: ', after it sent ';
-					 nextPutAll: frame description ] ])
+	goAwayFrame ifNotNil: [
+		self signalGoAway: 'The server at {1} closed the connection before the response was complete, after it sent {2}' ].
+	GRPCTransportError signal:
+		('The server at {1} closed the connection before the response was complete' format: { endpoint authority })
+]
+
+{ #category : 'private' }
+GRPCHTTP2Connection >> signalGoAway: aString [
+	"In the text, {1} is the server and {2} is what its GOAWAY says."
+
+	GRPCTransportError signal: (aString format: {
+		 endpoint authority.
+		 goAwayFrame description })
 ]
 
 { #category : 'private' }
 GRPCHTTP2Connection >> signalNetworkErrorsAsTransportErrorsDuring: aBlock [
 	"The socket signals its own errors. A caller needs to know one kind, and which server it is about."
 
-	^ [ aBlock on: ConnectionClosed do: [ :error | self signalClosedByServer ] ] on: NetworkError , SocketError do: [ :error |
-		  GRPCTransportError signal: 'The connection to ' , endpoint authority , ' failed: ' , error messageText asString ]
+	^ [
+		  aBlock
+			  on: ConnectionClosed
+			  do: [ :error | self signalClosedByServer ] ]
+		  on: NetworkError , SocketError
+		  do: [ :error |
+			  GRPCTransportError signal: ('The connection to {1} failed: {2}' format: {
+				   endpoint authority.
+				   error messageText }) ]
 ]
 
 { #category : 'private' }
 GRPCHTTP2Connection >> signalUnexpected: aGRPCHTTP2Frame [
 
-	GRPCProtocolError signal: 'The server sent ' , aGRPCHTTP2Frame class name , ' on stream ' , aGRPCHTTP2Frame streamId printString
-		, ', which has no call'
+	GRPCProtocolError signal: ('The server sent {1} on stream {2}, which has no call' format: {
+		 aGRPCHTTP2Frame class name.
+		 aGRPCHTTP2Frame streamId })
 ]
 
 { #category : 'private' }
@@ -350,14 +351,15 @@ GRPCHTTP2Connection >> stopSending [
 	"The server may answer, often with an error, before it has the whole request. The rest is of no use to it. A reset is not answered with another (RFC 9113, 5.4.2)."
 
 	(exchange isRequestSent or: [ exchange isReset ]) ifTrue: [ ^ self ].
-	self writeFrame: (GRPCHTTP2RstStreamFrame streamId: exchange streamId errorCode: GRPCHTTP2ErrorCode cancel).
-	stream flush
+	frames
+		writeFrame: (GRPCHTTP2RstStreamFrame streamId: exchange streamId errorCode: GRPCHTTP2ErrorCode cancel);
+		flush
 ]
 
 { #category : 'accessing' }
 GRPCHTTP2Connection >> stream: aStream [
 
-	stream := aStream
+	frames := GRPCHTTP2FrameStream on: aStream
 ]
 
 { #category : 'private' }
@@ -368,15 +370,10 @@ GRPCHTTP2Connection >> verifyIsForFinishedStream: aGRPCHTTP2Frame [
 ]
 
 { #category : 'private' }
-GRPCHTTP2Connection >> writeFrame: aGRPCHTTP2Frame [
-
-	frameWriter writeFrame: aGRPCHTTP2Frame on: stream
-]
-
-{ #category : 'private' }
 GRPCHTTP2Connection >> writeInitialSettings [
 	"No server push"
 
-	self writeFrame: (GRPCHTTP2SettingsFrame settings: (GRPCHTTP2Settings withAssociation: 2 -> 0)).
-	stream flush
+	frames
+		writeFrame: (GRPCHTTP2SettingsFrame settings: (GRPCHTTP2Settings withAssociation: 2 -> 0));
+		flush
 ]

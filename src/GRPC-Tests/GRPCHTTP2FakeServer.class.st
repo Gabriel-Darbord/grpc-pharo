@@ -1,5 +1,5 @@
 "
-I am an HTTP/2 server without a socket, for the tests of the client. The client uses me as its stream.
+I am an HTTP/2 server without a socket, for the tests of the client. The client talks with me through my stream.
 
 I act when the client waits for bytes and there are none: I do the next step a test gave me, send what I can of the response, or give credit for the rest of a request. When there is nothing to do, a real client would wait forever, so I fail the test at once.
 
@@ -7,61 +7,33 @@ I also fail the test when the client sends more than its windows allow. By defau
 
 	server := GRPCHTTP2FakeServer new.
 	server initialWindowSize: 10; credit: 7.
-	connection := GRPCHTTP2Connection endpoint: anEndpoint stream: server
+	connection := GRPCHTTP2Connection endpoint: aGRPCEndpoint stream: server stream
 "
 Class {
 	#name : 'GRPCHTTP2FakeServer',
 	#superclass : 'Object',
 	#instVars : [
-		'output',
-		'buffer',
-		'input',
-		'reader',
-		'writer',
 		'settings',
-		'settingsSent',
 		'steps',
-		'frames',
 		'credit',
-		'initialWindowSize',
-		'connectionWindow',
-		'streamWindow',
-		'clientConnectionWindow',
-		'clientStreamWindow',
-		'streamId',
-		'requestBytes',
-		'requestEnded',
-		'responseBytes',
 		'responseHeaders',
 		'answerBlock',
-		'endsConnection',
-		'farewell',
-		'firstFrame',
 		'dataBlock',
-		'closed'
+		'stream',
+		'call',
+		'windows'
 	],
 	#category : 'GRPC-Tests',
 	#package : 'GRPC-Tests'
 }
 
-{ #category : 'private' }
+{ #category : 'acting' }
 GRPCHTTP2FakeServer >> act [
-	"Answers whether the client may find something to read."
+	"The client waits for me."
 
-	settingsSent ifFalse: [
-		settingsSent := true.
-		self send: (firstFrame ifNil: [ GRPCHTTP2SettingsFrame settings: settings ]).
-		^ true ].
-	endsConnection ifTrue: [ ^ false ].
-	steps ifNotEmpty: [
-		steps removeFirst value: self.
-		^ true ].
-	self canSendResponse ifTrue: [
-		self sendResponse.
-		^ true ].
-	self isStarvingClient ifTrue: [
-		self grant.
-		^ true ].
+	steps ifNotEmpty: [ ^ steps removeFirst value: self ].
+	self canSendResponse ifTrue: [ ^ self sendResponse ].
+	self isClientOutOfCredit ifTrue: [ ^ self grant ].
 	TestResult failure signal: 'The client waits, but the server has nothing to send'
 ]
 
@@ -72,18 +44,19 @@ GRPCHTTP2FakeServer >> answer: aBlock [
 	answerBlock := aBlock
 ]
 
-{ #category : 'private' }
+{ #category : 'testing' }
 GRPCHTTP2FakeServer >> canSendResponse [
 
-	requestEnded ifFalse: [ ^ false ].
-	responseBytes ifNil: [ ^ true ].
-	^ responseBytes atEnd or: [ (clientConnectionWindow min: clientStreamWindow) > 0 ]
+	^ call isNotNil and: [ call isWaitingForResponse and: [ call hasAnswer not or: [ self responseCredit > 0 ] ] ]
 ]
 
-{ #category : 'stream' }
-GRPCHTTP2FakeServer >> close [
+{ #category : 'steps' }
+GRPCHTTP2FakeServer >> changeInitialWindowSizeTo: anInteger [
 
-	closed := true
+	call windows extendRequestBy: anInteger - self initialWindowSize.
+	self
+		initialWindowSize: anInteger;
+		send: (GRPCHTTP2SettingsFrame settings: (GRPCHTTP2Settings withAssociation: 4 -> anInteger))
 ]
 
 { #category : 'configuring' }
@@ -102,38 +75,21 @@ GRPCHTTP2FakeServer >> dataFrames [
 { #category : 'steps' }
 GRPCHTTP2FakeServer >> endConnection [
 
-	endsConnection := true
-]
-
-{ #category : 'stream' }
-GRPCHTTP2FakeServer >> flush [
-
-	input := input , buffer contents.
-	buffer reset.
-	self processInput.
-	(farewell isNotNil and: [ streamId isNotNil ]) ifTrue: [
-		self send: farewell.
-		ConnectionClosed signal: 'Cannot write data' ]
+	stream end
 ]
 
 { #category : 'configuring' }
-GRPCHTTP2FakeServer >> farewell: aGRPCHTTP2Frame [
-	"I send it when I get a call, and close. The client learns it from a write that fails."
+GRPCHTTP2FakeServer >> firstFrame: aGRPCHTTP2Frame [
+	"In place of my SETTINGS"
 
-	farewell := aGRPCHTTP2Frame
-]
-
-{ #category : 'accessing' }
-GRPCHTTP2FakeServer >> frames [
-	"What the client sent"
-
-	^ frames
+	steps at: 1 put: [ :peer | peer send: aGRPCHTTP2Frame ]
 ]
 
 { #category : 'accessing' }
 GRPCHTTP2FakeServer >> framesOf: aClass [
+	"What the client has sent of one type"
 
-	^ frames select: [ :each | each class = aClass ]
+	^ stream frames select: [ :each | each class = aClass ]
 ]
 
 { #category : 'steps' }
@@ -141,21 +97,25 @@ GRPCHTTP2FakeServer >> grant [
 
 	self
 		grant: credit onStream: 0;
-		grant: credit onStream: streamId
+		grant: credit onStream: call streamId
 ]
 
 { #category : 'steps' }
-GRPCHTTP2FakeServer >> grant: anInteger onStream: anId [
+GRPCHTTP2FakeServer >> grant: anInteger onStream: streamId [
 
-	anId = 0 ifTrue: [ connectionWindow := connectionWindow + anInteger ].
-	anId = streamId ifTrue: [ streamWindow := streamWindow + anInteger ].
-	self send: (GRPCHTTP2WindowUpdateFrame streamId: anId increment: anInteger)
+	(self windowsOfStream: streamId) extendRequestBy: anInteger.
+	self send: (GRPCHTTP2WindowUpdateFrame streamId: streamId increment: anInteger)
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2FakeServer >> initialWindowSize [
+
+	^ settings at: 4 ifAbsent: [ 65535 ]
 ]
 
 { #category : 'configuring' }
 GRPCHTTP2FakeServer >> initialWindowSize: anInteger [
 
-	initialWindowSize := anInteger.
 	self setting: 4 to: anInteger
 ]
 
@@ -163,47 +123,29 @@ GRPCHTTP2FakeServer >> initialWindowSize: anInteger [
 GRPCHTTP2FakeServer >> initialize [
 
 	super initialize.
-	output := #[  ] readStream.
-	buffer := WriteStream on: ByteArray new.
-	input := #[  ].
-	reader := GRPCHTTP2FrameReader new.
-	writer := GRPCHTTP2FrameWriter new.
+	stream := GRPCHTTP2FakeStream server: self.
 	settings := GRPCHTTP2Settings new.
-	steps := OrderedCollection new.
-	frames := OrderedCollection new.
+	windows := GRPCHTTP2FakeWindows new.
+	credit := 65535.
+	steps := OrderedCollection with: [ :peer | peer send: (GRPCHTTP2SettingsFrame settings: settings) ].
 	responseHeaders := {
 		                   (':status' -> '200').
 		                   ('content-type' -> 'application/grpc+proto') }.
 	answerBlock := [ :message | GRPCMessageFramer frameMessage: message compressed: false ].
-	dataBlock := [  ].
-	credit := 65535.
-	initialWindowSize := connectionWindow := clientConnectionWindow := 65535.
-	settingsSent := requestEnded := endsConnection := closed := false
+	dataBlock := [ ]
 ]
 
-{ #category : 'configuring' }
-GRPCHTTP2FakeServer >> firstFrame: aGRPCHTTP2Frame [
-	"In place of my SETTINGS"
+{ #category : 'testing' }
+GRPCHTTP2FakeServer >> isClientOutOfCredit [
 
-	firstFrame := aGRPCHTTP2Frame
+	^ call isNotNil and: [ call isWaitingForRequest and: [ (windows requestSize min: call windows requestSize) <= 0 ] ]
 ]
 
 { #category : 'testing' }
 GRPCHTTP2FakeServer >> isClosed [
+	"Whether the client has closed my stream"
 
-	^ closed
-]
-
-{ #category : 'stream' }
-GRPCHTTP2FakeServer >> isDataAvailable [
-
-	^ output atEnd not
-]
-
-{ #category : 'private' }
-GRPCHTTP2FakeServer >> isStarvingClient [
-
-	^ streamId isNotNil and: [ requestEnded not and: [ (connectionWindow min: streamWindow) <= 0 ] ]
+	^ stream isClosed
 ]
 
 { #category : 'configuring' }
@@ -213,92 +155,58 @@ GRPCHTTP2FakeServer >> onData: aBlock [
 	dataBlock := aBlock
 ]
 
-{ #category : 'stream' }
-GRPCHTTP2FakeServer >> next: anInteger [
-
-	| bytes |
-	bytes := output next: anInteger.
-	[ bytes size < anInteger and: [ self act ] ] whileTrue: [
-		bytes := bytes , (output next: anInteger - bytes size) ].
-	^ bytes
-]
-
-{ #category : 'stream' }
-GRPCHTTP2FakeServer >> nextPut: aByte [
-
-	buffer nextPut: aByte
-]
-
-{ #category : 'stream' }
-GRPCHTTP2FakeServer >> nextPutAll: aByteArray [
-	"As a socket stream, I pass on what does not fit in the buffer. A small rest waits for a flush."
-
-	buffer nextPutAll: aByteArray.
-	buffer position > 4096 ifTrue: [ self flush ]
-]
-
-{ #category : 'private' }
-GRPCHTTP2FakeServer >> processInput [
-
-	| length preface |
-	preface := GRPCHTTP2FrameWriter connectionPreface asByteArray.
-	(input beginsWith: preface) ifTrue: [ input := input allButFirst: preface size ].
-	[
-	input size >= 9 and: [
-		length := ((input at: 1) bitShift: 16) + ((input at: 2) bitShift: 8) + (input at: 3).
-		input size >= (9 + length) ] ] whileTrue: [
-		| frame |
-		frame := reader readNextFrameFrom: (input first: 9 + length) readStream.
-		input := input allButFirst: 9 + length.
-		frames add: frame.
-		frame receivedBy: self ]
-]
-
 { #category : 'receiving' }
 GRPCHTTP2FakeServer >> receiveData: aGRPCHTTP2DataFrame [
 
-	connectionWindow := connectionWindow - aGRPCHTTP2DataFrame payload size.
-	streamWindow := streamWindow - aGRPCHTTP2DataFrame payload size.
-	(aGRPCHTTP2DataFrame payload notEmpty and: [ (connectionWindow min: streamWindow) < 0 ]) ifTrue: [
-		TestResult failure signal: 'The client sent DATA past its window' ].
-	requestBytes nextPutAll: aGRPCHTTP2DataFrame payload.
-	requestEnded := aGRPCHTTP2DataFrame endStream.
+	windows spendRequest: aGRPCHTTP2DataFrame payload size.
+	call receiveData: aGRPCHTTP2DataFrame.
 	dataBlock cull: self
 ]
 
 { #category : 'receiving' }
 GRPCHTTP2FakeServer >> receiveGoAway: aGRPCHTTP2GoAwayFrame [
+	"A test finds it with framesOf:."
+
+	
 ]
 
 { #category : 'receiving' }
 GRPCHTTP2FakeServer >> receiveHeaders: aGRPCHTTP2HeadersFrame [
 
-	streamId := aGRPCHTTP2HeadersFrame streamId.
-	streamWindow := initialWindowSize.
-	clientStreamWindow := 65535.
-	requestBytes := WriteStream on: ByteArray new.
-	requestEnded := false.
-	responseBytes := nil
+	call := GRPCHTTP2FakeCall streamId: aGRPCHTTP2HeadersFrame streamId windowSize: self initialWindowSize
 ]
 
 { #category : 'receiving' }
 GRPCHTTP2FakeServer >> receivePing: aGRPCHTTP2PingFrame [
+	"A test finds it with framesOf:."
+
+	
 ]
 
 { #category : 'receiving' }
 GRPCHTTP2FakeServer >> receiveReset: aGRPCHTTP2RstStreamFrame [
+	"A test finds it with framesOf:."
+
+	
 ]
 
 { #category : 'receiving' }
 GRPCHTTP2FakeServer >> receiveSettings: aGRPCHTTP2SettingsFrame [
+	"A test finds it with framesOf:."
+
+	
 ]
 
 { #category : 'receiving' }
 GRPCHTTP2FakeServer >> receiveWindowUpdate: aGRPCHTTP2WindowUpdateFrame [
 
-	aGRPCHTTP2WindowUpdateFrame streamId = 0
-		ifTrue: [ clientConnectionWindow := clientConnectionWindow + aGRPCHTTP2WindowUpdateFrame increment ]
-		ifFalse: [ clientStreamWindow := clientStreamWindow + aGRPCHTTP2WindowUpdateFrame increment ]
+	(self windowsOfStream: aGRPCHTTP2WindowUpdateFrame streamId) extendResponseBy: aGRPCHTTP2WindowUpdateFrame increment
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2FakeServer >> responseCredit [
+
+	^ windows responseSize min: call windows responseSize
 ]
 
 { #category : 'configuring' }
@@ -310,61 +218,42 @@ GRPCHTTP2FakeServer >> responseHeaders: associations [
 { #category : 'steps' }
 GRPCHTTP2FakeServer >> send: aGRPCHTTP2Frame [
 
-	self sendBytes: (ByteArray streamContents: [ :stream | writer writeFrame: aGRPCHTTP2Frame on: stream ])
+	stream send: aGRPCHTTP2Frame
 ]
 
 { #category : 'steps' }
 GRPCHTTP2FakeServer >> sendBytes: aByteArray [
 
-	output := (output upToEnd , aByteArray) readStream
+	stream sendBytes: aByteArray
 ]
 
-{ #category : 'private' }
+{ #category : 'acting' }
 GRPCHTTP2FakeServer >> sendResponse [
 	"The headers with the first part, and the trailers after the last one"
 
 	| part |
-	responseBytes ifNil: [
-		| framer |
-		framer := GRPCMessageFramer readFramesFromBytes: requestBytes contents.
-		responseBytes := (answerBlock value: framer first payload) readStream.
-		self send: (GRPCHTTP2HeadersFrame streamId: streamId headers: responseHeaders endStream: false) ].
-	part := responseBytes next: ((clientConnectionWindow min: clientStreamWindow) min: 16384).
-	part ifNotEmpty: [
-		clientConnectionWindow := clientConnectionWindow - part size.
-		clientStreamWindow := clientStreamWindow - part size.
-		self send: (GRPCHTTP2DataFrame streamId: streamId payload: part endStream: false) ].
-	responseBytes atEnd ifTrue: [
-		self sendTrailers: { ('grpc-status' -> '0') } ]
+	call hasAnswer ifFalse: [
+		call answerWith: answerBlock.
+		self send: (GRPCHTTP2HeadersFrame streamId: call streamId headers: responseHeaders endStream: false) ].
+	part := call nextResponsePart: (windows responseSize min: 16384).
+	windows spendResponse: part size.
+	part ifNotEmpty: [ self send: (GRPCHTTP2DataFrame streamId: call streamId payload: part endStream: false) ].
+	call hasNothingLeftToSend ifTrue: [ self sendTrailers: { ('grpc-status' -> '0') } ]
 ]
 
 { #category : 'steps' }
 GRPCHTTP2FakeServer >> sendTrailers: associations [
 
-	requestEnded := false.
-	self send: (GRPCHTTP2HeadersFrame streamId: streamId headers: associations endStream: true)
+	call finish.
+	self send: (GRPCHTTP2HeadersFrame streamId: call streamId headers: associations endStream: true)
 ]
 
 { #category : 'configuring' }
-GRPCHTTP2FakeServer >> setting: anId to: anInteger [
+GRPCHTTP2FakeServer >> setting: idInteger to: anInteger [
 	"For the SETTINGS I start with"
 
-	settings at: anId put: anInteger.
-	anId = 5 ifTrue: [ reader maxFrameSize: anInteger ]
-]
-
-{ #category : 'steps' }
-GRPCHTTP2FakeServer >> changeInitialWindowSizeTo: anInteger [
-
-	streamWindow := streamWindow + anInteger - initialWindowSize.
-	initialWindowSize := anInteger.
-	self send: (GRPCHTTP2SettingsFrame settings: (GRPCHTTP2Settings withAssociation: 4 -> anInteger))
-]
-
-{ #category : 'stream' }
-GRPCHTTP2FakeServer >> socket [
-
-	^ nil
+	settings at: idInteger put: anInteger.
+	idInteger = 5 ifTrue: [ stream maxFrameSize: anInteger ]
 ]
 
 { #category : 'configuring' }
@@ -375,12 +264,23 @@ GRPCHTTP2FakeServer >> step: aBlock [
 ]
 
 { #category : 'accessing' }
+GRPCHTTP2FakeServer >> stream [
+	"What the client uses in place of a socket"
+
+	^ stream
+]
+
+{ #category : 'accessing' }
 GRPCHTTP2FakeServer >> streamId [
 	"The stream of the last call"
 
-	^ streamId
+	^ call streamId
 ]
 
-{ #category : 'stream' }
-GRPCHTTP2FakeServer >> timeout: seconds [
+{ #category : 'accessing' }
+GRPCHTTP2FakeServer >> windowsOfStream: streamId [
+
+	^ streamId = 0
+		  ifTrue: [ windows ]
+		  ifFalse: [ call windows ]
 ]

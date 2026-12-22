@@ -26,9 +26,9 @@ Class {
 GRPCChannel class >> endpoint: aGRPCEndpoint transport: aGRPCTransport [
 
 	^ self new
-		endpoint: aGRPCEndpoint;
-		transport: aGRPCTransport;
-		yourself
+		  endpoint: aGRPCEndpoint;
+		  transport: aGRPCTransport;
+		  yourself
 ]
 
 { #category : 'accessing' }
@@ -59,10 +59,10 @@ GRPCChannel >> endpoint: aGRPCEndpoint [
 GRPCChannel >> executeUnaryRequest: aGRPCRequest [
 
 	^ self transport
-		executeUnaryRequest: aGRPCRequest
-		endpoint: self endpoint
-		defaultMetadata: self defaultMetadata
-		userAgent: self userAgent
+		  executeUnaryRequest: aGRPCRequest
+		  endpoint: self endpoint
+		  defaultMetadata: self defaultMetadata
+		  userAgent: self userAgent
 ]
 
 { #category : 'initialization' }

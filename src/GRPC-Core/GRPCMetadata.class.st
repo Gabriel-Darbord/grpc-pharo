@@ -23,8 +23,7 @@ GRPCMetadata class >> fromHttpHeaderAssociations: associations [
 
 	| metadata |
 	metadata := self new.
-	associations do: [ :each |
-		metadata addHttpHeaderName: each key value: each value ].
+	associations do: [ :each | metadata addHttpHeaderName: each key value: each value ].
 	^ metadata
 ]
 
@@ -39,13 +38,10 @@ GRPCMetadata >> addHttpHeaderName: aKeyString value: aValue [
 
 	| normalizedKey |
 	normalizedKey := self normalizedKey: aKeyString.
-	(normalizedKey endsWith: '-bin')
-		ifTrue: [
-			(self splitBinaryHeaderValue: aValue) do: [ :eachValue |
-				self
-					addEntry:
-					(GRPCMetadataEntry key: normalizedKey value: (self decodeBinaryHeaderValue: eachValue)) ].
-			^ self ].
+	(normalizedKey endsWith: '-bin') ifTrue: [
+		(self splitBinaryHeaderValue: aValue) do: [ :eachValue |
+			self addEntry: (GRPCMetadataEntry key: normalizedKey value: (self decodeBinaryHeaderValue: eachValue)) ].
+		^ self ].
 	self addEntry: (GRPCMetadataEntry key: normalizedKey value: aValue asString)
 ]
 
@@ -65,17 +61,15 @@ GRPCMetadata >> allValuesAt: aKeyString [
 
 	| normalizedKey |
 	normalizedKey := self normalizedKey: aKeyString.
-	^ (entries
-		select: [ :each | each key = normalizedKey ]
-		thenCollect: [ :each | each value ]) asArray
+	^ (entries select: [ :each | each key = normalizedKey ] thenCollect: [ :each | each value ]) asArray
 ]
 
 { #category : 'private' }
 GRPCMetadata >> base64Decoder [
 
 	^ ZnBase64Encoder new
-		beLenient;
-		yourself
+		  beLenient;
+		  yourself
 ]
 
 { #category : 'private' }
@@ -94,9 +88,7 @@ GRPCMetadata >> entries [
 GRPCMetadata >> httpHeaderAssociations [
 
 	^ OrderedCollection streamContents: [ :stream |
-		entries do: [ :eachEntry |
-			eachEntry httpHeaderValues do: [ :eachValue |
-				stream nextPut: eachEntry key -> eachValue ] ] ]
+		  entries do: [ :eachEntry | eachEntry httpHeaderValues do: [ :eachValue | stream nextPut: eachEntry key -> eachValue ] ] ]
 ]
 
 { #category : 'initialization' }
@@ -143,55 +135,36 @@ GRPCMetadata >> splitBinaryHeaderValue: aValue [
 { #category : 'private' }
 GRPCMetadata >> validateAsciiHeaderValue: aString [
 
-	aString isEmpty ifTrue: [
-		GRPCProtocolError signal: 'gRPC ASCII metadata values must not be empty' ].
-	(aString allSatisfy: [ :eachCharacter |
-		 eachCharacter asciiValue between: 32 and: 126 ])
-		ifFalse: [
-			GRPCProtocolError
-				signal: 'gRPC ASCII metadata values must be printable ASCII' ]
+	aString isEmpty ifTrue: [ GRPCProtocolError signal: 'gRPC ASCII metadata values must not be empty' ].
+	(aString allSatisfy: [ :eachCharacter | eachCharacter asciiValue between: 32 and: 126 ]) ifFalse: [
+		GRPCProtocolError signal: 'gRPC ASCII metadata values must be printable ASCII' ]
 ]
 
 { #category : 'private' }
 GRPCMetadata >> validateOutgoingKey: aString [
 
-	aString isEmpty ifTrue: [
-		GRPCProtocolError signal: 'gRPC metadata keys must not be empty' ].
+	aString isEmpty ifTrue: [ GRPCProtocolError signal: 'gRPC metadata keys must not be empty' ].
 	(aString allSatisfy: [ :eachCharacter |
-		 (eachCharacter between: $a and: $z)
-			 or: [
-				 (eachCharacter between: $0 and: $9)
-					 or: [ '_-.' includes: eachCharacter ] ] ])
+		 (eachCharacter between: $a and: $z) or: [ (eachCharacter between: $0 and: $9) or: [ '_-.' includes: eachCharacter ] ] ])
 		ifFalse: [
-			GRPCProtocolError
-				signal:
-				'gRPC metadata keys must contain only lowercase ASCII letters, digits, underscore, dash, or dot' ]
+		GRPCProtocolError signal: 'gRPC metadata keys must contain only lowercase ASCII letters, digits, underscore, dash, or dot' ]
 ]
 
 { #category : 'private' }
 GRPCMetadata >> validateOutgoingValue: aValue forKey: aKeyString [
 
-	(aKeyString endsWith: '-bin')
-		ifTrue: [
-			(aValue isKindOf: ByteArray)
-				ifFalse: [
-					GRPCProtocolError
-						signal:
-						'gRPC binary metadata values must be ByteArrays for keys ending in -bin' ].
-			^ self ].
-	(aValue isString or: [ aValue isSymbol ]) ifFalse: [
-		GRPCProtocolError
-			signal: 'gRPC ASCII metadata values must be Strings or Symbols' ].
+	(aKeyString endsWith: '-bin') ifTrue: [
+		(aValue isKindOf: ByteArray) ifFalse: [
+			GRPCProtocolError signal: 'gRPC binary metadata values must be ByteArrays for keys ending in -bin' ].
+		^ self ].
+	aValue isString ifFalse: [ GRPCProtocolError signal: 'gRPC ASCII metadata values must be Strings or Symbols' ].
 	self validateAsciiHeaderValue: aValue asString
 ]
 
 { #category : 'accessing' }
 GRPCMetadata >> valueAt: aKeyString ifAbsent: aBlock [
 
-	| normalizedKey match |
+	| normalizedKey |
 	normalizedKey := self normalizedKey: aKeyString.
-	match := entries
-		detect: [ :each | each key = normalizedKey ]
-		ifNone: [ ^ aBlock value ].
-	^ match value
+	^ entries detect: [ :each | each key = normalizedKey ] ifFound: [ :match | match value ] ifNone: aBlock
 ]

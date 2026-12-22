@@ -38,18 +38,18 @@ GRPCMessageDecoder >> decode: aGRPCMessageFrame [
 
 	aGRPCMessageFrame isCompressed ifFalse: [ ^ aGRPCMessageFrame ].
 	encoding = 'gzip' ifFalse: [
-		GRPCProtocolError signal: 'The server compressed a message, and names the encoding ' , encoding , ', which cannot be read' ].
+		GRPCProtocolError signal:
+			('The server compressed a message, and names the encoding {1}, which cannot be read' format: { encoding }) ].
 	^ GRPCMessageFrame payload: (self gunzip: aGRPCMessageFrame payload) compressed: false
 ]
 
 { #category : 'private' }
 GRPCMessageDecoder >> gunzip: aByteArray [
+	"The reader of Pharo signals errors of several kinds for bytes that are not gzip."
 
 	^ [ self readAll: (GZipReadStream on: aByteArray) ]
-		  on: Error
-		  do: [ :error |
-			  error class = GRPCMessageTooLarge ifTrue: [ error pass ].
-			  GRPCProtocolError signal: 'The server sent a message that is not valid gzip' ]
+		  on: Error - GRPCMessageTooLarge
+		  do: [ :error | GRPCProtocolError signal: 'The server sent a message that is not valid gzip' ]
 ]
 
 { #category : 'private' }
@@ -76,6 +76,6 @@ GRPCMessageDecoder >> setEncoding: aString maximumSize: anInteger [
 { #category : 'private' }
 GRPCMessageDecoder >> signalTooLarge [
 
-	GRPCMessageTooLarge signal: 'A compressed gRPC response grows past ' , maximumSize printString
-		, ' bytes. The request sets the limit with maxResponseSize:'
+	GRPCMessageTooLarge signal:
+		('A compressed gRPC response grows past {1} bytes. The request sets the limit with maxResponseSize:' format: { maximumSize })
 ]

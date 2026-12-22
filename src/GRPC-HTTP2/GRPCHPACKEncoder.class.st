@@ -51,9 +51,8 @@ GRPCHPACKEncoder >> dynamicNameIndexFor: aNameString [
 GRPCHPACKEncoder >> encodeHeaderBlock: associations [
 
 	^ ByteArray streamContents: [ :stream |
-		self writeTableSizeUpdatesOn: stream.
-		associations do: [ :eachAssociation |
-			self writeAssociation: eachAssociation on: stream ] ]
+		  self writeTableSizeUpdatesOn: stream.
+		  associations do: [ :eachAssociation | self writeAssociation: eachAssociation on: stream ] ]
 ]
 
 { #category : 'accessing' }
@@ -63,9 +62,7 @@ GRPCHPACKEncoder >> headerTableSizeSetting: anInteger [
 	| size |
 	size := anInteger min: self class defaultTableSize.
 	size = dynamicTable maxByteCount ifTrue: [ ^ self ].
-	smallestNewTableSize := smallestNewTableSize
-		                        ifNil: [ size ]
-		                        ifNotNil: [ :smallest | smallest min: size ].
+	smallestNewTableSize := smallestNewTableSize ifNil: [ size ] ifNotNil: [ :smallest | smallest min: size ].
 	dynamicTable maxByteCount: size
 ]
 
@@ -78,10 +75,16 @@ GRPCHPACKEncoder >> initialize [
 ]
 
 { #category : 'private' }
+GRPCHPACKEncoder >> octetsOf: aString [
+	"One byte in each character, for sizes are counted in bytes."
+
+	^ aString utf8Encoded asString
+]
+
+{ #category : 'private' }
 GRPCHPACKEncoder >> staticExactIndexFor: aGRPCHPACKHeaderField [
 
-	GRPCHPACKHeaderField staticTable withIndexDo: [ :eachField :index |
-		eachField = aGRPCHPACKHeaderField ifTrue: [ ^ index ] ].
+	GRPCHPACKHeaderField staticTable withIndexDo: [ :eachField :index | eachField = aGRPCHPACKHeaderField ifTrue: [ ^ index ] ].
 	^ nil
 ]
 
@@ -106,15 +109,16 @@ GRPCHPACKEncoder >> writeAssociation: anAssociation on: aWriteStream [
 	exactIndex := self staticExactIndexFor: field.
 	exactIndex ifNil: [ exactIndex := self dynamicExactIndexFor: field ].
 	exactIndex ifNotNil: [
-		self writeInteger: exactIndex prefixMask: 16r7F bits: 16r80 on: aWriteStream.
+		self
+			writeInteger: exactIndex
+			prefixMask: 16r7F
+			bits: 16r80
+			on: aWriteStream.
 		^ self ].
 	nameIndex := self staticNameIndexFor: name.
 	nameIndex ifNil: [ nameIndex := self dynamicNameIndexFor: name ].
-	((name beginsWith: ':') and: [ name ~= ':authority' ])
-		ifTrue: [ ^ self
-				writeLiteralWithoutIndexing: field
-				nameIndex: nameIndex
-				on: aWriteStream ].
+	((name beginsWith: ':') and: [ name ~= ':authority' ]) ifTrue: [
+		^ self writeLiteralWithoutIndexing: field nameIndex: nameIndex on: aWriteStream ].
 	self writeLiteralWithIndexing: field nameIndex: nameIndex on: aWriteStream.
 	dynamicTable insert: field
 ]
@@ -166,15 +170,40 @@ GRPCHPACKEncoder >> writeString: aString on: aWriteStream [
 
 	| bytes encodedBytes |
 	bytes := self bytesForString: aString.
-	(useHuffmanCompression and: [
-		(GRPCHPACKHuffmanCodec default encodedLengthOf: bytes) < bytes size ])
-		ifTrue: [
-			encodedBytes := GRPCHPACKHuffmanCodec default encode: bytes.
-			self writeInteger: encodedBytes size prefixMask: 16r7F bits: 16r80 on: aWriteStream.
-			aWriteStream nextPutAll: encodedBytes.
-			^ self ].
-	self writeInteger: bytes size prefixMask: 16r7F bits: 0 on: aWriteStream.
+	(useHuffmanCompression and: [ (GRPCHPACKHuffmanCodec default encodedLengthOf: bytes) < bytes size ]) ifTrue: [
+		encodedBytes := GRPCHPACKHuffmanCodec default encode: bytes.
+		self
+			writeInteger: encodedBytes size
+			prefixMask: 16r7F
+			bits: 16r80
+			on: aWriteStream.
+		aWriteStream nextPutAll: encodedBytes.
+		^ self ].
+	self
+		writeInteger: bytes size
+		prefixMask: 16r7F
+		bits: 0
+		on: aWriteStream.
 	aWriteStream nextPutAll: bytes
+]
+
+{ #category : 'private' }
+GRPCHPACKEncoder >> writeTableSizeUpdatesOn: aWriteStream [
+	"The smallest size since the last block comes first, for the peer has to drop the entries it does not hold."
+
+	smallestNewTableSize ifNil: [ ^ self ].
+	smallestNewTableSize < dynamicTable maxByteCount ifTrue: [
+		self
+			writeInteger: smallestNewTableSize
+			prefixMask: 16r1F
+			bits: 16r20
+			on: aWriteStream ].
+	self
+		writeInteger: dynamicTable maxByteCount
+		prefixMask: 16r1F
+		bits: 16r20
+		on: aWriteStream.
+	smallestNewTableSize := nil
 ]
 
 { #category : 'private' }
@@ -186,22 +215,4 @@ GRPCHPACKEncoder >> writeVariableLengthInteger: anInteger on: aWriteStream [
 		aWriteStream nextPut: ((value bitAnd: 16r7F) bitOr: 16r80).
 		value := value bitShift: -7 ].
 	aWriteStream nextPut: value
-]
-
-{ #category : 'private' }
-GRPCHPACKEncoder >> octetsOf: aString [
-	"One byte in each character, for sizes are counted in bytes."
-
-	^ aString utf8Encoded asString
-]
-
-{ #category : 'private' }
-GRPCHPACKEncoder >> writeTableSizeUpdatesOn: aWriteStream [
-	"The smallest size since the last block comes first, for the peer has to drop the entries it does not hold."
-
-	smallestNewTableSize ifNil: [ ^ self ].
-	smallestNewTableSize < dynamicTable maxByteCount ifTrue: [
-		self writeInteger: smallestNewTableSize prefixMask: 16r1F bits: 16r20 on: aWriteStream ].
-	self writeInteger: dynamicTable maxByteCount prefixMask: 16r1F bits: 16r20 on: aWriteStream.
-	smallestNewTableSize := nil
 ]
