@@ -15,7 +15,8 @@ Class {
 		'observations',
 		'responseBodySize',
 		'calls',
-		'inOneWrite'
+		'inOneWrite',
+		'referenceName'
 	],
 	#category : 'GRPC-Interop',
 	#package : 'GRPC-Interop'
@@ -37,10 +38,10 @@ GRPCInteropCase >> calls [
 
 { #category : 'evidence' }
 GRPCInteropCase >> causes [
-	"One for each way the calls failed, in the order of the report. A failure I do not know has the unknown cause: it must be looked at, not guessed."
+	"One for each reported way the calls failed, in the order of the report. A failure I do not know has the unknown cause: it must be looked at, not guessed."
 
 	| found |
-	found := (self failures flatCollect: [ :each | GRPCInteropCause of: each ]) asSet.
+	found := (self reportedCalls reject: [ :each | self isPassedBy: each ] thenCollect: [ :each | GRPCInteropCause of: each ]) asSet.
 	^ GRPCInteropCause all select: [ :each | found includes: each ]
 ]
 
@@ -48,6 +49,13 @@ GRPCInteropCase >> causes [
 GRPCInteropCase >> envelopedRequestSize [
 
 	^ message size + GRPCInteropMessage envelopeSize
+]
+
+{ #category : 'reporting' }
+GRPCInteropCase >> endings [
+	"How often the calls ended in each way. For the console: past the window the counts differ from run to run."
+
+	^ (calls collect: [ :each | self textForCall: each ]) asBag
 ]
 
 { #category : 'reporting' }
@@ -64,9 +72,12 @@ GRPCInteropCase >> failures [
 
 { #category : 'reporting' }
 GRPCInteropCase >> happenedTexts [
-	"The different ways the calls ended, without how often"
+	"The different ways the reported calls ended"
 
-	^ (calls collect: [ :each | self textForCall: each ]) asSet asSortedCollection asArray
+	^ (self reportedCalls collect: [ :each |
+		   (self textForCall: each) , (each isRaced
+			    ifTrue: [ ', in most calls or all' ]
+			    ifFalse: [ '' ]) ]) asSet asSortedCollection asArray
 ]
 
 { #category : 'initialization' }
@@ -107,7 +118,7 @@ GRPCInteropCase >> isPassedBy: aCall [
 	^ aCall response
 		  ifNil: [ false ]
 		  ifNotNil: [ :response |
-			  observations allSatisfy: [ :each | each second = (each third value: response) ] ]
+			  observations allSatisfy: [ :each | each second = (self valueOf: each in: response) ] ]
 ]
 
 { #category : 'accessing' }
@@ -143,7 +154,7 @@ GRPCInteropCase >> name [
 { #category : 'accessing' }
 GRPCInteropCase >> name: aString [
 
-	name := aString
+	name := referenceName := aString
 ]
 
 { #category : 'expectations' }
@@ -164,9 +175,40 @@ GRPCInteropCase >> observeBodySize: anInteger [
 ]
 
 { #category : 'expectations' }
+GRPCInteropCase >> observeMessages: anInteger [
+	"A unary call that succeeds has exactly one message, one that fails has none."
+
+	self observe: 'messages' expect: anInteger by: [ :response | response messageFrames size ]
+]
+
+{ #category : 'expectations' }
 GRPCInteropCase >> observeStatus: aString [
 
 	self observe: 'status' expect: aString by: [ :response | response status codeName ]
+]
+
+{ #category : 'accessing' }
+GRPCInteropCase >> referenceName [
+	"The case of the Go client that sends the same request, or nil. My own name unless I am told otherwise."
+
+	^ referenceName
+]
+
+{ #category : 'accessing' }
+GRPCInteropCase >> referenceName: aStringOrNil [
+
+	referenceName := aStringOrNil
+]
+
+{ #category : 'evidence' }
+GRPCInteropCase >> reportedCalls [
+	"All my calls, but where a race in the server gave its two endings, those with the more frequent one only: the other may come or not from one run to the next. Any other ending is reported, were it of a single call."
+
+	| raced resets commonIsReset |
+	raced := calls select: [ :each | each isRaced ].
+	resets := raced count: [ :each | each endedOnFlowControlReset ].
+	commonIsReset := resets * 2 > raced size.
+	^ calls reject: [ :each | each isRaced and: [ each endedOnFlowControlReset ~= commonIsReset ] ]
 ]
 
 { #category : 'private' }
@@ -218,10 +260,16 @@ GRPCInteropCase >> textFor: aBlock [
 { #category : 'private' }
 GRPCInteropCase >> textForCall: aCall [
 
-	aCall response ifNotNil: [ :response | ^ self textFor: [ :each | each third value: response ] ].
-	"Which of the two ways a call past the window ends is a race in the server, so that a run may miss one of them."
-	(aCall isBeyondWindow and: [ aCall endedOnWindowUpdate or: [ aCall endedOnFlowControlReset ] ]) ifTrue: [
-		^ 'Fails in one of two ways, by a race in the server: signals `GRPCProtocolError` on a WINDOW_UPDATE of the stream, or `GRPCTransportError` on an RST_STREAM with error code 3' ].
+	aCall response ifNotNil: [ :response | ^ self textFor: [ :each | self valueOf: each in: response ] ].
 	aCall error ifNotNil: [ :error | ^ 'Signals `' , error class name , '`: ' , error messageText asString ].
-	^ 'Hangs. ' , (GRPCInteropCause of: aCall) first stopText
+	^ 'Hangs. ' , ((GRPCInteropCause of: aCall) stopText ifNil: [ 'See the cause.' ])
+]
+
+{ #category : 'private' }
+GRPCInteropCase >> valueOf: anObservation in: aGRPCResponse [
+	"An answer that cannot be read is a value too, and never the one expected."
+
+	^ [ anObservation third value: aGRPCResponse ]
+		  on: Error
+		  do: [ :error | 'unreadable: ' , error messageText asString ]
 ]

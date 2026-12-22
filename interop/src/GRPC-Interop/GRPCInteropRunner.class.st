@@ -64,6 +64,7 @@ GRPCInteropRunner >> downloadOfEnvelopedSize: anInteger [
 	^ (GRPCInteropCase named: 'download')
 		  message: (GRPCInteropMessage requestWithResponseSize: bodySize);
 		  observeStatus: 'OK';
+		  observeMessages: 1;
 		  observeBodySize: bodySize;
 		  yourself
 ]
@@ -91,6 +92,7 @@ GRPCInteropRunner >> largeUnary [
 	^ (GRPCInteropCase named: 'large_unary')
 		  message: self largeUnaryMessage;
 		  observeStatus: 'OK';
+		  observeMessages: 1;
 		  observeBodySize: 314159;
 		  yourself
 ]
@@ -109,6 +111,7 @@ GRPCInteropRunner >> makeStandardCases [
 	emptyUnary := (GRPCInteropCase named: 'empty_unary')
 		              method: 'EmptyCall';
 		              observeStatus: 'OK';
+		              observeMessages: 1;
 		              observe: 'message bytes'
 		              expect: 0
 		              by: [ :response | response payload ifNotNil: [ :payload | payload size ] ];
@@ -116,14 +119,32 @@ GRPCInteropRunner >> makeStandardCases [
 	^ {
 		  emptyUnary.
 		  self largeUnary.
-		  (self withEchoedMetadata: self largeUnary named: 'custom_metadata').
-		  (self withEchoedMetadata: (self uploadOfEnvelopedSize: 1000) named: 'custom_metadata, small message').
+		  ((self withEchoedMetadata: self largeUnary binary: #[ 171 171 171 ] named: 'custom_metadata')
+			   referenceName: nil;
+			   yourself).
+		  ((self
+				withEchoedMetadata: self tinyUnary
+				binary: #[ 10 11 10 11 10 11 ]
+				named: 'custom_metadata, as the Go client sends it')
+			   referenceName: 'custom_metadata';
+			   yourself).
 		  (self statusCaseNamed: 'status_code_and_message' message: 'test status message').
 		  (self
 			   statusCaseNamed: 'special_status_message'
 			   message: self specialStatusMessage).
 		  (self unimplementedCaseNamed: 'unimplemented_method' service: 'grpc.testing.TestService').
 		  (self unimplementedCaseNamed: 'unimplemented_service' service: 'grpc.testing.UnimplementedService') }
+]
+
+{ #category : 'private' }
+GRPCInteropRunner >> onlyValueAt: aString in: aGRPCMetadata [
+	"The value of a key that must come once, or all of them when it does not"
+
+	| values |
+	values := aGRPCMetadata allValuesAt: aString.
+	^ values size = 1
+		  ifTrue: [ values first ]
+		  ifFalse: [ values ]
 ]
 
 { #category : 'running' }
@@ -142,8 +163,16 @@ GRPCInteropRunner >> run [
 			<< (each responseBodySize
 					 ifNil: [ 'none' ]
 					 ifNotNil: [ :size | GRPCInteropReport integer: size ]);
-			lf;
-			flush ]
+			lf.
+		each isPassed ifFalse: [
+			each endings valuesAndCounts associations asSortedCollection do: [ :ending |
+				Stdio stdout
+					<< '      ';
+					<< ending value printString;
+					<< ' x ';
+					<< ending key;
+					lf ] ].
+		Stdio stdout flush ]
 ]
 
 { #category : 'initialization' }
@@ -183,6 +212,7 @@ GRPCInteropRunner >> statusCaseNamed: aString message: messageString [
 	^ (GRPCInteropCase named: aString)
 		  message: (GRPCInteropMessage requestWithStatusCode: 2 message: messageString);
 		  observeStatus: 'UNKNOWN';
+		  observeMessages: 0;
 		  observe: 'status message' expect: messageString by: [ :response | response status message ];
 		  yourself
 ]
@@ -195,12 +225,25 @@ GRPCInteropRunner >> timeLimit [
 ]
 
 { #category : 'cases' }
+GRPCInteropRunner >> tinyUnary [
+	"One byte each way, the sizes the Go client gives to custom_metadata"
+
+	^ (GRPCInteropCase named: 'tiny_unary')
+		  message: (GRPCInteropMessage requestWithResponseSize: 1) , (GRPCInteropMessage requestWithBodySize: 1);
+		  observeStatus: 'OK';
+		  observeMessages: 1;
+		  observeBodySize: 1;
+		  yourself
+]
+
+{ #category : 'cases' }
 GRPCInteropRunner >> unimplementedCaseNamed: aString service: serviceString [
 
 	^ (GRPCInteropCase named: aString)
 		  service: serviceString;
 		  method: 'UnimplementedCall';
 		  observeStatus: 'UNIMPLEMENTED';
+		  observeMessages: 0;
 		  yourself
 ]
 
@@ -217,6 +260,7 @@ GRPCInteropRunner >> uploadOfEnvelopedSize: anInteger [
 	^ (GRPCInteropCase named: 'upload')
 		  message: (GRPCInteropMessage requestWithBodySize: (GRPCInteropMessage bodySizeForEnvelopedSize: anInteger));
 		  observeStatus: 'OK';
+		  observeMessages: 1;
 		  observeBodySize: 0;
 		  yourself
 ]
@@ -236,15 +280,15 @@ GRPCInteropRunner >> uploadSizesInOneWrite [
 ]
 
 { #category : 'cases' }
-GRPCInteropRunner >> withEchoedMetadata: aCase named: aString [
+GRPCInteropRunner >> withEchoedMetadata: aCase binary: aByteArray named: aString [
 
 	^ aCase
 		  name: aString;
 		  metadataAt: 'x-grpc-test-echo-initial' put: 'test_initial_metadata_value';
-		  metadataAt: 'x-grpc-test-echo-trailing-bin' put: #[ 171 171 171 ];
+		  metadataAt: 'x-grpc-test-echo-trailing-bin' put: aByteArray;
 		  observe: 'initial metadata' expect: 'test_initial_metadata_value' by: [ :response |
-			  response initialMetadata valueAt: 'x-grpc-test-echo-initial' ifAbsent: [ nil ] ];
-		  observe: 'trailing metadata' expect: #[ 171 171 171 ] by: [ :response |
-			  response trailingMetadata valueAt: 'x-grpc-test-echo-trailing-bin' ifAbsent: [ nil ] ];
+			  self onlyValueAt: 'x-grpc-test-echo-initial' in: response initialMetadata ];
+		  observe: 'trailing metadata' expect: aByteArray by: [ :response |
+			  self onlyValueAt: 'x-grpc-test-echo-trailing-bin' in: response trailingMetadata ];
 		  yourself
 ]

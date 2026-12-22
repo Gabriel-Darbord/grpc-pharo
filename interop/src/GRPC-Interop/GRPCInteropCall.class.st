@@ -148,6 +148,13 @@ GRPCInteropCall >> libraryMethodsFrom: aContext [
 		   thenCollect: [ :each | each method method ]) reject: [ :each | each package name = 'GRPC-Interop' ]
 ]
 
+{ #category : 'testing' }
+GRPCInteropCall >> isRaced [
+	"Past the window, grpc-go either widens it, and the call ends on the WINDOW_UPDATE, or resets the stream. Which one is a race between two goroutines of the server."
+
+	^ self isBeyondWindow and: [ self endedOnWindowUpdate or: [ self endedOnFlowControlReset ] ]
+]
+
 { #category : 'evidence' }
 GRPCInteropCall >> received [
 
@@ -192,6 +199,15 @@ GRPCInteropCall >> setRequest: aGRPCRequest inOneWrite: aBoolean [
 
 	request := aGRPCRequest.
 	inOneWrite := aBoolean
+]
+
+{ #category : 'initialization' }
+GRPCInteropCall >> setResponse: aGRPCResponse error: anError frames: aCollection [
+	"An ending made up, for the tests"
+
+	response := aGRPCResponse.
+	error := anError.
+	frames := aCollection
 ]
 
 { #category : 'accessing' }

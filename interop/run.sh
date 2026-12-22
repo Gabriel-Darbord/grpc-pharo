@@ -17,15 +17,12 @@ report=${1:-$here/REPORT.md}
 case $report in /*) ;; *) report=$PWD/$report ;; esac
 cache=${GRPC_INTEROP_CACHE:-$HOME/.cache/grpc-pharo-interop}
 work=$(mktemp -d "${TMPDIR:-/tmp}/grpc-pharo-interop.XXXXXX")
-server_pid= image_pid=
+server_pid= client_pid= image_pid=
 
 stop() {
 	status=$?
 	trap - EXIT
-	for pid in $image_pid $server_pid; do
-		kill "$pid" 2>/dev/null || true
-		wait "$pid" 2>/dev/null || true
-	done
+	for pid in $image_pid $client_pid $server_pid; do end "$pid"; done
 	if [ $status -eq 0 ]; then
 		rm -rf "$work"
 	else
@@ -33,6 +30,18 @@ stop() {
 	fi
 	exit $status
 }
+# Asks a process to stop, and makes it after two seconds, for one that is
+# stalled or suspended does not answer.
+end() {
+	kill "$1" 2>/dev/null || return 0
+	for _ in $(seq 20); do
+		kill -0 "$1" 2>/dev/null || break
+		sleep 0.1
+	done
+	kill -KILL "$1" 2>/dev/null || true
+	wait "$1" 2>/dev/null || true
+}
+
 trap stop EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -86,13 +95,29 @@ done
 [ -n "$port" ] || { echo "The server does not listen" >&2; exit 1; }
 echo "The server listens on port $port"
 
-# --- The Go client, to know that the server gives what a case expects
+# --- The Go client, to know that the server gives what a case expects. It puts
+# --- no deadline on its calls, so the time limit is here.
 
 reference=()
 for name in empty_unary large_unary custom_metadata status_code_and_message \
 	special_status_message unimplemented_method unimplemented_service; do
-	if "$go_bin/client" -server_host 127.0.0.1 -server_port "$port" -test_case $name \
-		>>"$work/client.log" 2>&1; then result=pass; else result=FAIL; fi
+	"$go_bin/client" -server_host 127.0.0.1 -server_port "$port" -test_case $name \
+		>>"$work/client.log" 2>&1 &
+	client_pid=$!
+	for _ in $(seq 50); do
+		kill -0 $client_pid 2>/dev/null || break
+		sleep 0.1
+	done
+	if kill -0 $client_pid 2>/dev/null; then
+		end $client_pid
+		result="hangs, stopped after 5 seconds"
+	elif wait $client_pid; then
+		result=pass
+	else
+		result=FAIL
+	fi
+	client_pid=
+	echo "Go client, $name: $result"
 	reference+=("INTEROP_REFERENCE_$name=$result")
 done
 
@@ -108,6 +133,9 @@ commit=$(git -C "$checkout" log -1 --format=%h --abbrev=7 -- src)
 cat >"$work/run.st" <<SMALLTALK
 Metacello new baseline: 'GRPC'; repository: 'tonel://$checkout/src'; load.
 Metacello new baseline: 'GRPCInterop'; repository: 'tonel://$here/src'; load.
+((Smalltalk globals at: #GRPCInteropTest) suite run) in: [ :result |
+	Transcript show: 'Tests of the harness: ', result printString; cr.
+	result hasPassed ifFalse: [ Error signal: 'The harness fails its own tests: ', result printString ] ].
 (Smalltalk globals at: #GRPCInteropRunner) runFromEnvironment.
 SMALLTALK
 
@@ -124,7 +152,7 @@ env "${reference[@]}" \
 image_pid=$!
 wait $image_pid || { tail -40 "$work/image.log" >&2; exit 1; }
 image_pid=
-grep -E '^(pass|FAIL) ' "$work/image.log"
+grep -E '^(pass|FAIL|Tests of the harness| +[0-9]+ x)' "$work/image.log"
 
 kill -0 $server_pid || { echo "The server stopped on its own" >&2; exit 1; }
 echo "Wrote $report"

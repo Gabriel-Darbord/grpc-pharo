@@ -55,9 +55,11 @@ GRPCInteropReport >> integer: anInteger [
 
 { #category : 'private' }
 GRPCInteropReport >> referenceResultOf: aCase [
-	"What the Go client of the same version got, or nothing where it has no such case"
+	"What the Go client of the same version got"
 
-	^ environment at: 'INTEROP_REFERENCE_' , aCase name ifAbsent: [ '' ]
+	^ aCase referenceName
+		  ifNil: [ 'no such call' ]
+		  ifNotNil: [ :name | environment at: 'INTEROP_REFERENCE_' , name ]
 ]
 
 { #category : 'initialization' }
@@ -132,6 +134,19 @@ GRPCInteropReport >> writeIntroduction [
 ]
 
 { #category : 'writing' }
+GRPCInteropReport >> writeNext [
+	"One item for each fix worth a card of its own"
+
+	| found |
+	found := (runner allCases flatCollect: [ :each | each causes ]) asSet.
+	stream lf; << '## Next'; lf; lf.
+	found ifEmpty: [ stream << 'Nothing: every case passes.'; lf ].
+	GRPCInteropCause all
+		select: [ :each | found includes: each ]
+		thenDo: [ :each | stream << '- ' << each letter << '. ' << each fix; lf ]
+]
+
+{ #category : 'writing' }
 GRPCInteropReport >> writeRow: aCollection [
 
 	stream << '| ' << (' | ' join: aCollection) << ' |'; lf
@@ -141,7 +156,8 @@ GRPCInteropReport >> writeRow: aCollection [
 GRPCInteropReport >> writeStandardCases [
 
 	stream << '## Standard cases'; lf; lf.
-	stream << 'The last column is the Go client of the same version against the same server. `large_unary` and `custom_metadata` send too much to get an answer; the size of their answer is the last line of the downloads.'; lf; lf.
+	stream << 'The last column is the Go client of the same version against the same server, run once for each case. In its `custom_metadata` it sends and asks for one byte, with a binary value of its own, instead of the sizes and the value of the description: so it says nothing of the first of the two cases here, and stands beside the second, which copies it. Its `custom_metadata` and `status_code_and_message` also cover the streaming half.'; lf; lf.
+	stream << '`large_unary` and `custom_metadata` send too much to get an answer; the size of their answer is the last line of the downloads. They write past the window, so their error is one of two: see the upload sizes.'; lf; lf.
 	stream << '| Case | Expected | Happened | Result | Go client |'; lf.
 	stream << '|---|---|---|---|---|'; lf.
 	runner standardCases do: [ :each |
@@ -206,7 +222,8 @@ GRPCInteropReport >> writeTo: aFileReference [
 			writeDownloads;
 			writeCauses;
 			writeSuspicion;
-			writeUncovered ]
+			writeUncovered;
+			writeNext ]
 ]
 
 { #category : 'writing' }
@@ -224,6 +241,7 @@ GRPCInteropReport >> writeUploads [
 
 	stream << '## Upload size'; lf; lf.
 	stream << 'A request with a body of the size given, whose answer is empty. "Past the window" counts the bytes written beyond the 65,535 the server had allowed. "In one write" gives TCP the same bytes in one piece instead of several, which makes the server see all of them sooner.'; lf; lf.
+	stream << 'Past the window a call has two possible endings, by a race in the server (cause B). Only the one that came more often is given, as how often the other comes, if at all, is not repeatable; `run.sh` prints the counts. Any other ending is always given.'; lf; lf.
 	stream << '| Enveloped | Message | Body | Past the window | Expected | Happened | Result |'; lf.
 	stream << '|---:|---:|---:|---:|---|---|---|'; lf.
 	runner uploadCases do: [ :each |

@@ -33,7 +33,7 @@ GRPCInteropMessage class >> bodySizeOfResponse: aByteArray [
 
 { #category : 'decoding' }
 GRPCInteropMessage class >> decode: aByteArray [
-	"A dictionary of the message's fields by number"
+	"A dictionary of the message's fields by number. Bytes that are not a whole message are an error, never a shorter message."
 
 	| fields stream |
 	fields := Dictionary new.
@@ -41,8 +41,11 @@ GRPCInteropMessage class >> decode: aByteArray [
 	[ stream atEnd ] whileFalse: [
 		| tag value |
 		tag := self readVarintFrom: stream.
+		(#( 0 2 ) includes: (tag bitAnd: 7)) ifFalse: [ self error: 'Unexpected wire type in a protobuf message' ].
 		value := self readVarintFrom: stream.
-		(tag bitAnd: 7) = 2 ifTrue: [ value := stream next: value ].
+		(tag bitAnd: 7) = 2 ifTrue: [
+			stream size - stream position < value ifTrue: [ self error: 'Truncated protobuf field' ].
+			value := stream next: value ].
 		fields at: tag >> 3 put: value ].
 	^ fields
 ]
@@ -72,7 +75,7 @@ GRPCInteropMessage class >> readVarintFrom: aStream [
 	| result shift byte |
 	result := shift := 0.
 	[
-	byte := aStream next.
+	byte := aStream next ifNil: [ self error: 'Truncated protobuf varint' ].
 	result := result + ((byte bitAnd: 127) << shift).
 	shift := shift + 7.
 	byte >= 128 ] whileTrue.

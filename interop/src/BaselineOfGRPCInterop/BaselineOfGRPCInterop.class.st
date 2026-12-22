@@ -14,5 +14,7 @@ BaselineOfGRPCInterop >> baseline: spec [
 
 	<baseline>
 	spec for: #common do: [
-		spec package: 'GRPC-Interop' ]
+		spec
+			package: 'GRPC-Interop';
+			package: 'GRPC-Interop-Tests' with: [ spec requires: #( 'GRPC-Interop' ) ] ]
 ]
