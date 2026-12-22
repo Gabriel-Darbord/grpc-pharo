@@ -1,11 +1,16 @@
 "
-I stand between the connection under test and its socket stream, pass every byte on unchanged, and remember what went by, in the order the client wrote and read it.
+I stand between the connection under test and its socket stream. I pass every byte on unchanged, and remember what went by, in the order the client wrote and read it.
 
-While the call runs I only keep the bytes, so as not to slow the client down between two writes; #frames cuts them into frames afterwards.
+	wire := GRPCInteropWire on: socketStream.
+	wire nextPutAll: bytes; flush.
+	wire frames.
+	wire bytesBeyondWindow
 
-Asked to #holdWrites, I pass on what the client writes in one piece, when it flushes. The bytes and their order stay the same; only the pieces TCP is given differ, which no HTTP/2 peer may depend on.
+While the call runs I only keep the bytes, so that the client is not slower between two writes. #frames cuts them into frames afterwards.
 
-A frame is received, for me, when the client has read it: what the server sent and the client left in the socket is not mine to see.
+After #holdWrites I pass on what the client writes in one piece, when it flushes. The bytes and their order stay the same. Only the pieces that TCP is given differ, and no HTTP/2 peer may depend on them.
+
+For me, a frame is received when the client has read it. I cannot see what the server sent and the client left in the socket.
 "
 Class {
 	#name : 'GRPCInteropWire',
@@ -19,43 +24,21 @@ Class {
 	#package : 'GRPC-Interop'
 }
 
-{ #category : 'accessing' }
-GRPCInteropWire class >> initialWindowSize [
-	"What HTTP/2 grants each side, on the connection and on each stream, until it says otherwise (RFC 9113, 6.9.2)"
-
-	^ 65535
-]
-
 { #category : 'instance creation' }
 GRPCInteropWire class >> on: aSocketStream [
 
-	^ self new setSocketStream: aSocketStream
+	^ self new
+		  setSocketStream: aSocketStream;
+		  yourself
 ]
 
 { #category : 'evidence' }
 GRPCInteropWire >> bytesBeyondWindow [
-	"The most DATA bytes the client had written beyond what the server had allowed by then, going by the frames the client had read. The window of the connection and those of its streams are followed separately, and the narrower one counts."
 
-	| connectionWindow streamWindows initialWindow beyond |
-	connectionWindow := initialWindow := self class initialWindowSize.
-	streamWindows := Dictionary new.
-	beyond := 0.
-	self frames do: [ :each |
-		| id |
-		id := each streamId.
-		(each isSent and: [ each isData ]) ifTrue: [
-			connectionWindow := connectionWindow - each size.
-			streamWindows at: id put: (streamWindows at: id ifAbsent: [ initialWindow ]) - each size.
-			beyond := beyond max: (connectionWindow min: (streamWindows at: id)) negated ].
-		(each isSent not and: [ each isWindowUpdate ]) ifTrue: [
-			id = 0
-				ifTrue: [ connectionWindow := connectionWindow + each increment ]
-				ifFalse: [ streamWindows at: id put: (streamWindows at: id ifAbsent: [ initialWindow ]) + each increment ] ].
-		(each isSent not and: [ each isSettings ]) ifTrue: [
-			each initialWindowSizeIfPresent: [ :size |
-				streamWindows keysDo: [ :key | streamWindows at: key put: (streamWindows at: key) + size - initialWindow ].
-				initialWindow := size ] ] ].
-	^ beyond
+	| windows |
+	windows := GRPCInteropWindows new.
+	self frames do: [ :each | windows follow: each ].
+	^ windows bytesBeyond
 ]
 
 { #category : 'stream' }
@@ -65,13 +48,15 @@ GRPCInteropWire >> close [
 ]
 
 { #category : 'evidence' }
-GRPCInteropWire >> dataBytesSent: aBoolean [
-	"How many bytes of DATA the client wrote, or read"
+GRPCInteropWire >> dataBytesRead [
 
-	^ self frames inject: 0 into: [ :sum :each |
-		  (each isData and: [ each isSent = aBoolean ])
-			  ifTrue: [ sum + each size ]
-			  ifFalse: [ sum ] ]
+	^ self sizeOfDataIn: (self frames reject: [ :each | each isSent ])
+]
+
+{ #category : 'evidence' }
+GRPCInteropWire >> dataBytesSent [
+
+	^ self sizeOfDataIn: (self frames select: [ :each | each isSent ])
 ]
 
 { #category : 'stream' }
@@ -87,15 +72,9 @@ GRPCInteropWire >> flush [
 GRPCInteropWire >> frames [
 	"The complete frames, each at the place of its last byte"
 
-	| frames sent received |
-	frames := OrderedCollection new.
-	sent := ByteArray new.
-	received := ByteArray new.
-	chunks do: [ :each |
-		each key
-			ifTrue: [ sent := self takeFramesFrom: sent , each value sent: true into: frames ]
-			ifFalse: [ received := self takeFramesFrom: received , each value sent: false into: frames ] ].
-	^ frames asArray
+	| pending |
+	pending := Dictionary new.
+	^ Array streamContents: [ :frames | chunks do: [ :each | self writeFramesOf: each after: pending on: frames ] ]
 ]
 
 { #category : 'initialization' }
@@ -158,37 +137,34 @@ GRPCInteropWire >> setSocketStream: aSocketStream [
 	socketStream := aSocketStream
 ]
 
+{ #category : 'private' }
+GRPCInteropWire >> sizeOfDataIn: frames [
+
+	^ (frames select: [ :each | each isData ]) sumNumbers: [ :each | each size ]
+]
+
 { #category : 'stream' }
 GRPCInteropWire >> socket [
 
 	^ socketStream socket
 ]
 
-{ #category : 'private' }
-GRPCInteropWire >> takeFramesFrom: aByteArray sent: aBoolean into: frames [
-	"Answer the bytes that do not make a whole frame yet."
-
-	| preface index length |
-	preface := GRPCHTTP2FrameWriter connectionPreface asByteArray.
-	index := (aByteArray beginsWith: preface)
-		         ifTrue: [ preface size + 1 ]
-		         ifFalse: [ 1 ].
-	[
-	aByteArray size >= (index + 8) and: [
-		length := (aByteArray unsignedShortAt: index bigEndian: true) << 8 + (aByteArray at: index + 2).
-		aByteArray size >= (index + 8 + length) ] ] whileTrue: [
-		frames add: (GRPCInteropFrame
-				 sent: aBoolean
-				 type: (aByteArray at: index + 3)
-				 flags: (aByteArray at: index + 4)
-				 streamId: ((aByteArray unsignedLongAt: index + 5 bigEndian: true) bitAnd: 16r7FFFFFFF)
-				 payload: (aByteArray copyFrom: index + 9 to: index + 8 + length)).
-		index := index + 9 + length ].
-	^ aByteArray copyFrom: index to: aByteArray size
-]
-
 { #category : 'stream' }
 GRPCInteropWire >> timeout: seconds [
 
 	socketStream timeout: seconds
+]
+
+{ #category : 'private' }
+GRPCInteropWire >> writeFramesOf: aChunk after: pending on: frames [
+	"For each direction, pending holds the bytes that do not make a whole frame yet."
+
+	| isSent bytes stream preface |
+	isSent := aChunk key.
+	bytes := (pending at: isSent ifAbsent: [ #[  ] ]) , aChunk value.
+	stream := bytes readStream.
+	preface := GRPCHTTP2FrameWriter connectionPreface asByteArray.
+	(bytes beginsWith: preface) ifTrue: [ stream skip: preface size ].
+	[ GRPCInteropFrame isWholeIn: stream ] whileTrue: [ frames nextPut: (GRPCInteropFrame readFrom: stream sent: isSent) ].
+	pending at: isSent put: stream upToEnd
 ]

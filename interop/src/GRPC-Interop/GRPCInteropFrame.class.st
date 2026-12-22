@@ -1,5 +1,12 @@
 "
-I am one HTTP/2 frame seen on the wire, in one direction. I am read by the harness itself, from the bytes, so that what the report says does not lean on the frame classes under test.
+I am one HTTP/2 frame seen on the wire, in one direction. The harness reads me itself, from the bytes, so that what the report says does not depend on the frame classes under test.
+
+	stream := #[ 0 0 4 8 0 0 0 0 1 0 0 0 5 ] readStream.
+	frame := GRPCInteropFrame readFrom: stream sent: false.
+	frame isWindowUpdate.
+	frame increment
+
+I know only the frames that flow control needs: DATA, SETTINGS and WINDOW_UPDATE.
 "
 Class {
 	#name : 'GRPCInteropFrame',
@@ -7,7 +14,6 @@ Class {
 	#instVars : [
 		'isSent',
 		'type',
-		'flags',
 		'streamId',
 		'payload'
 	],
@@ -15,15 +21,40 @@ Class {
 	#package : 'GRPC-Interop'
 }
 
-{ #category : 'instance creation' }
-GRPCInteropFrame class >> sent: aBoolean type: typeInteger flags: flagsInteger streamId: streamInteger payload: aByteArray [
+{ #category : 'accessing' }
+GRPCInteropFrame class >> headerSize [
+	"Three bytes for the length, one for the type, one for the flags, four for the stream"
 
+	^ 9
+]
+
+{ #category : 'testing' }
+GRPCInteropFrame class >> isWholeIn: aReadStream [
+	"Tell if the stream holds all bytes of the frame at its position, and stay there."
+
+	| available start length |
+	start := aReadStream position.
+	available := aReadStream size - start - self headerSize.
+	available < 0 ifTrue: [ ^ false ].
+	length := aReadStream nextNumber: 3.
+	aReadStream position: start.
+	^ available >= length
+]
+
+{ #category : 'instance creation' }
+GRPCInteropFrame class >> readFrom: aReadStream sent: aBoolean [
+
+	| length type streamId |
+	length := aReadStream nextNumber: 3.
+	type := aReadStream next.
+	aReadStream skip: 1.
+	streamId := (aReadStream nextNumber: 4) bitAnd: 16r7FFFFFFF.
 	^ self new
 		  setSent: aBoolean
-		  type: typeInteger
-		  flags: flagsInteger
-		  streamId: streamInteger
-		  payload: aByteArray
+		  type: type
+		  streamId: streamId
+		  payload: (aReadStream next: length);
+		  yourself
 ]
 
 { #category : 'accessing' }
@@ -67,11 +98,10 @@ GRPCInteropFrame >> isWindowUpdate [
 ]
 
 { #category : 'initialization' }
-GRPCInteropFrame >> setSent: aBoolean type: typeInteger flags: flagsInteger streamId: streamInteger payload: aByteArray [
+GRPCInteropFrame >> setSent: aBoolean type: typeInteger streamId: streamInteger payload: aByteArray [
 
 	isSent := aBoolean.
 	type := typeInteger.
-	flags := flagsInteger.
 	streamId := streamInteger.
 	payload := aByteArray
 ]

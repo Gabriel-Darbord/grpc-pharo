@@ -2,7 +2,7 @@
 
 Written by `interop/run.sh`. Run it again instead of editing this file.
 
-- Library: the directory `src` with the Git tree `1ee9eb957bae`
+- Library: the directory `src` with the Git tree `38f6234335a9`
 - Server: `google.golang.org/grpc/interop/server` v1.86.0, without TLS
 - Image: Pharo14.0-SNAPSHOT.build.830.sha.869e4afb96.arch.64bit
 - Each case: 100 calls, one after the other, each stopped after 3 seconds. A case ends at its first call that hangs.
@@ -17,14 +17,14 @@ The last column is the Go client of the same version against the same server, ru
 
 | Case | Expected | Happened | Result | Go client |
 |---|---|---|---|---|
-| empty_unary | status `'OK'`, messages 1, message bytes 0 | As expected | pass | pass |
-| large_unary | status `'OK'`, messages 1, payload body bytes 314,159 | As expected | pass | pass |
-| custom_metadata | status `'OK'`, messages 1, payload body bytes 314,159, initial metadata `'test_initial_metadata_value'`, trailing metadata `#[171 171 171]` | As expected | pass | no such call |
-| custom_metadata, as the Go client sends it | status `'OK'`, messages 1, payload body bytes 1, initial metadata `'test_initial_metadata_value'`, trailing metadata `#[10 11 10 11 10 11]` | As expected | pass | pass |
-| status_code_and_message | status `'UNKNOWN'`, messages 0, status message `'test status message'` | As expected | pass | pass |
-| special_status_message | status `'UNKNOWN'`, messages 0, status message `'\t\ntest with whitespace\r\nand Unicode BMP ☺ and non-BMP 😈\t\n'` | As expected | pass | pass |
-| unimplemented_method | status `'UNIMPLEMENTED'`, messages 0 | As expected | pass | pass |
-| unimplemented_service | status `'UNIMPLEMENTED'`, messages 0 | As expected | pass | pass |
+| empty_unary | status `'OK'`, messages `1`, message `ByteArray['']` | As expected | pass | pass |
+| large_unary | status `'OK'`, messages `1`, payload body bytes `314159` | As expected | pass | pass |
+| custom_metadata | status `'OK'`, messages `1`, payload body bytes `314159`, initial metadata `['test_initial_metadata_value']`, trailing metadata `[ByteArray['ababab']]` | As expected | pass | no such call |
+| custom_metadata, as the Go client sends it | status `'OK'`, messages `1`, payload body bytes `1`, initial metadata `['test_initial_metadata_value']`, trailing metadata `[ByteArray['0a0b0a0b0a0b']]` | As expected | pass | pass |
+| status_code_and_message | status `'UNKNOWN'`, messages `0`, status message `'test status message'` | As expected | pass | pass |
+| special_status_message | status `'UNKNOWN'`, messages `0`, status message `'\t\ntest with whitespace\r\nand Unicode BMP ☺ and non-BMP 😈\t\n'` | As expected | pass | pass |
+| unimplemented_method | status `'UNIMPLEMENTED'`, messages `0` | As expected | pass | pass |
+| unimplemented_service | status `'UNIMPLEMENTED'`, messages `0` | As expected | pass | pass |
 
 ## Upload size
 
@@ -32,19 +32,19 @@ A request with a body of the size given, whose answer is empty. "Past the window
 
 | Enveloped | Message | Body | Past the window | Expected | Happened | Result |
 |---:|---:|---:|---:|---|---|---|
-| 1,000 | 995 | 989 | 0 | status `'OK'`, messages 1, payload body bytes 0 | As expected | pass |
-| 16,382 | 16,377 | 16,371 | 0 | status `'OK'`, messages 1, payload body bytes 0 | As expected | pass |
-| 16,383 | 16,378 | 16,372 | 0 | status `'OK'`, messages 1, payload body bytes 0 | As expected | pass |
-| 16,384 | 16,379 | 16,373 | 0 | status `'OK'`, messages 1, payload body bytes 0 | As expected | pass |
-| 16,385 | 16,380 | 16,374 | 0 | status `'OK'`, messages 1, payload body bytes 0 | As expected | pass |
-| 65,534 | 65,529 | 65,521 | 0 | status `'OK'`, messages 1, payload body bytes 0 | As expected | pass |
-| 65,535 | 65,530 | 65,522 | 0 | status `'OK'`, messages 1, payload body bytes 0 | As expected | pass |
-| 65,536 | 65,531 | 65,523 | 0 | status `'OK'`, messages 1, payload body bytes 0 | As expected | pass |
-| 65,540 | 65,535 | 65,527 | 0 | status `'OK'`, messages 1, payload body bytes 0 | As expected | pass |
-| 131,071 | 131,066 | 131,058 | 0 | status `'OK'`, messages 1, payload body bytes 0 | As expected | pass |
-| 271,841 | 271,836 | 271,828 | 0 | status `'OK'`, messages 1, payload body bytes 0 | As expected | pass |
-| 65,536, in one write | 65,531 | 65,523 | 0 | status `'OK'`, messages 1, payload body bytes 0 | As expected | pass |
-| 271,841, in one write | 271,836 | 271,828 | 0 | status `'OK'`, messages 1, payload body bytes 0 | As expected | pass |
+| 1,000 | 995 | 989 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 16,382 | 16,377 | 16,371 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 16,383 | 16,378 | 16,372 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 16,384 | 16,379 | 16,373 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 16,385 | 16,380 | 16,374 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 65,534 | 65,529 | 65,521 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 65,535 | 65,530 | 65,522 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 65,536 | 65,531 | 65,523 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 65,540 | 65,535 | 65,527 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 131,071 | 131,066 | 131,058 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 271,841 | 271,836 | 271,828 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 65,536, in one write | 65,531 | 65,523 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 271,841, in one write | 271,836 | 271,828 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
 
 ## Download size
 
@@ -52,14 +52,14 @@ A request of a few bytes that asks for a body of the size given.
 
 | Enveloped | Message | Body | Expected | Happened | Result |
 |---:|---:|---:|---|---|---|
-| 1,000 | 995 | 989 | status `'OK'`, messages 1, payload body bytes 989 | As expected | pass |
-| 16,384 | 16,379 | 16,373 | status `'OK'`, messages 1, payload body bytes 16,373 | As expected | pass |
-| 65,534 | 65,529 | 65,521 | status `'OK'`, messages 1, payload body bytes 65,521 | As expected | pass |
-| 65,535 | 65,530 | 65,522 | status `'OK'`, messages 1, payload body bytes 65,522 | As expected | pass |
-| 65,536 | 65,531 | 65,523 | status `'OK'`, messages 1, payload body bytes 65,523 | As expected | pass |
-| 65,540 | 65,535 | 65,527 | status `'OK'`, messages 1, payload body bytes 65,527 | As expected | pass |
-| 131,071 | 131,066 | 131,058 | status `'OK'`, messages 1, payload body bytes 131,058 | As expected | pass |
-| 314,172 | 314,167 | 314,159 | status `'OK'`, messages 1, payload body bytes 314,159 | As expected | pass |
+| 1,000 | 995 | 989 | status `'OK'`, messages `1`, payload body bytes `989` | As expected | pass |
+| 16,384 | 16,379 | 16,373 | status `'OK'`, messages `1`, payload body bytes `16373` | As expected | pass |
+| 65,534 | 65,529 | 65,521 | status `'OK'`, messages `1`, payload body bytes `65521` | As expected | pass |
+| 65,535 | 65,530 | 65,522 | status `'OK'`, messages `1`, payload body bytes `65522` | As expected | pass |
+| 65,536 | 65,531 | 65,523 | status `'OK'`, messages `1`, payload body bytes `65523` | As expected | pass |
+| 65,540 | 65,535 | 65,527 | status `'OK'`, messages `1`, payload body bytes `65527` | As expected | pass |
+| 131,071 | 131,066 | 131,058 | status `'OK'`, messages `1`, payload body bytes `131058` | As expected | pass |
+| 314,172 | 314,167 | 314,159 | status `'OK'`, messages `1`, payload body bytes `314159` | As expected | pass |
 
 ## Calls that share a connection
 
@@ -67,9 +67,9 @@ In the other cases each call has a connection of its own. Here all calls of a ca
 
 | Case | Expected | Happened | Result |
 |---|---|---|---|
-| empty_unary | status `'OK'`, messages 1, message bytes 0 | As expected | pass |
-| large_unary | status `'OK'`, messages 1, payload body bytes 314,159 | As expected | pass |
-| status_code_and_message | status `'UNKNOWN'`, messages 0, status message `'test status message'` | As expected | pass |
+| empty_unary | status `'OK'`, messages `1`, message `ByteArray['']` | As expected | pass |
+| large_unary | status `'OK'`, messages `1`, payload body bytes `314159` | As expected | pass |
+| status_code_and_message | status `'UNKNOWN'`, messages `0`, status message `'test status message'` | As expected | pass |
 
 ## Header blocks
 

@@ -1,68 +1,72 @@
 "
 I am one line of the report: a request, what its answer must hold, and how the calls that made it ended.
 
-What the answer must hold is a list of named observations, each with the value expected and a block that reads the value from a GRPCResponse. I pass when every observation of every call gives the expected value, and the client never sent more than the server allowed.
+	case := GRPCInteropCase
+		        named: 'empty_unary'
+		        request: (GRPCRequest service: 'grpc.testing.TestService' method: 'EmptyCall' payload: #[  ]).
+	case
+		observeStatus: 'OK';
+		observeMessages: 1;
+		runAgainst: (GRPCEndpoint fromString: 'http://localhost:10000') times: 10 within: 3 seconds.
+	case isPassed
+
+What the answer must hold is a list of GRPCInteropObservation. I pass when all of them are met in every call, and when the client never sent more than the server had allowed, which my GRPCInteropRecorder tells.
 "
 Class {
 	#name : 'GRPCInteropCase',
 	#superclass : 'Object',
 	#instVars : [
 		'name',
-		'method',
-		'service',
-		'message',
-		'metadata',
 		'observations',
 		'responseBodySize',
 		'calls',
-		'inOneWrite',
 		'referenceName',
-		'onOneConnection',
-		'wire',
-		'hangText',
-		'bytesBeyondWindow'
+		'recorder',
+		'isOnOneConnection',
+		'request'
 	],
 	#category : 'GRPC-Interop',
 	#package : 'GRPC-Interop'
 }
 
 { #category : 'instance creation' }
-GRPCInteropCase class >> named: aString [
+GRPCInteropCase class >> named: aString request: aGRPCRequest [
 
 	^ self new
-		  name: aString;
+		  setName: aString request: aGRPCRequest;
 		  yourself
 ]
 
-{ #category : 'evidence' }
-GRPCInteropCase >> bytesBeyondWindow [
-	"The most that any of my calls wrote past the window of the server"
+{ #category : 'configuration' }
+GRPCInteropCase >> beInOneWrite [
+	"Give the bytes of each request to TCP in one piece."
 
-	^ bytesBeyondWindow
+	recorder holdWrites
+]
+
+{ #category : 'configuration' }
+GRPCInteropCase >> beOnOneConnection [
+	"Make all my calls on one connection, instead of one connection for each."
+
+	isOnOneConnection := true
 ]
 
 { #category : 'accessing' }
-GRPCInteropCase >> bytesBeyondWindow: anInteger [
-
-	bytesBeyondWindow := anInteger
-]
-
-{ #category : 'evidence' }
 GRPCInteropCase >> calls [
 
 	^ calls
 ]
 
-{ #category : 'evidence' }
+{ #category : 'accessing' }
 GRPCInteropCase >> envelopedRequestSize [
 
-	^ message size + GRPCInteropMessage envelopeSize
+	^ self requestSize + GRPCInteropMessage envelopeSize
 ]
 
 { #category : 'reporting' }
 GRPCInteropCase >> expectedText [
 
-	^ self textFor: [ :each | each second ]
+	^ ', ' join: (observations collect: [ :each | each expectedText ])
 ]
 
 { #category : 'reporting' }
@@ -70,37 +74,26 @@ GRPCInteropCase >> happenedTexts [
 	"The different ways I failed"
 
 	| texts |
-	texts := (calls reject: [ :each | self isPassedBy: each ] thenCollect: [ :each | self textForCall: each ]) asSet.
-	bytesBeyondWindow > 0 ifTrue: [
-		texts add: 'Sends ' , (GRPCInteropReport integer: bytesBeyondWindow) , ' bytes past the window of the server' ].
-	^ texts asSortedCollection asArray
+	texts := calls reject: [ :each | each meets: observations ] thenCollect: [ :each | each textFor: observations ].
+	recorder bytesBeyondWindow > 0 ifTrue: [
+		texts add: ('Sends {1} bytes past the window of the server' format: { recorder bytesBeyondWindow asStringWithCommas }) ].
+	^ texts asSet sorted
 ]
 
 { #category : 'initialization' }
 GRPCInteropCase >> initialize [
 
 	super initialize.
-	service := 'grpc.testing.TestService'.
-	method := 'UnaryCall'.
-	message := #[  ].
-	metadata := GRPCMetadata new.
 	observations := OrderedCollection new.
 	calls := OrderedCollection new.
-	inOneWrite := onOneConnection := false.
-	bytesBeyondWindow := 0
-]
-
-{ #category : 'accessing' }
-GRPCInteropCase >> inOneWrite [
-	"Give the bytes to TCP in one piece, see GRPCInteropWire>>#holdWrites."
-
-	inOneWrite := true
+	recorder := GRPCInteropRecorder new.
+	isOnOneConnection := false
 ]
 
 { #category : 'testing' }
 GRPCInteropCase >> isInOneWrite [
 
-	^ inOneWrite
+	^ recorder holdsWrites
 ]
 
 { #category : 'testing' }
@@ -109,75 +102,26 @@ GRPCInteropCase >> isPassed [
 	^ calls isNotEmpty and: [ self happenedTexts isEmpty ]
 ]
 
-{ #category : 'testing' }
-GRPCInteropCase >> isPassedBy: aCall [
-
-	^ aCall response
-		  ifNil: [ false ]
-		  ifNotNil: [ :response |
-			  observations allSatisfy: [ :each | each second = (self valueOf: each in: response) ] ]
-]
-
-{ #category : 'private' }
-GRPCInteropCase >> measureWire [
-	"Keeps the number, and forgets the bytes, which can be many."
-
-	wire ifNil: [ ^ self ].
-	bytesBeyondWindow := bytesBeyondWindow max: wire bytesBeyondWindow.
-	wire := nil
-]
-
-{ #category : 'accessing' }
-GRPCInteropCase >> message [
-
-	^ message
-]
-
-{ #category : 'accessing' }
-GRPCInteropCase >> message: aByteArray [
-
-	message := aByteArray
-]
-
-{ #category : 'accessing' }
-GRPCInteropCase >> metadataAt: aString put: aValue [
-
-	metadata addKey: aString value: aValue
-]
-
-{ #category : 'accessing' }
-GRPCInteropCase >> method: aString [
-
-	method := aString
-]
-
 { #category : 'accessing' }
 GRPCInteropCase >> name [
 
 	^ name
 ]
 
-{ #category : 'accessing' }
-GRPCInteropCase >> name: aString [
-
-	name := referenceName := aString
-]
-
 { #category : 'expectations' }
 GRPCInteropCase >> observe: aString expect: anObject by: aBlock [
 
-	observations add: {
-			aString.
-			anObject.
-			aBlock }
+	observations add: (GRPCInteropObservation named: aString expect: anObject by: aBlock)
 ]
 
 { #category : 'expectations' }
 GRPCInteropCase >> observeBodySize: anInteger [
 
 	responseBodySize := anInteger.
-	self observe: 'payload body bytes' expect: anInteger by: [ :response |
-		GRPCInteropMessage bodySizeOfResponse: (response payload ifNil: [ #[  ] ]) ]
+	self
+		observe: 'payload body bytes'
+		expect: anInteger
+		by: [ :response | GRPCInteropMessage bodySizeOfResponse: (response payload ifNil: [ #[  ] ]) ]
 ]
 
 { #category : 'expectations' }
@@ -194,24 +138,9 @@ GRPCInteropCase >> observeStatus: aString [
 ]
 
 { #category : 'accessing' }
-GRPCInteropCase >> onOneConnection [
-	"Make all my calls on one connection, instead of one connection for each."
+GRPCInteropCase >> recorder [
 
-	onOneConnection := true
-]
-
-{ #category : 'private' }
-GRPCInteropCase >> recordingTransport [
-
-	| transport |
-	transport := GRPCHTTP2Transport new.
-	^ transport
-		  streamFactory: [ :endpoint |
-			  self measureWire.
-			  wire := GRPCInteropWire on: (transport openDefaultStreamTo: endpoint timeoutSeconds: transport defaultSocketTimeoutSeconds).
-			  inOneWrite ifTrue: [ wire holdWrites ].
-			  wire ];
-		  yourself
+	^ recorder
 ]
 
 { #category : 'accessing' }
@@ -227,12 +156,17 @@ GRPCInteropCase >> referenceName: aStringOrNil [
 	referenceName := aStringOrNil
 ]
 
-{ #category : 'private' }
+{ #category : 'accessing' }
 GRPCInteropCase >> request [
 
-	^ (GRPCRequest service: service method: method payload: message)
-		  metadata: metadata;
-		  yourself
+	^ request
+]
+
+{ #category : 'accessing' }
+GRPCInteropCase >> requestSize [
+	"Of the message, without its envelope"
+
+	^ request payload size
 ]
 
 { #category : 'accessing' }
@@ -242,71 +176,54 @@ GRPCInteropCase >> responseBodySize [
 	^ responseBodySize
 ]
 
-{ #category : 'executing' }
-GRPCInteropCase >> runAgainst: aGRPCEndpoint times: anInteger within: aDuration [
+{ #category : 'private' }
+GRPCInteropCase >> run: aBlock times: anInteger within: aDuration [
 	"A call that hangs is the last one: it says what the others would, and costs all of its time limit."
 
-	| transport connection execution |
-	transport := self recordingTransport.
-	execution := onOneConnection
-		             ifTrue: [
-			             connection := transport connectTo: aGRPCEndpoint.
-			             [ connection executeUnaryRequest: self request defaultMetadata: GRPCMetadata new userAgent: nil ] ]
-		             ifFalse: [
-			             [ (GRPCChannel endpoint: aGRPCEndpoint transport: transport) executeUnaryRequest: self request ] ].
-	[
-	1 to: anInteger do: [ :index |
+	anInteger timesRepeat: [
 		| call |
-		call := calls add: GRPCInteropCall new.
-		call run: execution within: aDuration.
-		call hung ifTrue: [
-			hangText := 'Hangs in call ' , index printString , '. ' , self wireText.
-			^ self ] ] ] ensure: [
-		self measureWire.
-		connection ifNotNil: [ connection close ] ]
+		call := GRPCInteropCall new.
+		calls add: call.
+		call run: aBlock within: aDuration.
+		call hasHung ifTrue: [
+			call hangText: ('Hangs in call {1}. {2}' format: {
+				 calls size.
+				 recorder progressText }).
+			^ self ] ]
 ]
 
-{ #category : 'accessing' }
-GRPCInteropCase >> service: aString [
+{ #category : 'executing' }
+GRPCInteropCase >> runAgainst: aGRPCEndpoint times: anInteger within: aDuration [
 
-	service := aString
-]
-
-{ #category : 'private' }
-GRPCInteropCase >> textFor: aBlock [
-
-	^ ', ' join: (observations collect: [ :each |
-			   | value |
-			   value := aBlock value: each.
-			   each first , ' ' , (value isInteger
-				    ifTrue: [ GRPCInteropReport integer: value ]
-				    ifFalse: [ '`' , (value isString
-						      ifTrue: [ STON toString: value ]
-						      ifFalse: [ value printString ]) , '`' ]) ])
+	[
+		isOnOneConnection
+			ifTrue: [ self runOnOneConnectionTo: aGRPCEndpoint times: anInteger within: aDuration ]
+			ifFalse: [ self runOnConnectionsTo: aGRPCEndpoint times: anInteger within: aDuration ] ] ensure: [ recorder finishWire ]
 ]
 
 { #category : 'private' }
-GRPCInteropCase >> textForCall: aCall [
+GRPCInteropCase >> runOnConnectionsTo: aGRPCEndpoint times: anInteger within: aDuration [
 
-	aCall response ifNotNil: [ :response | ^ self textFor: [ :each | self valueOf: each in: response ] ].
-	aCall error ifNotNil: [ :error | ^ 'Signals `' , error class name , '`: ' , error messageText asString ].
-	^ hangText
+	| channel |
+	channel := GRPCChannel endpoint: aGRPCEndpoint transport: recorder transport.
+	self run: [ channel executeUnaryRequest: request ] times: anInteger within: aDuration
 ]
 
 { #category : 'private' }
-GRPCInteropCase >> valueOf: anObservation in: aGRPCResponse [
-	"An answer that cannot be read is a value too, and never the one expected."
+GRPCInteropCase >> runOnOneConnectionTo: aGRPCEndpoint times: anInteger within: aDuration [
 
-	^ [ anObservation third value: aGRPCResponse ]
-		  on: Error
-		  do: [ :error | 'unreadable: ' , error messageText asString ]
+	| connection |
+	connection := recorder transport connectTo: aGRPCEndpoint.
+	[
+		self
+			run: [ connection executeUnaryRequest: request defaultMetadata: GRPCMetadata new userAgent: nil ]
+			times: anInteger
+			within: aDuration ] ensure: [ connection close ]
 ]
 
-{ #category : 'private' }
-GRPCInteropCase >> wireText [
-	"Where a call that hangs has stopped"
+{ #category : 'initialization' }
+GRPCInteropCase >> setName: aString request: aGRPCRequest [
 
-	wire ifNil: [ ^ 'The client did not connect.' ].
-	^ 'Until then the client sent ' , (GRPCInteropReport integer: (wire dataBytesSent: true)) , ' bytes of DATA and read '
-	  , (GRPCInteropReport integer: (wire dataBytesSent: false)) , '.'
+	name := referenceName := aString.
+	request := aGRPCRequest
 ]

@@ -3,7 +3,9 @@ I decode the header blocks of https://github.com/http2jp/hpack-test-case, which 
 
 I also encode the plain headers of the directory raw-data with the encoder of this library, and decode the result.
 
-	(GRPCInteropHeaderCases in: 'hpack-test-case' asFileReference) run; failures
+	cases := GRPCInteropHeaderCases on: 'hpack-test-case' asFileReference.
+	cases run.
+	cases failures
 "
 Class {
 	#name : 'GRPCInteropHeaderCases',
@@ -18,15 +20,19 @@ Class {
 }
 
 { #category : 'instance creation' }
-GRPCInteropHeaderCases class >> in: aFileReference [
+GRPCInteropHeaderCases class >> on: aFileReference [
+	"The directory of a copy of hpack-test-case"
 
-	^ self new setDirectory: aFileReference
+	^ self new
+		  setDirectory: aFileReference;
+		  yourself
 ]
 
 { #category : 'private' }
 GRPCInteropHeaderCases >> associationsOf: dictionaries [
+	"The file gives each header as a dictionary of one entry, for the same name can come twice."
 
-	^ dictionaries collect: [ :each | each associations first key asString -> each associations first value ] as: Array
+	^ dictionaries collect: [ :each | each associations first ] as: Array
 ]
 
 { #category : 'accessing' }
@@ -50,6 +56,14 @@ GRPCInteropHeaderCases >> hasPassed [
 	^ failures isEmpty and: [ (counts includesKey: 'raw-data') and: [ counts size > 1 ] ]
 ]
 
+{ #category : 'testing' }
+GRPCInteropHeaderCases >> hasPassedEncoder: aString [
+
+	| prefix |
+	prefix := aString , '/'.
+	^ failures noneSatisfy: [ :each | each beginsWith: prefix ]
+]
+
 { #category : 'initialization' }
 GRPCInteropHeaderCases >> initialize [
 
@@ -61,10 +75,9 @@ GRPCInteropHeaderCases >> initialize [
 { #category : 'running' }
 GRPCInteropHeaderCases >> run [
 
-	((directory directories reject: [ :each | each basename beginsWith: '.' ]) sorted: [ :a :b | a basename <= b basename ])
-		do: [ :encoder |
-			((encoder files select: [ :each | each extension = 'json' ]) sorted: [ :a :b | a basename <= b basename ]) do: [ :story |
-				self runStory: story of: encoder basename ] ]
+	(directory directories sorted: #basename ascending)
+		reject: [ :each | each basename beginsWith: '.' ]
+		thenDo: [ :each | self runEncoderIn: each ]
 ]
 
 { #category : 'private' }
@@ -72,12 +85,20 @@ GRPCInteropHeaderCases >> runCase: aDictionary encoder: aGRPCHPACKEncoder decode
 
 	| block expected |
 	expected := self associationsOf: (aDictionary at: 'headers').
-	(aDictionary at: 'header_table_size' ifAbsent: [ nil ]) ifNotNil: [ :size | aGRPCHPACKDecoder headerTableSizeSetting: size ].
+	aDictionary at: 'header_table_size' ifPresent: [ :size | aGRPCHPACKDecoder headerTableSizeSetting: size ].
 	block := aDictionary
 		         at: 'wire'
 		         ifPresent: [ :wire | ByteArray readHexFrom: wire ]
 		         ifAbsent: [ aGRPCHPACKEncoder encodeHeaderBlock: expected ].
-	(aGRPCHPACKDecoder decodeHeaderBlock: block) = expected ifFalse: [ Error signal: 'other headers than expected' ]
+	(aGRPCHPACKDecoder decodeHeaderBlock: block) = expected ifFalse: [ self error: 'other headers than expected' ]
+]
+
+{ #category : 'private' }
+GRPCInteropHeaderCases >> runEncoderIn: aDirectory [
+
+	(aDirectory files sorted: #basename ascending)
+		select: [ :each | each extension = 'json' ]
+		thenDo: [ :each | self runStory: each of: aDirectory basename ]
 ]
 
 { #category : 'private' }
@@ -87,10 +108,16 @@ GRPCInteropHeaderCases >> runStory: aFileReference of: encoderName [
 	decoder := GRPCHPACKDecoder new.
 	encoder := GRPCHPACKEncoder new.
 	((STONJSON fromString: aFileReference contents) at: 'cases') doWithIndex: [ :case :index |
-		[ self runCase: case encoder: encoder decoder: decoder ] on: Error do: [ :error |
-			failures add: encoderName , '/' , aFileReference basename , ', block ' , (index - 1) printString , ': ' , error description.
-			^ self ].
-		counts at: encoderName put: (counts at: encoderName ifAbsent: [ 0 ]) + 1 ]
+		[ self runCase: case encoder: encoder decoder: decoder ]
+			on: Error
+			do: [ :error |
+				failures add: ('{1}/{2}, block {3}: {4}' format: {
+					 encoderName.
+					 aFileReference basename.
+					 (index - 1).
+					 error description }).
+				^ self ].
+		counts at: encoderName update: [ :count | count + 1 ] initial: 1 ]
 ]
 
 { #category : 'initialization' }

@@ -1,10 +1,15 @@
 "
-I hold the few messages of grpc.testing the cases need, encoded by hand so that the harness has no dependency.
-I know only the two wire types they use: varint (0) and length-delimited (2).
+I encode and decode the few messages of grpc.testing that the cases need. I do it by hand, so that the harness needs no other library.
 
-Field numbers come from messages.proto of grpc-go:
-SimpleRequest { response_size = 2; payload = 3; response_status = 7 }, SimpleResponse { payload = 1 },
-Payload { type = 1; body = 2 }, EchoStatus { code = 1; message = 2 }.
+	request := GRPCInteropMessage requestWithResponseSize: 10.
+	GRPCInteropMessage bodySizeOfResponse: response payload
+
+I know only the two wire types that they use: varint (0) and length-delimited (2). The field numbers come from messages.proto of grpc-go:
+
+- SimpleRequest { response_size = 2; payload = 3; response_status = 7 }
+- SimpleResponse { payload = 1 }
+- Payload { type = 1; body = 2 }
+- EchoStatus { code = 1; message = 2 }
 "
 Class {
 	#name : 'GRPCInteropMessage',
@@ -17,9 +22,9 @@ Class {
 GRPCInteropMessage class >> bodySizeForEnvelopedSize: anInteger [
 	"The size of the payload body whose message, serialized and put in its envelope, fills exactly the given number of bytes. A SimpleRequest and a SimpleResponse that hold only a payload have the same layout."
 
-	(anInteger to: anInteger - 20 by: -1) do: [ :bodySize |
-		(self envelopeSize + (self sizeOfMessageWithBodySize: bodySize)) = anInteger ifTrue: [ ^ bodySize ] ].
-	^ self error: 'No payload body fills ' , anInteger printString , ' bytes'
+	^ (anInteger to: anInteger - 20 by: -1)
+		  detect: [ :size | self envelopeSize + (self sizeOfMessageWithBodySize: size) = anInteger ]
+		  ifNone: [ self error: ('No payload body fills {1} bytes' format: { anInteger }) ]
 ]
 
 { #category : 'decoding' }
@@ -27,8 +32,8 @@ GRPCInteropMessage class >> bodySizeOfResponse: aByteArray [
 	"The size of payload.body in a SimpleResponse. An absent field counts as empty, as in proto3."
 
 	| payload |
-	payload := (self decode: aByteArray) at: 1 ifAbsent: [ ^ 0 ].
-	^ ((self decode: payload) at: 2 ifAbsent: [ ^ 0 ]) size
+	payload := (self decode: aByteArray) at: 1 ifAbsent: [ #[  ] ].
+	^ ((self decode: payload) at: 2 ifAbsent: [ #[  ] ]) size
 ]
 
 { #category : 'decoding' }
@@ -39,14 +44,9 @@ GRPCInteropMessage class >> decode: aByteArray [
 	fields := Dictionary new.
 	stream := aByteArray readStream.
 	[ stream atEnd ] whileFalse: [
-		| tag value |
+		| tag |
 		tag := self readVarintFrom: stream.
-		(#( 0 2 ) includes: (tag bitAnd: 7)) ifFalse: [ self error: 'Unexpected wire type in a protobuf message' ].
-		value := self readVarintFrom: stream.
-		(tag bitAnd: 7) = 2 ifTrue: [
-			stream size - stream position < value ifTrue: [ self error: 'Truncated protobuf field' ].
-			value := stream next: value ].
-		fields at: tag >> 3 put: value ].
+		fields at: tag >> 3 put: (self readValueOfWireType: (tag bitAnd: 7) from: stream) ].
 	^ fields
 ]
 
@@ -70,15 +70,32 @@ GRPCInteropMessage class >> field: anInteger varint: anotherInteger [
 ]
 
 { #category : 'private' }
+GRPCInteropMessage class >> readBytesFrom: aStream [
+
+	| size |
+	size := self readVarintFrom: aStream.
+	size > (aStream size - aStream position) ifTrue: [ self error: 'Truncated protobuf field' ].
+	^ aStream next: size
+]
+
+{ #category : 'private' }
+GRPCInteropMessage class >> readValueOfWireType: anInteger from: aStream [
+
+	anInteger = 0 ifTrue: [ ^ self readVarintFrom: aStream ].
+	anInteger = 2 ifTrue: [ ^ self readBytesFrom: aStream ].
+	^ self error: ('Unexpected wire type {1} in a protobuf message' format: { anInteger })
+]
+
+{ #category : 'private' }
 GRPCInteropMessage class >> readVarintFrom: aStream [
 
 	| result shift byte |
 	result := shift := 0.
 	[
-	byte := aStream next ifNil: [ self error: 'Truncated protobuf varint' ].
-	result := result + ((byte bitAnd: 127) << shift).
-	shift := shift + 7.
-	byte >= 128 ] whileTrue.
+		byte := aStream next ifNil: [ self error: 'Truncated protobuf varint' ].
+		result := result + ((byte bitAnd: 127) << shift).
+		shift := shift + 7.
+		byte >= 128 ] whileTrue.
 	^ result
 ]
 
