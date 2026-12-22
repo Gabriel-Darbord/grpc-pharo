@@ -39,6 +39,13 @@ GRPCHTTP2MockStream >> close [
 	closed := true
 ]
 
+{ #category : 'testing' }
+GRPCHTTP2MockStream >> closed [
+	"The name of #isClosed in v0.1.0, which the tests of opentelemetry-pharo send"
+
+	^ self isClosed
+]
+
 { #category : 'stream out' }
 GRPCHTTP2MockStream >> flush [
 	"All that is written on me is kept at once."
