@@ -38,14 +38,18 @@ GRPCHTTP2ConnectionTest >> answerGzipOf: aByteArray times: anInteger [
 
 { #category : 'helpers' }
 GRPCHTTP2ConnectionTest >> assertCallFailsWith: aClass saying: strings [
-	"The class must be the very one: a subclass would mean something else to the caller."
+	"The class must be the very one: a subclass would mean something else to the caller. The handler of the caller already knows whether the connection takes another call."
 
-	| signaled |
+	| signaled usable |
 	signaled := nil.
+	usable := nil.
 	[ self call: #[ 1 2 3 ] ]
 		on: Error
-		do: [ :error | signaled := error ].
+		do: [ :error |
+			signaled := error.
+			usable := connection isUsable ].
 	self assert: signaled class equals: aClass.
+	self assert: usable equals: connection isUsable.
 	strings do: [ :each |
 		self assert: (signaled messageText includesSubstring: each) description: ('{1} should say: {2}' format: {
 			 signaled messageText.
@@ -415,6 +419,24 @@ GRPCHTTP2ConnectionTest >> testServerMustStartWithItsSettings [
 	server firstFrame: (GRPCHTTP2PingFrame ack: false payload1: 0 payload2: 0).
 	self assertCallFailsWith: GRPCProtocolError saying: { 'did not start with its SETTINGS' }.
 	self assert: server isClosed
+]
+
+{ #category : 'tests - errors' }
+GRPCHTTP2ConnectionTest >> testTakesNoCallInTheHandlerOfAnErrorThatClosesIt [
+	"The response is too large, and the rest of it is still on its way."
+
+	| request second |
+	server answer: [ :message | GRPCMessageFramer frameMessage: (self bytes: 100) compressed: false ].
+	request := GRPCRequest service: 'test.Service' method: 'Call' payload: #[  ].
+	request maxResponseSize: 10.
+	second := nil.
+	[ connection executeUnaryRequest: request defaultMetadata: GRPCMetadata new userAgent: nil ]
+		on: GRPCMessageTooLarge
+		do: [
+			[ self call: #[  ] ]
+				on: Error
+				do: [ :error | second := error messageText ] ].
+	self assert: second equals: 'The connection to server.local:50051 is closed'
 ]
 
 { #category : 'tests - flow control' }

@@ -159,6 +159,53 @@ GRPCHTTP2TransportTest >> testFollowsEachValueOfASettingThatComesTwice [
 ]
 
 { #category : 'tests' }
+GRPCHTTP2TransportTest >> testGivesTheStatusOfACallThatFailedWhateverItsMessage [
+	"A message that was cut, one in an encoding that nobody can read, and two of them"
+
+	| whole |
+	whole := GRPCMessageFramer frameMessage: #[ 1 ] compressed: false.
+	{
+		#[ 0 0 0 0 9 1 ].
+		(GRPCMessageFramer frameMessage: #[ 1 ] compressed: true).
+		(whole , whole) } do: [ :bytes |
+		| response |
+		response := self execute: (self request: #[  ]) against: {
+			            self responseHeaders.
+			            (GRPCHTTP2DataFrame streamId: 1 payload: bytes endStream: false).
+			            (self
+				             headers: {
+					             ('grpc-status' -> '14').
+					             ('grpc-message' -> 'going away') }
+				             endStream: true) }.
+		self assert: response status codeName equals: 'UNAVAILABLE'.
+		self assert: response status message equals: 'going away'.
+		self assert: response payload equals: nil ]
+]
+
+{ #category : 'tests' }
+GRPCHTTP2TransportTest >> testMakesTheStatusOfAProxyWhateverItsBody [
+	"The body is a page and no gRPC message. It ends the response, or trailers without a gRPC status do."
+
+	#( #( '503' 'text/html' 'UNAVAILABLE' ) #( '401' 'application/json' 'UNAUTHENTICATED' ) ) do: [ :each |
+		#( true false ) do: [ :bodyIsLast |
+			| response |
+			response := self execute: (self request: #[  ]) against: {
+				            (self
+					             headers: {
+						             (':status' -> each first).
+						             ('content-type' -> each second) }
+					             endStream: false).
+				            (GRPCHTTP2DataFrame streamId: 1 payload: '<html>Sorry</html>' asByteArray endStream: bodyIsLast).
+				            (self headers: { ('x-proxy' -> 'edge') } endStream: true) }.
+			self assert: response status codeName equals: each third.
+			self
+				assert: response status message
+				equals: ('HTTP status code {1} with content-type {2}' format: {
+						 each first.
+						 each second }) ] ]
+]
+
+{ #category : 'tests' }
 GRPCHTTP2TransportTest >> testReadsTheResponseThatFollowsAnInterimOne [
 
 	| response |

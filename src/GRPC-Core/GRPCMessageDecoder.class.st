@@ -47,23 +47,36 @@ GRPCMessageDecoder >> decode: aGRPCMessageFrame [
 GRPCMessageDecoder >> gunzip: aByteArray [
 	"The reader of Pharo signals errors of several kinds for bytes that are not gzip."
 
-	^ [ self readAll: (GZipReadStream on: aByteArray) ]
+	^ [ ByteArray streamContents: [ :output | self gunzip: aByteArray onto: output ] ]
 		  on: Error - GRPCMessageTooLarge
 		  do: [ :error | GRPCProtocolError signal: 'The server sent a message that is not valid gzip' ]
 ]
 
 { #category : 'private' }
-GRPCMessageDecoder >> readAll: aReadStream [
+GRPCMessageDecoder >> gunzip: aByteArray onto: aWriteStream [
+	"Gzip has one part or several, one after the other (RFC 1952, 2.2). The reader of Pharo stops after the checksum of a part. The four bytes that follow are the size of what the part became."
 
-	| size |
-	size := 0.
-	^ ByteArray streamContents: [ :output |
-		  [ aReadStream atEnd ] whileFalse: [
-			  | chunk |
-			  chunk := aReadStream next: 16384.
-			  size := size + chunk size.
-			  size > maximumSize ifTrue: [ self signalTooLarge ].
-			  output nextPutAll: chunk ] ]
+	| end |
+	end := 0.
+	[
+		| part start |
+		part := GZipReadStream on: aByteArray from: end + 1 to: aByteArray size.
+		start := aWriteStream position.
+		self readAll: part onto: aWriteStream.
+		end := part sourcePosition + 4.
+		(aByteArray unsignedLongAt: end - 3 bigEndian: false) = (aWriteStream position - start bitAnd: 16rFFFFFFFF) ifFalse: [
+			GRPCProtocolError signal: 'The size at the end of a part of gzip is wrong' ].
+		end < aByteArray size ] whileTrue
+]
+
+{ #category : 'private' }
+GRPCMessageDecoder >> readAll: aReadStream onto: aWriteStream [
+
+	[ aReadStream atEnd ] whileFalse: [
+		| chunk |
+		chunk := aReadStream next: 16384.
+		aWriteStream position + chunk size > maximumSize ifTrue: [ self signalTooLarge ].
+		aWriteStream nextPutAll: chunk ]
 ]
 
 { #category : 'initialization' }

@@ -71,6 +71,18 @@ GRPCHTTP2Connection >> close [
 	frames close
 ]
 
+{ #category : 'private' }
+GRPCHTTP2Connection >> closingOnFailureDuring: aBlock [
+	"The handler of the caller runs before the stack unwinds, and can already ask whether I am usable. So an error closes me on its way there. A deadline and the end of the process signal no error, and close me when they unwind."
+
+	^ [
+		  aBlock
+			  on: Error
+			  do: [ :error |
+				  self close.
+				  error pass ] ] ifCurtailed: [ self close ]
+]
+
 { #category : 'accessing' }
 GRPCHTTP2Connection >> defaultTimeoutSeconds: anInteger [
 	"How long to wait for the server each time, in a call without a deadline"
@@ -110,12 +122,11 @@ GRPCHTTP2Connection >> executeUnaryRequest: aGRPCRequest defaultMetadata: aGRPCM
 		  | finished |
 		  self ensureUsable.
 		  frames timeout: (aGRPCRequest timeoutSecondsIfNone: [ defaultTimeoutSeconds ]).
-		  finished := [
+		  finished := self closingOnFailureDuring: [
 			              self signalNetworkErrorsAsTransportErrorsDuring: [
 				              self ensureStarted.
 				              self ensureUsable.
-				              self runRequest: aGRPCRequest defaultMetadata: aGRPCMetadata userAgent: aStringOrNil ] ] ifCurtailed: [
-			              self close ].
+				              self runRequest: aGRPCRequest defaultMetadata: aGRPCMetadata userAgent: aStringOrNil ] ].
 		  finished response ]
 ]
 

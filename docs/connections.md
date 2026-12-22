@@ -31,6 +31,9 @@ connection := transport connectTo: (GRPCEndpoint fromString: 'http://127.0.0.1:4
 | a GOAWAY | closed by an error, or not usable once the call has its response |
 | any other error, or a deadline | closed |
 
+This is already so in the handler of the error, so a handler can ask
+`isUsable`, connect again when the answer is false, and make a new call.
+
 ## Flow control
 
 In HTTP/2 each side says how many bytes the other may send, for each call and for

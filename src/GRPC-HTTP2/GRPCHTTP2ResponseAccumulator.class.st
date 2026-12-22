@@ -69,11 +69,10 @@ GRPCHTTP2ResponseAccumulator >> metadataFromHeaders: headers [
 
 { #category : 'accessing' }
 GRPCHTTP2ResponseAccumulator >> response [
-	"Ask me once I am complete."
+	"Ask me once I am complete. The body of a call that failed is not read. It can be the page of a proxy, or a message that was cut, and only the status says what happened."
 
+	response status isOk ifTrue: [ response messageFrames: (GRPCMessageFramer readFramesFromBytes: payload contents) ].
 	^ response
-		  messageFrames: (GRPCMessageFramer readFramesFromBytes: payload contents);
-		  yourself
 ]
 
 { #category : 'private' }

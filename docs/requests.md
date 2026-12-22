@@ -43,12 +43,14 @@ response status isOk
 ```
 
 - `payload` is the bytes of the message, without its envelope. It is `nil` when
-  the server sent no message.
+  the call failed, even if the server also sent a message.
 - `status` is a `GRPCStatus`, with a `code`, a `codeName` such as `NOT_FOUND`, a
   `message` that can be `nil`, and `details`.
 
 A server that does not speak gRPC, such as a proxy that is in front of it, gives
-no gRPC status. The status is then made from the HTTP status, as gRPC asks.
+no gRPC status. The status is then made from the HTTP status, as gRPC asks. The
+body of such a response, often a web page, is not read. It still counts for
+`maxResponseSize:`, and a larger one signals `GRPCMessageTooLarge`.
 
 When there is no response at all, the call signals an error. See
 [Deadlines and errors](errors.md).

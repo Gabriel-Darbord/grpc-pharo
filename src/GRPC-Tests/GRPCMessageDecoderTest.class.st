@@ -34,6 +34,22 @@ GRPCMessageDecoderTest >> testKeepsAMessageThatIsNotCompressed [
 ]
 
 { #category : 'tests' }
+GRPCMessageDecoderTest >> testReadsEveryMemberOfGzip [
+	"A gzip message can have several parts, one after the other. The limit is for all of them together."
+
+	| parts whole zipped |
+	parts := {
+		         (ByteArray new: 1000 withAll: 1).
+		         #[  ].
+		         (ByteArray new: 70000 withAll: 2).
+		         #[ 3 ] }.
+	whole := ByteArray streamContents: [ :stream | parts do: [ :each | stream nextPutAll: each ] ].
+	zipped := ByteArray streamContents: [ :stream | parts do: [ :each | stream nextPutAll: (self gzip: each) ] ].
+	self assert: (self decode: zipped encoding: 'gzip' maximumSize: whole size) equals: whole.
+	self should: [ self decode: zipped encoding: 'gzip' maximumSize: whole size - 1 ] raise: GRPCMessageTooLarge
+]
+
+{ #category : 'tests' }
 GRPCMessageDecoderTest >> testReadsGzip [
 
 	{
@@ -46,6 +62,7 @@ GRPCMessageDecoderTest >> testReadsGzip [
 
 { #category : 'tests' }
 GRPCMessageDecoderTest >> testRefusesDamagedGzip [
+	"The last eight bytes are the checksum and the size. Nothing but another part may follow them."
 
 	| zipped |
 	zipped := self gzip: 'some text to compress, and some text again' asByteArray.
@@ -55,8 +72,16 @@ GRPCMessageDecoderTest >> testRefusesDamagedGzip [
 		(zipped first: 8).
 		(zipped first: zipped size // 2).
 		(zipped allButLast: 8).
+		(zipped allButLast: 4).
+		(zipped allButLast: 1).
+		(zipped , #[ 0 ]).
+		(zipped , #[ 1 2 3 4 5 6 7 8 9 10 11 12 ]).
+		(zipped , (zipped allButLast: 8)).
 		(zipped copy
 			 at: zipped size - 7 put: (zipped at: zipped size - 7) + 1 \\ 256;
+			 yourself).
+		(zipped copy
+			 at: zipped size put: 1;
 			 yourself) } do: [ :each | self should: [ self decode: each encoding: 'gzip' maximumSize: 1000 ] raise: GRPCProtocolError ]
 ]
 

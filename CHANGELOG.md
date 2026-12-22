@@ -32,6 +32,8 @@ These can need a change in a program:
 - `acceptedMessageEncodings:` refuses an encoding that the library cannot read.
 - A response with the status OK has exactly one message. Several messages, or none,
   signal `GRPCProtocolError`. Before, the first message was answered, or `nil`.
+- The `payload` of a call that failed is `nil`, even if the server also sent a
+  message.
 - `GRPCHTTP2ResponseAccumulator>>consume:` is gone. So are the messages of
   `GRPCHTTP2FrameWriter` and `GRPCMessageFramer` that wrote a frame header or a
   number: `GRPCHTTP2FrameHeader` now holds the header of a frame.
@@ -46,6 +48,9 @@ These can need a change in a program:
 - A deadline also stops a call that waits to send, and closes its socket.
 - A reset, a GOAWAY and a closed connection each give an error that says which it
   was, and the reason the server gave.
+- A response that is not gRPC, such as the web page of a proxy, gives the status
+  made from its HTTP status. A call that failed gives its gRPC status, also when
+  its message is damaged. Before, both were an error about the message.
 - After a reset or an early response, the client stops sending the request.
 - A status message with a character that the server did not encode, such as `€`, is
   kept as it is. Before, it made the whole call fail.
