@@ -92,10 +92,11 @@ GRPCHTTP2UnaryExchange >> resetWithCode: anInteger [
 
 { #category : 'accessing' }
 GRPCHTTP2UnaryExchange >> response [
-	"The response with its messages decompressed. Signals an error when the server reset the stream instead of answering."
+	"The response with its message decompressed. Signals an error when the server reset the stream instead of answering, or when its message is wrong."
 
 	resetCode ifNotNil: [ self signalReset ].
 	^ accumulator response
+		  checkIsUnary;
 		  decompressMessagesUpTo: request maxDecompressedSize;
 		  yourself
 ]

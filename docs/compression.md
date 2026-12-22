@@ -37,11 +37,15 @@ its envelope:
 request maxResponseSize: 4 * 1024 * 1024.
 ```
 
-A larger one signals `GRPCMessageTooLarge` and closes the connection. The limit
-is checked before the bytes are read, so they never take memory.
+A larger one signals `GRPCMessageTooLarge`. The limit is checked before the bytes
+are read, so they never take memory. The connection is then closed, because the
+rest of the response is still on its way.
 
 The limit counts twice for a compressed response: for the bytes that arrive, and
 for the message they become. A few bytes can become a very large message, so the
-second check is always there. Without `maxResponseSize:`, a compressed message
-may grow to `GRPCRequest defaultMaxDecompressedSize`, and one that is not
-compressed has no limit.
+second check is always there. When only this check fails, the response has
+arrived whole, and the connection stays usable.
+
+Without `maxResponseSize:`, a compressed message may grow to
+`GRPCRequest defaultMaxDecompressedSize`, and one that is not compressed has no
+limit.

@@ -32,6 +32,26 @@ GRPCMetadataTest >> testEncodesAsciiAndBinaryHeadersForHttp [
 ]
 
 { #category : 'tests' }
+GRPCMetadataTest >> testKeepsEmptyBinaryValues [
+
+	| metadata |
+	metadata := GRPCMetadata new.
+	metadata addKey: 'trace-bin' value: #[  ].
+	self assert: metadata httpHeaderAssociations asArray equals: { ('trace-bin' -> '') }.
+	{
+		('' -> { #[  ] }).
+		('AQI,,AwQ=' -> {
+			 #[ 1 2 ].
+			 #[  ].
+			 #[ 3 4 ] }).
+		('AQI, ' -> {
+			 #[ 1 2 ].
+			 #[  ] }) } do: [ :each |
+		metadata := GRPCMetadata fromHttpHeaderAssociations: { ('trace-bin' -> each key) }.
+		self assert: (metadata allValuesAt: 'trace-bin') equals: each value ]
+]
+
+{ #category : 'tests' }
 GRPCMetadataTest >> testRejectsInvalidOutgoingMetadata [
 
 	| metadata |

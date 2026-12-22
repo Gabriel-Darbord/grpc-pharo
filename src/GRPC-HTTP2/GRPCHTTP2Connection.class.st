@@ -5,7 +5,7 @@ While a request is sent I keep to the credit of the server, for the stream and f
 
 After a call I am either usable or closed:
 
-- An answer, a gRPC status that is not OK, and a reset of the stream leave me usable.
+- An answer, a gRPC status that is not OK, and a reset of the stream leave me usable. So does an answer that came whole and whose message is wrong, such as one that grows too large once it is decompressed.
 - Any other error, a deadline, and the end of the process close me, for a frame may be cut in the middle.
 - After a GOAWAY I finish the call the server still accepts, and take no new one.
 
@@ -46,11 +46,12 @@ GRPCHTTP2Connection class >> endpoint: aGRPCEndpoint stream: aStream [
 
 { #category : 'private' }
 GRPCHTTP2Connection >> applyPeerSettings: aGRPCHTTP2Settings [
+	"One after the other. A table of headers that becomes small and then large again has lost its entries on the way."
 
-	aGRPCHTTP2Settings
-		at: 1 ifPresent: [ :size | frames headerTableSizeSetting: size ];
-		at: 4 ifPresent: [ :size | self peerInitialWindowSize: size ];
-		at: 5 ifPresent: [ :size | self peerMaxFrameSize: size ]
+	aGRPCHTTP2Settings entriesDo: [ :number :value |
+		number = 1 ifTrue: [ frames headerTableSizeSetting: value ].
+		number = 4 ifTrue: [ self peerInitialWindowSize: value ].
+		number = 5 ifTrue: [ self peerMaxFrameSize: value ] ]
 ]
 
 { #category : 'private' }

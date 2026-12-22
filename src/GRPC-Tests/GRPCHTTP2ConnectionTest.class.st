@@ -15,18 +15,25 @@ Class {
 { #category : 'helpers' }
 GRPCHTTP2ConnectionTest >> answerGzipOf: aByteArray [
 
+	self answerGzipOf: aByteArray times: 1
+]
+
+{ #category : 'helpers' }
+GRPCHTTP2ConnectionTest >> answerGzipOf: aByteArray times: anInteger [
+
+	| frame |
+	frame := GRPCMessageFramer
+		         frameMessage: (ByteArray streamContents: [ :stream |
+			          (GZipWriteStream on: stream)
+				          nextPutAll: aByteArray;
+				          close ])
+		         compressed: true.
 	server
 		responseHeaders: {
 			(':status' -> '200').
 			('content-type' -> 'application/grpc+proto').
 			('grpc-encoding' -> 'gzip') };
-		answer: [ :message |
-			GRPCMessageFramer
-				frameMessage: (ByteArray streamContents: [ :stream |
-					 (GZipWriteStream on: stream)
-						 nextPutAll: aByteArray;
-						 close ])
-				compressed: true ]
+		answer: [ :message | ByteArray streamContents: [ :stream | anInteger timesRepeat: [ stream nextPutAll: frame ] ] ]
 ]
 
 { #category : 'helpers' }
@@ -164,6 +171,15 @@ GRPCHTTP2ConnectionTest >> testCreditThatOverflowsAWindowIsAnError [
 ]
 
 { #category : 'tests - errors' }
+GRPCHTTP2ConnectionTest >> testDamagedMessageKeepsTheConnection [
+	"The envelope promises nine bytes, and the stream ends after one. Nothing is wrong with the frames of HTTP/2."
+
+	server answer: [ :message | #[ 0 0 0 0 9 1 ] ].
+	self assertCallFailsWith: GRPCProtocolError saying: { 'Truncated gRPC message' }.
+	self assert: connection isUsable
+]
+
+{ #category : 'tests - errors' }
 GRPCHTTP2ConnectionTest >> testEarlyResponseStopsTheRequestAndKeepsTheConnection [
 	"A server that refuses a call often answers before it has read the request."
 
@@ -209,6 +225,14 @@ GRPCHTTP2ConnectionTest >> testGoAwayWithAnErrorSaysWhy [
 	self assertCallFailsWith: GRPCTransportError saying: { 'GOAWAY'. 'ENHANCE_YOUR_CALM (11)'. 'too_many_pings' }.
 	self assert: server isClosed.
 	self deny: connection isUsable
+]
+
+{ #category : 'tests - flow control' }
+GRPCHTTP2ConnectionTest >> testGoesOnSendingAfterAFrameThatHasNoUse [
+	"PRIORITY, then a frame of a type that nobody knows. The server waits for the rest of the request, and sends nothing more."
+
+	server onData: [ :peer | peer sendBytes: #[ 0 0 5 2 0 0 0 0 1 0 0 0 0 1 ] , #[ 0 0 0 250 0 0 0 0 0 ] ].
+	self assertEchoes: (self bytes: 40000)
 ]
 
 { #category : 'tests - errors' }
@@ -309,6 +333,30 @@ GRPCHTTP2ConnectionTest >> testRefusesALargestFrameOutOfBounds [
 	server setting: 5 to: 100.
 	self assertCallFailsWith: GRPCProtocolError saying: { 'largest frame size'. '100' }.
 	self assert: server isClosed
+]
+
+{ #category : 'tests - errors' }
+GRPCHTTP2ConnectionTest >> testRefusesASuccessWithoutAMessage [
+
+	server answer: [ :message | #[  ] ].
+	self assertCallFailsWith: GRPCProtocolError saying: { 'no message' }.
+	self assert: connection isUsable
+]
+
+{ #category : 'tests - compression' }
+GRPCHTTP2ConnectionTest >> testRefusesSeveralMessagesBeforeItReadsThem [
+	"Each one keeps to the limit, but not all of them together."
+
+	| request |
+	self answerGzipOf: (ByteArray new: 800) times: 3.
+	request := GRPCRequest service: 'test.Service' method: 'Call' payload: #[  ].
+	request maxResponseSize: 1024.
+	self
+		should: [ connection executeUnaryRequest: request defaultMetadata: GRPCMetadata new userAgent: nil ]
+		raise: GRPCProtocolError
+		whoseDescriptionIncludes: '3 messages'
+		description: 'A unary call has one response'.
+	self assert: connection isUsable
 ]
 
 { #category : 'tests - errors' }

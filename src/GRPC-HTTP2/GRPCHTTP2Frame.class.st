@@ -20,9 +20,8 @@ Class {
 
 { #category : 'accessing' }
 GRPCHTTP2Frame class >> classForType: anInteger [
-	"Answers nil for a type that this library does not read."
 
-	^ self subclasses detect: [ :each | each type = anInteger ] ifNone: [ nil ]
+	^ self subclasses detect: [ :each | each type = anInteger ] ifNone: [ GRPCHTTP2SkippedFrame ]
 ]
 
 { #category : 'reading' }

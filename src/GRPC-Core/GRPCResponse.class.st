@@ -22,6 +22,16 @@ Class {
 	#package : 'GRPC-Core'
 }
 
+{ #category : 'validating' }
+GRPCResponse >> checkIsUnary [
+	"A unary call has one message. Only a call that failed may have none."
+
+	messageFrames size > 1 ifTrue: [
+		GRPCProtocolError signal: ('The server sent {1} messages, and a unary call has one' format: { messageFrames size }) ].
+	(messageFrames isEmpty and: [ self status isOk ]) ifTrue: [
+		GRPCProtocolError signal: 'The server sent the status OK and no message' ]
+]
+
 { #category : 'accessing' }
 GRPCResponse >> contentType [
 

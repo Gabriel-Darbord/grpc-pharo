@@ -59,12 +59,20 @@ GRPCHTTP2TransportTest >> responseHeaders [
 
 { #category : 'helpers' }
 GRPCHTTP2TransportTest >> serve: frames [
-	"The server sends the frames after its SETTINGS."
+
+	self serve: frames settings: #[ 0 5 0 0 128 0 ]
+]
+
+{ #category : 'helpers' }
+GRPCHTTP2TransportTest >> serve: frames settings: aByteArray [
+	"The server starts with SETTINGS that have these bytes, and sends the frames after them."
 
 	| writer |
 	writer := GRPCHTTP2FrameWriter new.
 	stream := GRPCHTTP2MockStream readingBytes: (ByteArray streamContents: [ :output |
-		           writer writeFrame: (GRPCHTTP2SettingsFrame settings: (GRPCHTTP2Settings withAssociation: 5 -> 32768)) on: output.
+		           output
+			           nextPutAll: (GRPCHTTP2FrameHeader type: GRPCHTTP2SettingsFrame type streamId: 0 length: aByteArray size) asByteArray;
+			           nextPutAll: aByteArray.
 		           frames do: [ :each | writer writeFrame: each on: output ] ])
 ]
 
@@ -132,6 +140,54 @@ GRPCHTTP2TransportTest >> testExecutesUnaryRequestAndParsesResponse [
 	self assert: (response initialMetadata allValuesAt: 'x-test-header') equals: #( 'seen' ).
 	self assert: (response trailingMetadata allValuesAt: 'x-trailer') equals: #( 'done' ).
 	self assert: stream isClosed
+]
+
+{ #category : 'tests' }
+GRPCHTTP2TransportTest >> testFollowsEachValueOfASettingThatComesTwice [
+	"A table of headers of 0 bytes, then of 4096 again. The server has dropped its entries, and the client says both sizes at the start of its headers."
+
+	self
+		serve: {
+			self responseHeaders.
+			(self message: #[ 1 ]).
+			self trailers }
+		settings: #[ 0 1 0 0 0 0 0 1 0 0 16 0 ].
+	self assert: (channel executeUnaryRequest: (self request: #[  ])) payload equals: #[ 1 ].
+	self
+		assert: (stream writtenBytes indexOfSubCollection: #[ 0 0 0 1 16r20 16r3F 16rE1 16r1F ] startingAt: 1) > 0
+		description: 'The header block starts with the sizes 0 and 4096'
+]
+
+{ #category : 'tests' }
+GRPCHTTP2TransportTest >> testReadsTheResponseThatFollowsAnInterimOne [
+
+	| response |
+	response := self execute: (self request: #[  ]) against: {
+		            (self headers: { (':status' -> '103') } endStream: false).
+		            self responseHeaders.
+		            (self message: #[ 1 ]).
+		            self trailers }.
+	self assert: response httpStatus equals: 200.
+	self assert: response contentType equals: 'application/grpc+proto'.
+	self assert: response payload equals: #[ 1 ]
+]
+
+{ #category : 'tests' }
+GRPCHTTP2TransportTest >> testRefusesAResponseThatIsOutOfOrder [
+	"Trailers that do not end the stream, headers without a status, a response that ends with an interim status, and DATA first"
+
+	{
+		{
+			self responseHeaders.
+			(self headers: { ('grpc-status' -> '0') } endStream: false).
+			(GRPCHTTP2DataFrame streamId: 1 payload: (GRPCMessageFramer frameMessage: #[ 77 ] compressed: false) endStream: true) }.
+		{ self trailers }.
+		{ (self headers: { (':status' -> '103') } endStream: true) }.
+		{
+			(self message: #[ 1 ]).
+			self trailers } } do: [ :frames |
+		self should: [ self execute: (self request: #[  ]) against: frames ] raise: GRPCProtocolError.
+		self assert: stream isClosed ]
 ]
 
 { #category : 'tests' }

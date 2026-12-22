@@ -27,6 +27,7 @@ connection := transport connectTo: (GRPCEndpoint fromString: 'http://127.0.0.1:4
 |---|---|
 | a response, with any status | usable |
 | a reset of the call by the server | usable |
+| an error about the message of a response that arrived whole: it is damaged, it grows too large when it is decompressed, or there is not exactly one | usable |
 | a GOAWAY | closed by an error, or not usable once the call has its response |
 | any other error, or a deadline | closed |
 

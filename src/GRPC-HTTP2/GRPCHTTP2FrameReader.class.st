@@ -133,17 +133,6 @@ GRPCHTTP2FrameReader >> readDataFrame: aGRPCHTTP2FrameHeader from: aReadStream [
 		  yourself
 ]
 
-{ #category : 'private' }
-GRPCHTTP2FrameReader >> readFrame: aGRPCHTTP2FrameHeader from: aReadStream [
-	"Answers nil for a frame that is skipped."
-
-	^ (GRPCHTTP2Frame classForType: aGRPCHTTP2FrameHeader type)
-		  ifNil: [
-			  self skipFrame: aGRPCHTTP2FrameHeader from: aReadStream.
-			  nil ]
-		  ifNotNil: [ :frameClass | frameClass read: aGRPCHTTP2FrameHeader from: aReadStream using: self ]
-]
-
 { #category : 'reading - frames' }
 GRPCHTTP2FrameReader >> readGoAwayFrame: aGRPCHTTP2FrameHeader from: aReadStream [
 
@@ -177,16 +166,13 @@ GRPCHTTP2FrameReader >> readHeadersFrame: aGRPCHTTP2FrameHeader from: aReadStrea
 
 { #category : 'reading' }
 GRPCHTTP2FrameReader >> readNextFrameFrom: aReadStream [
-	"Answers nil when the stream has ended."
+	"Answers nil when the stream has ended. Reads one frame and no more, also when it has no use: to wait for the next one is for the caller to decide."
 
-	| firstByte frame header |
-	[
-		firstByte := aReadStream next: 1.
-		firstByte isEmpty ifTrue: [ ^ nil ].
-		header := self headerIn: firstByte , (self readBytes: GRPCHTTP2FrameHeader byteCount - 1 from: aReadStream).
-		frame := self readFrame: header from: aReadStream.
-		frame isNil ] whileTrue.
-	^ frame
+	| firstByte header |
+	firstByte := aReadStream next: 1.
+	firstByte isEmpty ifTrue: [ ^ nil ].
+	header := self headerIn: firstByte , (self readBytes: GRPCHTTP2FrameHeader byteCount - 1 from: aReadStream).
+	^ (GRPCHTTP2Frame classForType: header type) read: header from: aReadStream using: self
 ]
 
 { #category : 'private' }
@@ -235,17 +221,27 @@ GRPCHTTP2FrameReader >> readRstStreamFrame: aGRPCHTTP2FrameHeader from: aReadStr
 { #category : 'reading - frames' }
 GRPCHTTP2FrameReader >> readSettingsFrame: aGRPCHTTP2FrameHeader from: aReadStream [
 
-	| payload settings |
+	| associations payload |
 	self checkIsForConnection: aGRPCHTTP2FrameHeader named: 'SETTINGS'.
 	aGRPCHTTP2FrameHeader isAcknowledgment ifTrue: [
 		aGRPCHTTP2FrameHeader length = 0 ifFalse: [ GRPCProtocolError signal: 'SETTINGS ack frames must be empty' ].
 		^ GRPCHTTP2SettingsFrame acknowledgment ].
 	aGRPCHTTP2FrameHeader length \\ 6 = 0 ifFalse: [ GRPCProtocolError signal: 'SETTINGS payload length must be a multiple of 6' ].
 	payload := self readPayloadOf: aGRPCHTTP2FrameHeader from: aReadStream.
-	settings := GRPCHTTP2Settings new.
-	(1 to: payload size by: 6) do: [ :index |
-		settings at: (payload unsignedShortAt: index bigEndian: true) put: (payload unsignedLongAt: index + 2 bigEndian: true) ].
-	^ GRPCHTTP2SettingsFrame settings: settings
+	associations := (1 to: payload size by: 6) collect: [ :index |
+		                (payload unsignedShortAt: index bigEndian: true) -> (payload unsignedLongAt: index + 2 bigEndian: true) ].
+	^ GRPCHTTP2SettingsFrame settings: (GRPCHTTP2Settings withAssociations: associations)
+]
+
+{ #category : 'reading - frames' }
+GRPCHTTP2FrameReader >> readSkippedFrame: aGRPCHTTP2FrameHeader from: aReadStream [
+	"PRIORITY has no use here, and a type nobody knows is no error. PUSH_PROMISE has the number 5."
+
+	aGRPCHTTP2FrameHeader type = 5 ifTrue: [ GRPCProtocolError signal: 'The server sent PUSH_PROMISE, which this client disabled' ].
+	aGRPCHTTP2FrameHeader type = GRPCHTTP2HeadersFrame continuationType ifTrue: [
+		GRPCProtocolError signal: 'CONTINUATION frame without a HEADERS block' ].
+	self readPayloadOf: aGRPCHTTP2FrameHeader from: aReadStream.
+	^ GRPCHTTP2SkippedFrame streamId: aGRPCHTTP2FrameHeader streamId
 ]
 
 { #category : 'reading - frames' }
@@ -269,16 +265,6 @@ GRPCHTTP2FrameReader >> signalCutFrame [
 GRPCHTTP2FrameReader >> signalInvalidPadding [
 
 	GRPCProtocolError signal: 'The server sent a frame with more padding than its length'
-]
-
-{ #category : 'private' }
-GRPCHTTP2FrameReader >> skipFrame: aGRPCHTTP2FrameHeader from: aReadStream [
-	"PRIORITY has no use here, and a type nobody knows is no error. PUSH_PROMISE has the number 5."
-
-	aGRPCHTTP2FrameHeader type = 5 ifTrue: [ GRPCProtocolError signal: 'The server sent PUSH_PROMISE, which this client disabled' ].
-	aGRPCHTTP2FrameHeader type = GRPCHTTP2HeadersFrame continuationType ifTrue: [
-		GRPCProtocolError signal: 'CONTINUATION frame without a HEADERS block' ].
-	self readPayloadOf: aGRPCHTTP2FrameHeader from: aReadStream
 ]
 
 { #category : 'private' }

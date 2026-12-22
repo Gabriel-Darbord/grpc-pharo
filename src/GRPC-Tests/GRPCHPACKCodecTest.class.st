@@ -139,6 +139,17 @@ GRPCHPACKCodecTest >> testHuffmanRefusesWrongPadding [
 ]
 
 { #category : 'tests' }
+GRPCHPACKCodecTest >> testLoadingTheClassForgetsTheCodecOfAnOlderVersion [
+	"Pharo sends initialize to the class when it loads this version over v0.1.0, whose codec has no tree."
+
+	| codec |
+	codec := GRPCHPACKHuffmanCodec default.
+	self assert: GRPCHPACKHuffmanCodec default identicalTo: codec.
+	GRPCHPACKHuffmanCodec initialize.
+	self deny: GRPCHPACKHuffmanCodec default identicalTo: codec
+]
+
+{ #category : 'tests' }
 GRPCHPACKCodecTest >> testTableSizeMayChangeOnlyAtTheStartOfABlock [
 
 	self assert: (GRPCHPACKDecoder new decodeHeaderBlock: #[ 16r20 16r88 ]) equals: { (':status' -> '200') }.

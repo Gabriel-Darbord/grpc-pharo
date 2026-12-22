@@ -30,6 +30,8 @@ These can need a change in a program:
 - A stream of a `streamFactory:` has to understand `isDataAvailable`, and `socket`,
   which can answer `nil`. The streams of Zodiac do.
 - `acceptedMessageEncodings:` refuses an encoding that the library cannot read.
+- A response with the status OK has exactly one message. Several messages, or none,
+  signal `GRPCProtocolError`. Before, the first message was answered, or `nil`.
 - `GRPCHTTP2ResponseAccumulator>>consume:` is gone. So are the messages of
   `GRPCHTTP2FrameWriter` and `GRPCMessageFramer` that wrote a frame header or a
   number: `GRPCHTTP2FrameHeader` now holds the header of a frame.
@@ -49,6 +51,11 @@ These can need a change in a program:
   kept as it is. Before, it made the whole call fail.
 - Frames with padding or priority are read, and frames of an unknown type are
   skipped, as HTTP/2 asks.
+- A response that breaks the order of HTTP/2 is refused: trailers that do not end
+  it, or headers without a status. A status from 100 to 199 is skipped, and the
+  response after it is read.
+- A setting that the server gives twice in one frame takes effect twice.
+- An empty value of binary metadata is kept. Before, it was lost when it was read.
 - HPACK: wrong padding of Huffman codes and a change of the table size inside a
   block are refused, sizes are counted in bytes, the server learns when the table
   of the client changes, and the table size a server sets no longer changes how

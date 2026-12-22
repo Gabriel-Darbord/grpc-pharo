@@ -128,8 +128,9 @@ GRPCMetadata >> size [
 
 { #category : 'private' }
 GRPCMetadata >> splitBinaryHeaderValue: aValue [
+	"Several values can come in one header, with commas between them. Any of them can be empty."
 
-	^ (aValue asString findTokens: ',') collect: [ :each | each trimBoth ]
+	^ (aValue asString splitOn: ',') collect: [ :each | each trimBoth ]
 ]
 
 { #category : 'private' }

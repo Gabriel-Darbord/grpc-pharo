@@ -21,35 +21,29 @@ Class {
 	#package : 'GRPC-HTTP2'
 }
 
-{ #category : 'private' }
-GRPCHTTP2ResponseAccumulator >> completeResponse [
-
-	payload contents ifNotEmpty: [ :bytes | response messageFrames: (GRPCMessageFramer readFramesFromBytes: bytes) ].
-	complete := true
-]
-
 { #category : 'accumulating' }
 GRPCHTTP2ResponseAccumulator >> consumeDataFrame: aGRPCHTTP2DataFrame [
 
 	response httpStatus ifNil: [ GRPCProtocolError signal: 'The server sent DATA before the headers of its response' ].
 	payload nextPutAll: aGRPCHTTP2DataFrame payload.
-	aGRPCHTTP2DataFrame endStream ifTrue: [ self completeResponse ]
+	complete := aGRPCHTTP2DataFrame endStream
 ]
 
 { #category : 'accumulating' }
 GRPCHTTP2ResponseAccumulator >> consumeHeadersFrame: aGRPCHTTP2HeadersFrame [
-	"The headers that start a response have a status, and trailers have none. Headers with a 'grpc-status' that end the stream are both."
+	"The first ones start the response, and the next ones are its trailers."
 
-	| metadata status |
-	metadata := self metadataFromHeaders: aGRPCHTTP2HeadersFrame headers.
-	status := self statusIn: aGRPCHTTP2HeadersFrame headers.
-	(response httpStatus isNil and: [ status isNotNil ])
-		ifTrue: [
-			self startResponseWithStatus: status metadata: metadata.
-			(aGRPCHTTP2HeadersFrame endStream and: [ (metadata allValuesAt: 'grpc-status') isNotEmpty ]) ifTrue: [
-				response trailingMetadata: metadata ] ]
-		ifFalse: [ response trailingMetadata: metadata ].
-	aGRPCHTTP2HeadersFrame endStream ifTrue: [ self completeResponse ]
+	response httpStatus
+		ifNil: [ self startResponse: aGRPCHTTP2HeadersFrame ]
+		ifNotNil: [ self endResponse: aGRPCHTTP2HeadersFrame ]
+]
+
+{ #category : 'private' }
+GRPCHTTP2ResponseAccumulator >> endResponse: aGRPCHTTP2HeadersFrame [
+
+	aGRPCHTTP2HeadersFrame endStream ifFalse: [ GRPCProtocolError signal: 'The server sent trailers that do not end its response' ].
+	response trailingMetadata: (self metadataFromHeaders: aGRPCHTTP2HeadersFrame headers).
+	complete := true
 ]
 
 { #category : 'initialization' }
@@ -75,8 +69,29 @@ GRPCHTTP2ResponseAccumulator >> metadataFromHeaders: headers [
 
 { #category : 'accessing' }
 GRPCHTTP2ResponseAccumulator >> response [
+	"Ask me once I am complete."
 
 	^ response
+		  messageFrames: (GRPCMessageFramer readFramesFromBytes: payload contents);
+		  yourself
+]
+
+{ #category : 'private' }
+GRPCHTTP2ResponseAccumulator >> startResponse: aGRPCHTTP2HeadersFrame [
+	"A status from 100 to 199 only says that the response is still to come (RFC 9113, 8.1). Headers that also end the stream are the trailers too, when they have a 'grpc-status'."
+
+	| metadata status |
+	status := self statusIn: aGRPCHTTP2HeadersFrame headers.
+	status ifNil: [ GRPCProtocolError signal: 'The server sent a response without an HTTP status' ].
+	(status between: 100 and: 199) ifTrue: [
+		aGRPCHTTP2HeadersFrame endStream ifTrue: [
+			GRPCProtocolError signal: ('The server ended its response with the HTTP status {1}' format: { status }) ].
+		^ self ].
+	metadata := self metadataFromHeaders: aGRPCHTTP2HeadersFrame headers.
+	self startResponseWithStatus: status metadata: metadata.
+	aGRPCHTTP2HeadersFrame endStream ifFalse: [ ^ self ].
+	(metadata allValuesAt: 'grpc-status') ifNotEmpty: [ response trailingMetadata: metadata ].
+	complete := true
 ]
 
 { #category : 'private' }

@@ -50,6 +50,22 @@ GRPCHTTP2FrameCodecTest >> testCountsTheBytesOfAllDataFramesForTheLimit [
 ]
 
 { #category : 'tests' }
+GRPCHTTP2FrameCodecTest >> testKeepsEachValueOfASetting [
+
+	| settings values |
+	settings := (self read: #[ 0 0 18 4 0 0 0 0 0 0 1 0 0 0 0 0 4 0 0 0 9 0 1 0 0 16 0 ]) settings.
+	values := OrderedCollection new.
+	settings entriesDo: [ :number :value | values add: number -> value ].
+	self assert: values asArray equals: {
+		(1 -> 0).
+		(4 -> 9).
+		(1 -> 4096) }.
+	self assert: settings headerTableSize equals: 4096.
+	settings at: 1 put: 5.
+	self assert: settings size equals: 2
+]
+
+{ #category : 'tests' }
 GRPCHTTP2FrameCodecTest >> testReadsPaddedData [
 	"Two bytes of padding, and the byte that says so, count for flow control but are no content."
 
@@ -171,15 +187,15 @@ GRPCHTTP2FrameCodecTest >> testSaysWhenTheConnectionEndsInsideOfAFrame [
 
 { #category : 'tests' }
 GRPCHTTP2FrameCodecTest >> testSkipsFramesOfAnUnknownType [
+	"PRIORITY, then a type nobody knows. Each one is read alone, with the whole of its payload."
 
-	| frame ping priority unknown |
-	priority := #[ 0 0 5 2 0 0 0 0 1 0 0 0 0 1 ].
-	unknown := #[ 0 0 2 16rEE 0 0 0 0 0 7 7 ].
+	| ping reader stream |
 	ping := #[ 0 0 8 6 0 0 0 0 0 0 0 0 1 0 0 0 2 ].
-	frame := self read: priority , unknown , ping.
-	self assert: frame class equals: GRPCHTTP2PingFrame.
-	self assert: frame payload1 equals: 1.
-	self assert: frame payload2 equals: 2
+	stream := (#[ 0 0 5 2 0 0 0 0 1 0 0 0 0 1 ] , #[ 0 0 2 16rEE 0 0 0 0 0 7 7 ] , ping) readStream.
+	reader := GRPCHTTP2FrameReader new.
+	self assert: (reader readNextFrameFrom: stream) class equals: GRPCHTTP2SkippedFrame.
+	self assert: (reader readNextFrameFrom: stream) class equals: GRPCHTTP2SkippedFrame.
+	self assert: stream upToEnd equals: ping
 ]
 
 { #category : 'tests' }

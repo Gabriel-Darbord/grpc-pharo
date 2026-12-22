@@ -60,6 +60,13 @@ GRPCHPACKHuffmanCodec class >> default [
 	^ Default ifNil: [ Default := self new ]
 ]
 
+{ #category : 'class initialization' }
+GRPCHPACKHuffmanCodec class >> initialize [
+	"Pharo sends this when it loads me. A codec that v0.1.0 left in the image has no tree to decode with."
+
+	Default := nil
+]
+
 { #category : 'private' }
 GRPCHPACKHuffmanCodec >> addCodeFor: symbolIndex code: codeInteger bitLength: bitLength [
 
