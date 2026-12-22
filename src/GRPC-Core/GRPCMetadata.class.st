@@ -143,10 +143,10 @@ GRPCMetadata >> validateAsciiHeaderValue: aString [
 { #category : 'private' }
 GRPCMetadata >> validateOutgoingKey: aString [
 
+	| isAllowed |
 	aString isEmpty ifTrue: [ GRPCProtocolError signal: 'gRPC metadata keys must not be empty' ].
-	(aString allSatisfy: [ :eachCharacter |
-		 (eachCharacter between: $a and: $z) or: [ (eachCharacter between: $0 and: $9) or: [ '_-.' includes: eachCharacter ] ] ])
-		ifFalse: [
+	isAllowed := aString allSatisfy: [ :each | (each between: $a and: $z) or: [ (each between: $0 and: $9) or: [ '_-.' includes: each ] ] ].
+	isAllowed ifFalse: [
 		GRPCProtocolError signal: 'gRPC metadata keys must contain only lowercase ASCII letters, digits, underscore, dash, or dot' ]
 ]
 

@@ -92,6 +92,16 @@ GRPCHTTP2FrameCodecTest >> testRefusesFramesAServerMayNotSend [
 ]
 
 { #category : 'tests' }
+GRPCHTTP2FrameCodecTest >> testRefusesTheContinuationOfAnotherStream [
+	"A HEADERS frame of stream 1 that has not ended, then a CONTINUATION that ends the headers"
+
+	| headers |
+	headers := #[ 0 0 1 1 0 0 0 0 1 16r88 ].
+	self assert: (self read: headers , #[ 0 0 0 9 4 0 0 0 1 ]) headers equals: { (':status' -> '200') }.
+	self should: [ self read: headers , #[ 0 0 0 9 4 0 0 0 3 ] ] raise: GRPCProtocolError
+]
+
+{ #category : 'tests' }
 GRPCHTTP2FrameCodecTest >> testRejectsOversizedDataBeforeReadingPayload [
 
 	| reader stream |

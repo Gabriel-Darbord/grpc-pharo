@@ -25,6 +25,17 @@ GRPCHPACKCodecTest >> testCountsBytesForTheSizeOfTheTable [
 ]
 
 { #category : 'tests' }
+GRPCHPACKCodecTest >> testDecoderDropsTheFieldsThatTheEncoderHasNoRoomFor [
+
+	| decoder |
+	decoder := GRPCHPACKDecoder new.
+	decoder decodeHeaderBlock: #[ 16r40 1 97 1 98 ].
+	self assert: (decoder decodeHeaderBlock: #[ 16rBE ]) equals: { ('a' -> 'b') }.
+	self assertEmpty: (decoder decodeHeaderBlock: #[ 16r20 ]).
+	self should: [ decoder decodeHeaderBlock: #[ 16rBE ] ] raise: GRPCProtocolError
+]
+
+{ #category : 'tests' }
 GRPCHPACKCodecTest >> testDecoderKeepsTheSizeOfItsTableUntilTheEncoderChangesIt [
 
 	| decoder |

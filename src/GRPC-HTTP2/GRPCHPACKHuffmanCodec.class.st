@@ -89,8 +89,8 @@ GRPCHPACKHuffmanCodec >> buildTree [
 
 	root := GRPCHPACKHuffmanNode new.
 	root makeInternal.
-	1 to: self class codes size do: [ :index |
-	self addCodeFor: index - 1 code: (self class codes at: index) bitLength: (self class codeLengths at: index) ]
+	self class codes withIndexDo: [ :code :index |
+		self addCodeFor: index - 1 code: code bitLength: (self class codeLengths at: index) ]
 ]
 
 { #category : 'decoding' }

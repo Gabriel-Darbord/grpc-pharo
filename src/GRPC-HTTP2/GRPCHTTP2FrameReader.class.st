@@ -243,8 +243,8 @@ GRPCHTTP2FrameReader >> readSettingsFrame: aGRPCHTTP2FrameHeader from: aReadStre
 	aGRPCHTTP2FrameHeader length \\ 6 = 0 ifFalse: [ GRPCProtocolError signal: 'SETTINGS payload length must be a multiple of 6' ].
 	payload := self readPayloadOf: aGRPCHTTP2FrameHeader from: aReadStream.
 	settings := GRPCHTTP2Settings new.
-	1 to: payload size by: 6 do: [ :index |
-	settings at: (payload unsignedShortAt: index bigEndian: true) put: (payload unsignedLongAt: index + 2 bigEndian: true) ].
+	(1 to: payload size by: 6) do: [ :index |
+		settings at: (payload unsignedShortAt: index bigEndian: true) put: (payload unsignedLongAt: index + 2 bigEndian: true) ].
 	^ GRPCHTTP2SettingsFrame settings: settings
 ]
 
