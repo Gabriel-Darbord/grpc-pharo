@@ -19,25 +19,62 @@ Class {
 	#package : 'GRPC-Interop'
 }
 
+{ #category : 'accessing' }
+GRPCInteropWire class >> initialWindowSize [
+	"What HTTP/2 grants each side, on the connection and on each stream, until it says otherwise (RFC 9113, 6.9.2)"
+
+	^ 65535
+]
+
 { #category : 'instance creation' }
 GRPCInteropWire class >> on: aSocketStream [
 
 	^ self new setSocketStream: aSocketStream
 ]
 
-{ #category : 'testing' }
-GRPCInteropWire >> atEnd [
+{ #category : 'evidence' }
+GRPCInteropWire >> bytesBeyondWindow [
+	"The most DATA bytes the client had written beyond what the server had allowed by then, going by the frames the client had read. The window of the connection and those of its streams are followed separately, and the narrower one counts."
 
-	^ socketStream atEnd
+	| connectionWindow streamWindows initialWindow beyond |
+	connectionWindow := initialWindow := self class initialWindowSize.
+	streamWindows := Dictionary new.
+	beyond := 0.
+	self frames do: [ :each |
+		| id |
+		id := each streamId.
+		(each isSent and: [ each isData ]) ifTrue: [
+			connectionWindow := connectionWindow - each size.
+			streamWindows at: id put: (streamWindows at: id ifAbsent: [ initialWindow ]) - each size.
+			beyond := beyond max: (connectionWindow min: (streamWindows at: id)) negated ].
+		(each isSent not and: [ each isWindowUpdate ]) ifTrue: [
+			id = 0
+				ifTrue: [ connectionWindow := connectionWindow + each increment ]
+				ifFalse: [ streamWindows at: id put: (streamWindows at: id ifAbsent: [ initialWindow ]) + each increment ] ].
+		(each isSent not and: [ each isSettings ]) ifTrue: [
+			each initialWindowSizeIfPresent: [ :size |
+				streamWindows keysDo: [ :key | streamWindows at: key put: (streamWindows at: key) + size - initialWindow ].
+				initialWindow := size ] ] ].
+	^ beyond
 ]
 
-{ #category : 'initialization' }
+{ #category : 'stream' }
 GRPCInteropWire >> close [
 
 	socketStream close
 ]
 
-{ #category : 'accessing' }
+{ #category : 'evidence' }
+GRPCInteropWire >> dataBytesSent: aBoolean [
+	"How many bytes of DATA the client wrote, or read"
+
+	^ self frames inject: 0 into: [ :sum :each |
+		  (each isData and: [ each isSent = aBoolean ])
+			  ifTrue: [ sum + each size ]
+			  ifFalse: [ sum ] ]
+]
+
+{ #category : 'stream' }
 GRPCInteropWire >> flush [
 
 	heldBytes ifNotNil: [
@@ -46,7 +83,7 @@ GRPCInteropWire >> flush [
 	socketStream flush
 ]
 
-{ #category : 'accessing' }
+{ #category : 'evidence' }
 GRPCInteropWire >> frames [
 	"The complete frames, each at the place of its last byte"
 
@@ -74,36 +111,45 @@ GRPCInteropWire >> initialize [
 	chunks := OrderedCollection new
 ]
 
-{ #category : 'accessing' }
-GRPCInteropWire >> next [
+{ #category : 'stream' }
+GRPCInteropWire >> isDataAvailable [
 
-	| byte |
-	byte := socketStream next.
-	byte ifNotNil: [ chunks add: false -> (ByteArray with: byte) ].
-	^ byte
+	^ socketStream isDataAvailable
 ]
 
-{ #category : 'accessing' }
+{ #category : 'stream' }
 GRPCInteropWire >> next: anInteger [
 
 	| bytes |
 	bytes := socketStream next: anInteger.
-	chunks add: false -> bytes.
+	self noteReceived: bytes.
 	^ bytes
 ]
 
-{ #category : 'accessing' }
+{ #category : 'stream' }
 GRPCInteropWire >> nextPut: aByte [
 
-	chunks add: true -> (ByteArray with: aByte).
+	self noteSent: (ByteArray with: aByte).
 	(heldBytes ifNil: [ socketStream ]) nextPut: aByte
 ]
 
-{ #category : 'accessing' }
+{ #category : 'stream' }
 GRPCInteropWire >> nextPutAll: aByteArray [
 
-	chunks add: true -> aByteArray.
+	self noteSent: aByteArray.
 	(heldBytes ifNil: [ socketStream ]) nextPutAll: aByteArray
+]
+
+{ #category : 'recording' }
+GRPCInteropWire >> noteReceived: aByteArray [
+
+	chunks add: false -> aByteArray
+]
+
+{ #category : 'recording' }
+GRPCInteropWire >> noteSent: aByteArray [
+
+	chunks add: true -> aByteArray
 ]
 
 { #category : 'initialization' }
@@ -112,10 +158,10 @@ GRPCInteropWire >> setSocketStream: aSocketStream [
 	socketStream := aSocketStream
 ]
 
-{ #category : 'accessing' }
-GRPCInteropWire >> skip: anInteger [
+{ #category : 'stream' }
+GRPCInteropWire >> socket [
 
-	self next: anInteger
+	^ socketStream socket
 ]
 
 { #category : 'private' }
@@ -141,7 +187,7 @@ GRPCInteropWire >> takeFramesFrom: aByteArray sent: aBoolean into: frames [
 	^ aByteArray copyFrom: index to: aByteArray size
 ]
 
-{ #category : 'accessing' }
+{ #category : 'stream' }
 GRPCInteropWire >> timeout: seconds [
 
 	socketStream timeout: seconds

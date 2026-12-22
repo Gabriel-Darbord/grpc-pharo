@@ -1,5 +1,5 @@
 "
-I write what the cases of a runner gave, as Markdown. Two runs of the same code against the same server give the same file: times, ports, and how often each ending of a race came are left out.
+I write what the cases of a runner gave, as Markdown. Two runs of the same code against the same server give the same file: times and ports are left out.
 "
 Class {
 	#name : 'GRPCInteropReport',
@@ -24,21 +24,6 @@ GRPCInteropReport class >> integer: anInteger [
 GRPCInteropReport class >> on: aGRPCInteropRunner [
 
 	^ self new setRunner: aGRPCInteropRunner
-]
-
-{ #category : 'private' }
-GRPCInteropReport >> calls [
-
-	^ runner allCases flatCollect: [ :each | each calls ]
-]
-
-{ #category : 'private' }
-GRPCInteropReport >> causes [
-	"All that was seen, for the causes, the verdicts and the next steps to tell the same story"
-
-	| found |
-	found := (runner allCases flatCollect: [ :each | each causesSeen ]) asSet.
-	^ GRPCInteropCause all select: [ :each | found includes: each ]
 ]
 
 { #category : 'accessing' }
@@ -78,30 +63,17 @@ GRPCInteropReport >> setRunner: aGRPCInteropRunner [
 ]
 
 { #category : 'private' }
-GRPCInteropReport >> someOrNone: aBlock [
+GRPCInteropReport >> verdict: aBoolean [
 
-	^ (self calls anySatisfy: aBlock)
-		  ifTrue: [ 'some' ]
-		  ifFalse: [ 'none' ]
+	^ aBoolean
+		  ifTrue: [ 'pass' ]
+		  ifFalse: [ '**FAIL**' ]
 ]
 
 { #category : 'private' }
 GRPCInteropReport >> verdictOf: aCase [
 
-	^ aCase isPassed
-		  ifTrue: [ 'pass' ]
-		  ifFalse: [ '**FAIL** ' , (', ' join: (aCase causes collect: [ :each | each letter ])) ]
-]
-
-{ #category : 'writing' }
-GRPCInteropReport >> writeCauses [
-
-	| causes |
-	causes := self causes.
-	causes ifEmpty: [ ^ self ].
-	stream << '## Causes'; lf; lf.
-	stream << 'A failure is given its cause by the frames that went by, not by its size.'; lf; lf.
-	causes do: [ :each | each writeOn: stream from: (environment at: 'INTEROP_CHECKOUT') asFileReference ]
+	^ self verdict: aCase isPassed
 ]
 
 { #category : 'writing' }
@@ -125,30 +97,41 @@ GRPCInteropReport >> writeDownloads [
 ]
 
 { #category : 'writing' }
+GRPCInteropReport >> writeHeaderCases [
+
+	| cases |
+	cases := runner headerCases.
+	stream << '## Header blocks'; lf; lf.
+	stream << 'The [HPACK test cases](https://github.com/http2jp/hpack-test-case) at `' << (environment at: 'INTEROP_HPACK_COMMIT')
+	<< '`: the same headers, written by several encoders, and decoded by this library. The library also encodes those of `raw-data`, and decodes the result.'; lf; lf.
+	stream << '| Encoder | Blocks decoded | Result |'; lf.
+	stream << '|---|---:|---|'; lf.
+	cases counts keysAndValuesDo: [ :name :count |
+		self writeRow: {
+				name.
+				(self integer: count).
+				(self verdict: (cases failures noneSatisfy: [ :each | each beginsWith: name , '/' ])) } ].
+	stream lf.
+	cases failures ifEmpty: [ ^ self ].
+	cases failures do: [ :each | stream << '- ' << each; lf ].
+	stream lf
+]
+
+{ #category : 'writing' }
 GRPCInteropReport >> writeIntroduction [
 
 	| cases passed |
 	cases := runner allCases.
 	passed := cases count: [ :each | each isPassed ].
 	stream << '# grpc-pharo against the Go interoperability server'; lf; lf.
-	stream << 'Written by `interop/run.sh`; run it again instead of editing this file.'; lf; lf.
-	stream << '- Library: grpc-pharo at `' << (environment at: 'INTEROP_COMMIT') << '`'; lf.
+	stream << 'Written by `interop/run.sh`. Run it again instead of editing this file.'; lf; lf.
+	stream << '- Library: the directory `src` with the Git tree `' << (environment at: 'INTEROP_TREE') << '`'; lf.
 	stream << '- Server: `google.golang.org/grpc/interop/server` ' << (environment at: 'INTEROP_GRPC_GO') << ', without TLS'; lf.
 	stream << '- Image: ' << (environment at: 'INTEROP_PHARO'); lf.
-	stream << '- Each case: ' << runner callsPerCase printString << ' calls, one after the other, each on a connection of its own, stopped after '
+	stream << '- Each case: ' << runner callsPerCase printString << ' calls, one after the other, each stopped after '
 	<< runner timeLimit seconds printString << ' seconds. A case ends at its first call that hangs.'; lf; lf.
-	stream << '**' << passed printString << ' of ' << cases size printString << ' cases pass.** A case passes when all its calls do.'; lf; lf
-]
-
-{ #category : 'writing' }
-GRPCInteropReport >> writeNext [
-	"One item for each fix worth a card of its own"
-
-	| causes |
-	causes := self causes.
-	stream lf; << '## Next'; lf; lf.
-	causes ifEmpty: [ stream << 'Nothing: every case passes.'; lf ].
-	causes do: [ :each | stream << '- ' << each letter << '. ' << each fix; lf ]
+	stream << '**' << passed printString << ' of ' << cases size printString
+	<< ' cases pass.** A case passes when all its calls give what is expected, and none sends more DATA than the server had allowed by then.'; lf; lf
 ]
 
 { #category : 'writing' }
@@ -160,10 +143,9 @@ GRPCInteropReport >> writeOn: aStream [
 		writeStandardCases;
 		writeUploads;
 		writeDownloads;
-		writeCauses;
-		writeSuspicion;
-		writeUncovered;
-		writeNext
+		writeSharedCases;
+		writeHeaderCases;
+		writeUncovered
 ]
 
 { #category : 'writing' }
@@ -173,11 +155,27 @@ GRPCInteropReport >> writeRow: aCollection [
 ]
 
 { #category : 'writing' }
+GRPCInteropReport >> writeSharedCases [
+
+	stream << '## Calls that share a connection'; lf; lf.
+	stream << 'In the other cases each call has a connection of its own. Here all calls of a case use the same one, so they also share its windows and its header tables.'; lf; lf.
+	stream << '| Case | Expected | Happened | Result |'; lf.
+	stream << '|---|---|---|---|'; lf.
+	runner sharedCases do: [ :each |
+		self writeRow: {
+				each name.
+				each expectedText.
+				(self happenedIn: each).
+				(self verdictOf: each) } ].
+	stream lf
+]
+
+{ #category : 'writing' }
 GRPCInteropReport >> writeStandardCases [
 
 	stream << '## Standard cases'; lf; lf.
-	stream << 'The last column is the Go client of the same version against the same server, run once for each case. In its `custom_metadata` it sends and asks for one byte, with a binary value of its own, instead of the sizes and the value of the description: so it says nothing of the first of the two cases here, and stands beside the second, which copies it. Its `custom_metadata` and `status_code_and_message` also cover the streaming half.'; lf; lf.
-	stream << '`large_unary` and `custom_metadata` send too much to get an answer; the size of their answer is the last line of the downloads. They write past the window, so their error is one of two: see the upload sizes.'; lf; lf.
+	stream << 'The unary ones of the [interoperability test descriptions](https://github.com/grpc/grpc/blob/master/doc/interop-test-descriptions.md).'; lf; lf.
+	stream << 'The last column is the Go client of the same version against the same server, run once for each case. In its `custom_metadata` it sends and asks for one byte, instead of the sizes of the description. The second `custom_metadata` here does the same.'; lf; lf.
 	stream << '| Case | Expected | Happened | Result | Go client |'; lf.
 	stream << '|---|---|---|---|---|'; lf.
 	runner standardCases do: [ :each |
@@ -187,48 +185,6 @@ GRPCInteropReport >> writeStandardCases [
 				(self happenedIn: each).
 				(self verdictOf: each).
 				(self referenceResultOf: each) } ].
-	stream lf
-]
-
-{ #category : 'writing' }
-GRPCInteropReport >> writeSuspicion [
-	"Counted over all calls, passed and failed. A count that differs from run to run is only told apart from none."
-
-	| calls readWhileWriting letters sent |
-	calls := self calls.
-	readWhileWriting := calls sumNumbers: [ :each | each framesReadWhileWritingData ].
-	letters := self causes collect: [ :each | each letter ].
-	sent := calls sumNumbers: [ :each | each windowUpdatesSent ].
-	stream << '## The suspicion'; lf; lf.
-	stream << '| Suspected of `GRPCHTTP2Connection` | Seen in all calls | Verdict |'; lf.
-	stream << '|---|---|---|'; lf.
-	self writeRow: {
-			'It writes before it reads'.
-			('Frames read between the first and the last DATA frame of a request: ' , (self integer: readWhileWriting) , '. Calls that wrote past the window: '
-			 , (self someOrNone: [ :each | each isBeyondWindow ]) , '. Of these, reset by the server for it: '
-			 , (self someOrNone: [ :each | each isBeyondWindow and: [ each endedOnFlowControlReset ] ])).
-			((letters includes: 'B')
-				 ifTrue: [ 'Confirmed: cause B' ]
-				 ifFalse: [ 'It keeps to the window' ]) }.
-	self writeRow: {
-			'It ignores the window updates of the connection'.
-			('Calls that read one for the connection: ' , (self someOrNone: [ :each | (each windowUpdatesReceivedOnStream: false) > 0 ])
-			 , ', and went on: ' , (self someOrNone: [ :each | each response isNotNil and: [ (each windowUpdatesReceivedOnStream: false) > 0 ] ])
-			 , '. Calls that ended on one for their stream: ' , (self someOrNone: [ :each | each endedOnWindowUpdate ])).
-			((letters includes: 'A')
-				 ifTrue: [
-				 'Confirmed, but it is not what stops a call: with one call to a connection they only matter to a client that counts. Those of the call''s stream are the trouble, for they are refused: cause A' ]
-				 ifFalse: [ 'Those of the call''s stream are accepted; for the others, read the code' ]) }.
-	self writeRow: {
-			'It never extends its receive window'.
-			('Window updates sent: ' , (self integer: sent) , '. Calls that hung after 65,535 bytes: '
-			 , (self someOrNone: [ :each | each hung and: [ each dataBytesReceived = GRPCInteropCall initialWindowSize ] ])).
-			((letters includes: 'C')
-				 ifTrue: [ 'Confirmed: cause C' ]
-				 ifFalse: [
-					 sent = 0
-						 ifTrue: [ 'It does not, but no call hung for it' ]
-						 ifFalse: [ 'It does extend it' ] ]) }.
 	stream lf
 ]
 
@@ -243,18 +199,16 @@ GRPCInteropReport >> writeTo: aFileReference [
 GRPCInteropReport >> writeUncovered [
 
 	stream << '## Not covered'; lf; lf.
-	stream << '- The streaming half of `custom_metadata` and `status_code_and_message`: the client is unary only.'; lf.
-	stream << '- The other standard cases: they need streaming, compression, credentials, or a load balancer.'; lf.
-	stream << '- Two calls on one connection: the transport opens one for each call.'; lf.
-	stream << '- TLS.'; lf
+	stream << '- The streaming cases, and the streaming half of `custom_metadata` and `status_code_and_message`: the client is unary only.'; lf.
+	stream << '- `client_compressed_unary` and `server_compressed_unary`: this server does not support compression. The tests of the library cover it.'; lf.
+	stream << '- The cases for credentials and load balancers, and TLS.'; lf
 ]
 
 { #category : 'writing' }
 GRPCInteropReport >> writeUploads [
 
 	stream << '## Upload size'; lf; lf.
-	stream << 'A request with a body of the size given, whose answer is empty. "Past the window" counts the bytes written beyond the 65,535 the server had allowed. "In one write" gives TCP the same bytes in one piece instead of several, which makes the server see all of them sooner.'; lf; lf.
-	stream << 'Past the window a call has two possible endings, by a race in the server (cause B). Only the one that came more often is given, or both when they came as often, for whether the other comes at all is not repeatable; `run.sh` prints the counts. Any other ending is always given.'; lf; lf.
+	stream << 'A request with a body of the size given, whose answer is empty. "Past the window" is the most bytes that were sent beyond what the server had allowed. "In one write" gives TCP the same bytes in fewer pieces.'; lf; lf.
 	stream << '| Enveloped | Message | Body | Past the window | Expected | Happened | Result |'; lf.
 	stream << '|---:|---:|---:|---:|---|---|---|'; lf.
 	runner uploadCases do: [ :each |
@@ -264,7 +218,7 @@ GRPCInteropReport >> writeUploads [
 					  ifFalse: [ '' ])).
 				(self integer: each message size).
 				(self integer: (GRPCInteropMessage bodySizeForEnvelopedSize: each envelopedRequestSize)).
-				(self integer: (each calls max: [ :call | call bytesBeyondWindow ])).
+				(self integer: each bytesBeyondWindow).
 				each expectedText.
 				(self happenedIn: each).
 				(self verdictOf: each) } ].

@@ -1,7 +1,7 @@
 "
 I am one line of the report: a request, what its answer must hold, and how the calls that made it ended.
 
-What the answer must hold is a list of named observations, each with the value expected and a block that reads the value from a GRPCResponse. A call passes when every observation gives the expected value.
+What the answer must hold is a list of named observations, each with the value expected and a block that reads the value from a GRPCResponse. I pass when every observation of every call gives the expected value, and the client never sent more than the server allowed.
 "
 Class {
 	#name : 'GRPCInteropCase',
@@ -16,7 +16,11 @@ Class {
 		'responseBodySize',
 		'calls',
 		'inOneWrite',
-		'referenceName'
+		'referenceName',
+		'onOneConnection',
+		'wire',
+		'hangText',
+		'bytesBeyondWindow'
 	],
 	#category : 'GRPC-Interop',
 	#package : 'GRPC-Interop'
@@ -31,28 +35,22 @@ GRPCInteropCase class >> named: aString [
 ]
 
 { #category : 'evidence' }
+GRPCInteropCase >> bytesBeyondWindow [
+	"The most that any of my calls wrote past the window of the server"
+
+	^ bytesBeyondWindow
+]
+
+{ #category : 'accessing' }
+GRPCInteropCase >> bytesBeyondWindow: anInteger [
+
+	bytesBeyondWindow := anInteger
+]
+
+{ #category : 'evidence' }
 GRPCInteropCase >> calls [
 
 	^ calls
-]
-
-{ #category : 'evidence' }
-GRPCInteropCase >> causes [
-	"One for each reported way the calls failed, in the order of the report. A failure I do not know has the unknown cause: it must be looked at, not guessed."
-
-	| found |
-	found := (self reportedCalls reject: [ :each | self isPassedBy: each ] thenCollect: [ :each | GRPCInteropCause of: each ]) asSet.
-	^ GRPCInteropCause all select: [ :each | found includes: each ]
-]
-
-{ #category : 'evidence' }
-GRPCInteropCase >> causesSeen [
-	"What ended any of my failed calls, however rare, and the faults my calls show without having ended by them"
-
-	| found |
-	found := (self failures collect: [ :each | GRPCInteropCause of: each ]) asSet.
-	^ GRPCInteropCause all select: [ :cause |
-		  (found includes: cause) or: [ calls anySatisfy: [ :each | cause isShownBy: each ] ] ]
 ]
 
 { #category : 'evidence' }
@@ -62,32 +60,20 @@ GRPCInteropCase >> envelopedRequestSize [
 ]
 
 { #category : 'reporting' }
-GRPCInteropCase >> endings [
-	"How often the calls ended in each way. For the console: past the window the counts differ from run to run."
-
-	^ (calls collect: [ :each | self textForCall: each ]) asBag
-]
-
-{ #category : 'reporting' }
 GRPCInteropCase >> expectedText [
 
 	^ self textFor: [ :each | each second ]
 ]
 
-{ #category : 'evidence' }
-GRPCInteropCase >> failures [
-
-	^ calls reject: [ :each | self isPassedBy: each ]
-]
-
 { #category : 'reporting' }
 GRPCInteropCase >> happenedTexts [
-	"The different ways the reported calls ended"
+	"The different ways I failed"
 
-	^ (self reportedCalls collect: [ :each |
-		   (self textForCall: each) , (each isRaced
-			    ifTrue: [ self raceText ]
-			    ifFalse: [ '' ]) ]) asSet asSortedCollection asArray
+	| texts |
+	texts := (calls reject: [ :each | self isPassedBy: each ] thenCollect: [ :each | self textForCall: each ]) asSet.
+	bytesBeyondWindow > 0 ifTrue: [
+		texts add: 'Sends ' , (GRPCInteropReport integer: bytesBeyondWindow) , ' bytes past the window of the server' ].
+	^ texts asSortedCollection asArray
 ]
 
 { #category : 'initialization' }
@@ -100,12 +86,13 @@ GRPCInteropCase >> initialize [
 	metadata := GRPCMetadata new.
 	observations := OrderedCollection new.
 	calls := OrderedCollection new.
-	inOneWrite := false
+	inOneWrite := onOneConnection := false.
+	bytesBeyondWindow := 0
 ]
 
 { #category : 'accessing' }
 GRPCInteropCase >> inOneWrite [
-	"Give the request to TCP in one piece, see GRPCInteropWire>>#holdWrites."
+	"Give the bytes to TCP in one piece, see GRPCInteropWire>>#holdWrites."
 
 	inOneWrite := true
 ]
@@ -119,7 +106,7 @@ GRPCInteropCase >> isInOneWrite [
 { #category : 'testing' }
 GRPCInteropCase >> isPassed [
 
-	^ calls isNotEmpty and: [ self failures isEmpty ]
+	^ calls isNotEmpty and: [ self happenedTexts isEmpty ]
 ]
 
 { #category : 'testing' }
@@ -129,6 +116,15 @@ GRPCInteropCase >> isPassedBy: aCall [
 		  ifNil: [ false ]
 		  ifNotNil: [ :response |
 			  observations allSatisfy: [ :each | each second = (self valueOf: each in: response) ] ]
+]
+
+{ #category : 'private' }
+GRPCInteropCase >> measureWire [
+	"Keeps the number, and forgets the bytes, which can be many."
+
+	wire ifNil: [ ^ self ].
+	bytesBeyondWindow := bytesBeyondWindow max: wire bytesBeyondWindow.
+	wire := nil
 ]
 
 { #category : 'accessing' }
@@ -198,6 +194,27 @@ GRPCInteropCase >> observeStatus: aString [
 ]
 
 { #category : 'accessing' }
+GRPCInteropCase >> onOneConnection [
+	"Make all my calls on one connection, instead of one connection for each."
+
+	onOneConnection := true
+]
+
+{ #category : 'private' }
+GRPCInteropCase >> recordingTransport [
+
+	| transport |
+	transport := GRPCHTTP2Transport new.
+	^ transport
+		  streamFactory: [ :endpoint |
+			  self measureWire.
+			  wire := GRPCInteropWire on: (transport openDefaultStreamTo: endpoint timeoutSeconds: transport defaultSocketTimeoutSeconds).
+			  inOneWrite ifTrue: [ wire holdWrites ].
+			  wire ];
+		  yourself
+]
+
+{ #category : 'accessing' }
 GRPCInteropCase >> referenceName [
 	"The case of the Go client that sends the same request, or nil. My own name unless I am told otherwise."
 
@@ -208,24 +225,6 @@ GRPCInteropCase >> referenceName [
 GRPCInteropCase >> referenceName: aStringOrNil [
 
 	referenceName := aStringOrNil
-]
-
-{ #category : 'private' }
-GRPCInteropCase >> raceText [
-
-	^ self resetsInExcess = 0
-		  ifTrue: [ ', as often as the other ending of the race' ]
-		  ifFalse: [ ', the more frequent ending of the race' ]
-]
-
-{ #category : 'evidence' }
-GRPCInteropCase >> reportedCalls [
-	"All my calls, but where a race in the server gave its two endings, those with the more frequent one only: the other may come or not from one run to the next. When neither is more frequent, both are reported. Any other ending is reported, were it of a single call."
-
-	| excess |
-	excess := self resetsInExcess.
-	excess = 0 ifTrue: [ ^ calls ].
-	^ calls reject: [ :each | each isRaced and: [ each endedOnFlowControlReset ~= (excess > 0) ] ]
 ]
 
 { #category : 'private' }
@@ -243,26 +242,28 @@ GRPCInteropCase >> responseBodySize [
 	^ responseBodySize
 ]
 
-{ #category : 'private' }
-GRPCInteropCase >> resetsInExcess [
-	"How many more calls the race ended by a reset than by a WINDOW_UPDATE"
-
-	| raced resets |
-	raced := calls select: [ :each | each isRaced ].
-	resets := raced count: [ :each | each endedOnFlowControlReset ].
-	^ resets * 2 - raced size
-]
-
 { #category : 'executing' }
 GRPCInteropCase >> runAgainst: aGRPCEndpoint times: anInteger within: aDuration [
 	"A call that hangs is the last one: it says what the others would, and costs all of its time limit."
 
-	anInteger timesRepeat: [
+	| transport connection execution |
+	transport := self recordingTransport.
+	execution := onOneConnection
+		             ifTrue: [
+			             connection := transport connectTo: aGRPCEndpoint.
+			             [ connection executeUnaryRequest: self request defaultMetadata: GRPCMetadata new userAgent: nil ] ]
+		             ifFalse: [
+			             [ (GRPCChannel endpoint: aGRPCEndpoint transport: transport) executeUnaryRequest: self request ] ].
+	[
+	1 to: anInteger do: [ :index |
 		| call |
-		call := GRPCInteropCall request: self request inOneWrite: inOneWrite.
-		calls add: call.
-		call runAgainst: aGRPCEndpoint within: aDuration.
-		call hung ifTrue: [ ^ self ] ]
+		call := calls add: GRPCInteropCall new.
+		call run: execution within: aDuration.
+		call hung ifTrue: [
+			hangText := 'Hangs in call ' , index printString , '. ' , self wireText.
+			^ self ] ] ] ensure: [
+		self measureWire.
+		connection ifNotNil: [ connection close ] ]
 ]
 
 { #category : 'accessing' }
@@ -289,7 +290,7 @@ GRPCInteropCase >> textForCall: aCall [
 
 	aCall response ifNotNil: [ :response | ^ self textFor: [ :each | self valueOf: each in: response ] ].
 	aCall error ifNotNil: [ :error | ^ 'Signals `' , error class name , '`: ' , error messageText asString ].
-	^ 'Hangs. ' , ((GRPCInteropCause of: aCall) stopText ifNil: [ 'See the cause.' ])
+	^ hangText
 ]
 
 { #category : 'private' }
@@ -299,4 +300,13 @@ GRPCInteropCase >> valueOf: anObservation in: aGRPCResponse [
 	^ [ anObservation third value: aGRPCResponse ]
 		  on: Error
 		  do: [ :error | 'unreadable: ' , error messageText asString ]
+]
+
+{ #category : 'private' }
+GRPCInteropCase >> wireText [
+	"Where a call that hangs has stopped"
+
+	wire ifNil: [ ^ 'The client did not connect.' ].
+	^ 'Until then the client sent ' , (GRPCInteropReport integer: (wire dataBytesSent: true)) , ' bytes of DATA and read '
+	  , (GRPCInteropReport integer: (wire dataBytesSent: false)) , '.'
 ]

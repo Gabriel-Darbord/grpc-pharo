@@ -3,7 +3,7 @@ I hold the cases, run them against a server, and write the report. interop/run.s
 
 	GRPCInteropRunner runFromEnvironment
 
-I run one call at a time, each on a connection of its own, as the transport makes them. Each case is called #callsPerCase times, for some endings depend on a race in the server.
+I run one call at a time. The transport makes a connection for each, except in the cases that are there to share one. Each case is called #callsPerCase times, for what goes wrong between a client and a server can depend on which of them is faster.
 "
 Class {
 	#name : 'GRPCInteropRunner',
@@ -12,7 +12,9 @@ Class {
 		'endpoint',
 		'standardCases',
 		'uploadCases',
-		'downloadCases'
+		'downloadCases',
+		'sharedCases',
+		'headerCases'
 	],
 	#category : 'GRPC-Interop',
 	#package : 'GRPC-Interop'
@@ -26,26 +28,29 @@ GRPCInteropRunner class >> endpoint: aGRPCEndpoint [
 
 { #category : 'running' }
 GRPCInteropRunner class >> runFromEnvironment [
-	"The interface with run.sh"
+	"The interface with run.sh. The report is written before a failure is signalled."
 
 	| environment runner |
 	environment := Smalltalk os environment.
 	runner := self endpoint: (GRPCEndpoint fromString: (environment at: 'INTEROP_SERVER')).
-	runner run.
+	runner
+		headerCases: (GRPCInteropHeaderCases in: (environment at: 'INTEROP_HPACK_CASES') asFileReference);
+		run.
 	(GRPCInteropReport on: runner)
 		environment: environment;
-		writeTo: (environment at: 'INTEROP_REPORT') asFileReference
+		writeTo: (environment at: 'INTEROP_REPORT') asFileReference.
+	runner hasPassed ifFalse: [ Error signal: 'Some cases fail, see the report' ]
 ]
 
 { #category : 'accessing' }
 GRPCInteropRunner >> allCases [
 
-	^ standardCases , uploadCases , downloadCases
+	^ standardCases , uploadCases , downloadCases , sharedCases
 ]
 
 { #category : 'accessing' }
 GRPCInteropRunner >> callsPerCase [
-	"Enough to see an ending that comes now and then, and that a case that passes does so each time"
+	"Enough to see an ending that comes now and then. Together, those of large_unary use up the windows of a connection some hundred times."
 
 	^ 100
 ]
@@ -76,6 +81,24 @@ GRPCInteropRunner >> downloadSizes [
 	^ #( 1000 16384 65534 65535 65536 65540 131071 314172 )
 ]
 
+{ #category : 'testing' }
+GRPCInteropRunner >> hasPassed [
+
+	^ headerCases hasPassed and: [ self allCases allSatisfy: [ :each | each isPassed ] ]
+]
+
+{ #category : 'accessing' }
+GRPCInteropRunner >> headerCases [
+
+	^ headerCases
+]
+
+{ #category : 'accessing' }
+GRPCInteropRunner >> headerCases: aGRPCInteropHeaderCases [
+
+	headerCases := aGRPCInteropHeaderCases
+]
+
 { #category : 'initialization' }
 GRPCInteropRunner >> initialize [
 
@@ -83,7 +106,13 @@ GRPCInteropRunner >> initialize [
 	standardCases := self makeStandardCases.
 	uploadCases := (self uploadSizes collect: [ :each | self uploadOfEnvelopedSize: each ])
 	               , (self uploadSizesInOneWrite collect: [ :each | (self uploadOfEnvelopedSize: each) inOneWrite; yourself ]).
-	downloadCases := self downloadSizes collect: [ :each | self downloadOfEnvelopedSize: each ]
+	downloadCases := self downloadSizes collect: [ :each | self downloadOfEnvelopedSize: each ].
+	"An empty answer, a large one, and an error, each time after others of its kind"
+	sharedCases := {
+		               self makeStandardCases first.
+		               self largeUnary.
+		               (self statusCaseNamed: 'status_code_and_message' message: 'test status message') }.
+	sharedCases do: [ :each | each onOneConnection ]
 ]
 
 { #category : 'cases' }
@@ -152,33 +181,36 @@ GRPCInteropRunner >> run [
 
 	self allCases do: [ :each |
 		each runAgainst: endpoint times: self callsPerCase within: self timeLimit.
-		Stdio stdout
-			<< (each isPassed
-					 ifTrue: [ 'pass  ' ]
-					 ifFalse: [ 'FAIL  ' ]);
-			<< each name;
-			<< ', sends ';
-			<< (GRPCInteropReport integer: each envelopedRequestSize);
-			<< ' bytes, asks for ';
-			<< (each responseBodySize
-					 ifNil: [ 'none' ]
-					 ifNotNil: [ :size | GRPCInteropReport integer: size ]);
-			lf.
-		each isPassed ifFalse: [
-			each endings valuesAndCounts associations asSortedCollection do: [ :ending |
-				Stdio stdout
-					<< '      ';
-					<< ending value printString;
-					<< ' x ';
-					<< ending key;
-					lf ] ].
-		Stdio stdout flush ]
+		self show: (each isPassed
+				 ifTrue: [ 'pass  ' ]
+				 ifFalse: [ 'FAIL  ' ]) , each name , ', sends ' , (GRPCInteropReport integer: each envelopedRequestSize) , ' bytes'.
+		each happenedTexts do: [ :text | self show: '      ' , text ] ].
+	headerCases run.
+	self show: (headerCases hasPassed
+			 ifTrue: [ 'pass  ' ]
+			 ifFalse: [ 'FAIL  ' ]) , 'header blocks'.
+	headerCases failures do: [ :each | self show: '      ' , each ]
 ]
 
 { #category : 'initialization' }
 GRPCInteropRunner >> setEndpoint: aGRPCEndpoint [
 
 	endpoint := aGRPCEndpoint
+]
+
+{ #category : 'accessing' }
+GRPCInteropRunner >> sharedCases [
+
+	^ sharedCases
+]
+
+{ #category : 'private' }
+GRPCInteropRunner >> show: aString [
+
+	Stdio stdout
+		<< aString;
+		lf;
+		flush
 ]
 
 { #category : 'cases' }
@@ -274,7 +306,7 @@ GRPCInteropRunner >> uploadSizes [
 
 { #category : 'cases' }
 GRPCInteropRunner >> uploadSizesInOneWrite [
-	"Past the window an upload ends in one of two ways, by a race in the server. As the client writes, the reset came from never to four times in ten, by the load of the computer; in one write, more than eight times in ten. These cases are there so that each run shows it."
+	"The server forgives most of the clients that write past its window, for it widens the window as soon as it reads the envelope. It does not when all bytes come at once, so these cases show such a client best."
 
 	^ #( 65536 271841 )
 ]

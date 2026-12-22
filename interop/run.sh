@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Runs the client of this checkout against the Go interoperability server, and
-# writes interop/REPORT.md, or the file given as the only argument.
+# Runs the client of this checkout against the Go interoperability server and
+# the HPACK test cases, and writes interop/REPORT.md, or the file given as the
+# only argument. Fails when a case does, after it has written the report.
 #
 # Needs go, git, curl and unzip. What it downloads is kept in
 # ~/.cache/grpc-pharo-interop (or $GRPC_INTEROP_CACHE); everything else lives in
@@ -8,6 +9,7 @@
 set -euo pipefail
 
 GRPC_GO=v1.86.0
+HPACK_CASES=8a1406e7d14bfcb6c046021f13cc15cfb162726d
 PHARO_IMAGE=Pharo14.0-SNAPSHOT.build.830.sha.869e4afb96.arch.64bit
 PHARO_SHA256=131109614ec7b781a3176bd2e3664b8b4b51baf1419c7eb64bd08bbad1f799b4
 
@@ -81,6 +83,15 @@ if [ ! -x "$cache/vm/$vm" ]; then
 	unzip -qo "$work/vm.zip" -d "$cache/vm"
 fi
 
+hpack=$cache/hpack-test-case-$HPACK_CASES
+if [ ! -d "$hpack" ]; then
+	echo "Downloading the HPACK test cases"
+	git init -q "$work/hpack"
+	git -C "$work/hpack" fetch -q --depth 1 https://github.com/http2jp/hpack-test-case "$HPACK_CASES"
+	git -C "$work/hpack" checkout -q FETCH_HEAD
+	mv "$work/hpack" "$hpack"
+fi
+
 # --- The server, on a free port of its choosing
 
 GRPC_GO_LOG_SEVERITY_LEVEL=info "$go_bin/server" -port 0 >"$work/server.log" 2>&1 &
@@ -127,8 +138,8 @@ unzip -q "$image_zip" -d "$work/image"
 mv "$work"/image/*.image "$work/image/interop.image"
 mv "$work"/image/*.changes "$work/image/interop.changes"
 
-commit=$(git -C "$checkout" log -1 --format=%h --abbrev=7 -- src)
-[ -z "$(git -C "$checkout" status --porcelain -- src)" ] || commit="$commit, with uncommitted changes"
+tree=$(git -C "$checkout" rev-parse --short=12 HEAD:src)
+[ -z "$(git -C "$checkout" status --porcelain -- src)" ] || tree="$tree, with uncommitted changes"
 
 cat >"$work/run.st" <<SMALLTALK
 Metacello new baseline: 'GRPC'; repository: 'tonel://$checkout/src'; load.
@@ -143,16 +154,21 @@ cd "$work/image"
 env "${reference[@]}" \
 	INTEROP_SERVER="http://127.0.0.1:$port" \
 	INTEROP_REPORT="$report" \
-	INTEROP_CHECKOUT="$checkout" \
-	INTEROP_COMMIT="$commit" \
+	INTEROP_TREE="$tree" \
+	INTEROP_HPACK_CASES="$hpack" \
+	INTEROP_HPACK_COMMIT="$HPACK_CASES" \
 	INTEROP_GRPC_GO="$GRPC_GO" \
 	INTEROP_PHARO="$PHARO_IMAGE" \
 	"$cache/vm/$vm" --headless interop.image st "$work/run.st" --quit \
 	>"$work/image.log" 2>&1 &
 image_pid=$!
-wait $image_pid || { tail -40 "$work/image.log" >&2; exit 1; }
+if wait $image_pid; then failed=; else failed=yes; fi
 image_pid=
-grep -E '^(pass|FAIL|Tests of the harness| +[0-9]+ x)' "$work/image.log"
+grep -E '^(pass |FAIL |Tests of the harness|      )' "$work/image.log" || true
 
 kill -0 $server_pid || { echo "The server stopped on its own" >&2; exit 1; }
+if [ -n "$failed" ]; then
+	grep -q '^FAIL ' "$work/image.log" || tail -40 "$work/image.log" >&2
+	exit 1
+fi
 echo "Wrote $report"

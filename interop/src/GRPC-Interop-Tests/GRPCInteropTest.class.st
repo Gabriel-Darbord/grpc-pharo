@@ -1,5 +1,5 @@
 "
-I check that the harness judges an answer and tells an ending as it should, on answers and frames made up here. I need no server; interop/run.sh runs me before the cases.
+I check that the harness judges a call as it should, on answers and frames made up here. I need no server; interop/run.sh runs me before the cases.
 "
 Class {
 	#name : 'GRPCInteropTest',
@@ -9,24 +9,17 @@ Class {
 }
 
 { #category : 'private' }
-GRPCInteropTest >> caseWithCalls: aCollection [
+GRPCInteropTest >> frame: typeInteger stream: anId payload: aByteArray [
 
-	| case |
-	case := self runner uploadCases first.
-	case calls addAll: aCollection.
-	^ case
-]
-
-{ #category : 'private' }
-GRPCInteropTest >> failedCallSending: anInteger thenReading: aFrame [
-	"A call that wrote a DATA frame of the size given, read the frame given, and signalled"
-
-	^ (GRPCInteropCall request: nil inOneWrite: false)
-		  setResponse: nil
-		  error: (GRPCProtocolError new messageText: aFrame typeName)
-		  frames: {
-				  (GRPCInteropFrame sent: true type: 0 flags: 1 streamId: 1 payload: (ByteArray new: anInteger)).
-				  aFrame }
+	^ ByteArray streamContents: [ :stream |
+		  stream
+			  nextPut: 0;
+			  nextPut: aByteArray size // 256;
+			  nextPut: aByteArray size \\ 256;
+			  nextPut: typeInteger;
+			  nextPutAll: #[ 0 0 0 0 ];
+			  nextPut: anId;
+			  nextPutAll: aByteArray ]
 ]
 
 { #category : 'private' }
@@ -39,34 +32,6 @@ GRPCInteropTest >> okResponseWithMessages: aCollection [
 ]
 
 { #category : 'private' }
-GRPCInteropTest >> reportWithCalls: aCollection [
-	"The text of a report in which every case had the calls given"
-
-	| environment runner |
-	runner := self runner.
-	runner allCases do: [ :each | each calls addAll: aCollection ].
-	environment := Dictionary new.
-	runner standardCases do: [ :each |
-		each referenceName ifNotNil: [ :name | environment at: 'INTEROP_REFERENCE_' , name put: 'pass' ] ].
-	#( 'INTEROP_COMMIT' 'INTEROP_GRPC_GO' 'INTEROP_PHARO' ) do: [ :each | environment at: each put: 'any' ].
-	environment at: 'INTEROP_CHECKOUT' put: FileSystem memory root.
-	^ String streamContents: [ :stream |
-		  (GRPCInteropReport on: runner)
-			  environment: environment;
-			  writeOn: stream ]
-]
-
-{ #category : 'private' }
-GRPCInteropTest >> resetCode: anInteger [
-
-	^ GRPCInteropFrame sent: false type: 3 flags: 0 streamId: 1 payload: {
-			  0.
-			  0.
-			  0.
-			  anInteger } asByteArray
-]
-
-{ #category : 'private' }
 GRPCInteropTest >> runner [
 
 	^ GRPCInteropRunner endpoint: nil
@@ -76,11 +41,37 @@ GRPCInteropTest >> runner [
 GRPCInteropTest >> should: aCase pass: aBoolean withMessages: aCollection [
 
 	| call |
-	call := (GRPCInteropCall request: nil inOneWrite: false)
-		        setResponse: (self okResponseWithMessages: aCollection)
-		        error: nil
-		        frames: #(  ).
+	call := GRPCInteropCall new response: (self okResponseWithMessages: aCollection).
 	self assert: (aCase isPassedBy: call) equals: aBoolean
+]
+
+{ #category : 'tests' }
+GRPCInteropTest >> testCallThatHangsIsStopped [
+
+	| call unwound |
+	unwound := false.
+	call := GRPCInteropCall new.
+	call run: [ [ Semaphore new wait ] ensure: [ unwound := true ] ] within: 50 milliSeconds.
+	self assert: call hung.
+	self assert: unwound.
+	call := GRPCInteropCall new.
+	call run: [ Error signal: 'no' ] within: 1 second.
+	self deny: call hung.
+	self assert: call error messageText equals: 'no'
+]
+
+{ #category : 'tests' }
+GRPCInteropTest >> testCaseFailsWhenItsClientWritesPastTheWindow [
+	"Also when the server forgives it, and answers"
+
+	| case |
+	case := self runner uploadCases first.
+	self deny: case isPassed.
+	case calls add: (GRPCInteropCall new response: (self okResponseWithMessages: #( #[  ] ))).
+	self assert: case isPassed.
+	case bytesBeyondWindow: 1.
+	self deny: case isPassed.
+	self assert: case happenedTexts equals: #( 'Sends 1 bytes past the window of the server' )
 ]
 
 { #category : 'tests' }
@@ -118,74 +109,23 @@ GRPCInteropTest >> testOkNeedsExactlyOneMessage [
 ]
 
 { #category : 'tests' }
-GRPCInteropTest >> testRaceReportsItsCommonEnding [
+GRPCInteropTest >> testWireFollowsTheWindowsOfTheServer [
+	"The window of the stream starts at 100, by the SETTINGS. Credit counts from when the client has read it."
 
-	| reset update case |
-	reset := self failedCallSending: 65536 thenReading: (self resetCode: 3).
-	update := self failedCallSending: 65536 thenReading: self windowUpdate.
-	case := self caseWithCalls: {
-			        update.
-			        update.
-			        reset }.
-	self assert: (case causes collect: [ :each | each letter ]) equals: #( 'A' ).
-	self assert: case happenedTexts size equals: 1.
-	self assert: (case happenedTexts first includesSubstring: 'WINDOW_UPDATE').
-	self assert: (case endings occurrencesOf: 'Signals `GRPCProtocolError`: RST_STREAM') equals: 1.
-	case := self caseWithCalls: {
-			        update.
-			        reset.
-			        reset }.
-	self assert: (case causes collect: [ :each | each letter ]) equals: #( 'B' ).
-	self assert: (case happenedTexts first includesSubstring: 'RST_STREAM')
-]
-
-{ #category : 'tests' }
-GRPCInteropTest >> testEvenRaceReportsBothEndings [
-
-	| case |
-	case := self caseWithCalls: {
-			        (self failedCallSending: 65536 thenReading: self windowUpdate).
-			        (self failedCallSending: 65536 thenReading: (self resetCode: 3)) }.
-	self assert: (case causes collect: [ :each | each letter ]) equals: #( 'A' 'B' ).
-	self assert: case happenedTexts size equals: 2.
-	self assert: (case happenedTexts noneSatisfy: [ :each | each includesSubstring: 'more frequent' ])
-]
-
-{ #category : 'tests' }
-GRPCInteropTest >> testOverrunIsReportedHoweverRareItsReset [
-	"The causes, the verdicts and the next steps agree, when the reset is in the minority everywhere and when it never comes."
-
-	| reset update |
-	update := self failedCallSending: 65536 thenReading: self windowUpdate.
-	reset := self failedCallSending: 65536 thenReading: (self resetCode: 3).
-	{
-		{ update. update. reset }.
-		{ update } } do: [ :calls |
-		| report |
-		report := self reportWithCalls: calls.
-		self assert: (report includesSubstring: 'Confirmed: cause B').
-		self assert: (report includesSubstring: '### B. ').
-		self assert: (report includesSubstring: '- B. ') ].
-	"Within the window there is no overrun to report."
-	self deny: ((self reportWithCalls: { (self failedCallSending: 16383 thenReading: self windowUpdate) }) includesSubstring: 'cause B |')
-]
-
-{ #category : 'tests' }
-GRPCInteropTest >> testRareUnknownEndingIsReported [
-	"The rule for the race hides no other failure."
-
-	| case update |
-	update := self failedCallSending: 65536 thenReading: self windowUpdate.
-	case := self caseWithCalls: {
-			        update.
-			        update.
-			        (self failedCallSending: 65536 thenReading: (self resetCode: 2)) }.
-	self assert: (case causes collect: [ :each | each letter ]) equals: #( 'A' '?' ).
-	self assert: case happenedTexts size equals: 2
-]
-
-{ #category : 'private' }
-GRPCInteropTest >> windowUpdate [
-
-	^ GRPCInteropFrame sent: false type: 8 flags: 0 streamId: 1 payload: #[ 0 0 64 0 ]
+	| wire |
+	wire := GRPCInteropWire on: nil.
+	wire noteSent: GRPCHTTP2FrameWriter connectionPreface asByteArray.
+	wire noteReceived: (self frame: 4 stream: 0 payload: #[ 0 4 0 0 0 100 ]).
+	wire noteSent: (self frame: 0 stream: 1 payload: (ByteArray new: 100)).
+	self assert: wire bytesBeyondWindow equals: 0.
+	wire noteReceived: (self frame: 8 stream: 1 payload: #[ 0 0 0 5 ]).
+	wire noteSent: (self frame: 0 stream: 1 payload: (ByteArray new: 5)).
+	self assert: wire bytesBeyondWindow equals: 0.
+	wire noteSent: (self frame: 0 stream: 3 payload: (ByteArray new: 100)).
+	self assert: wire bytesBeyondWindow equals: 0.
+	wire noteSent: (self frame: 0 stream: 3 payload: (ByteArray new: 7)).
+	wire noteReceived: (self frame: 8 stream: 3 payload: #[ 0 0 0 9 ]).
+	self assert: wire bytesBeyondWindow equals: 7.
+	self assert: (wire dataBytesSent: true) equals: 212.
+	self assert: (wire dataBytesSent: false) equals: 0
 ]
