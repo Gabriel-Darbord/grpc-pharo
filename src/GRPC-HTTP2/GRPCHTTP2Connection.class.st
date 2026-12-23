@@ -402,9 +402,9 @@ GRPCHTTP2Connection >> runRequest: aGRPCRequest defaultMetadata: aGRPCMetadata u
 	"Sends while the server gives credit and has nothing to say, reads otherwise, until the response is complete."
 
 	exchange := GRPCHTTP2UnaryExchange streamId: self nextClientStreamId request: aGRPCRequest sendWindowSize: peerInitialWindowSize.
-	"A unary response is one message in an envelope of five bytes."
+	"A unary response is one message in an envelope of five bytes. What still comes for a call before this one is no part of it."
 	frames
-		maximumDataSize: (aGRPCRequest maxResponseSize ifNotNil: [ :limit | limit + 5 ]);
+		maximumDataSize: (aGRPCRequest maxResponseSize ifNotNil: [ :limit | limit + 5 ]) onStream: exchange streamId;
 		writeFrame: (self headersFrameOf: aGRPCRequest defaultMetadata: aGRPCMetadata userAgent: aStringOrNil).
 	[ exchange isFinished ] whileFalse: [
 			(self hasDataToSend and: [ frames isDataAvailable not ])
@@ -425,10 +425,13 @@ GRPCHTTP2Connection >> sendCredit: anInteger onStream: streamId [
 
 { #category : 'streaming' }
 GRPCHTTP2Connection >> sendStreamCredit [
-	"The client has taken bytes of the stream, so the server may send others."
+	"The client may have taken bytes of the stream, so that the server may send others. Wakes nobody without a reason: each process that waits for a message sends me when it wakes, and two of them would never sleep."
 
+	| credit |
 	(abandonedStreamIds includes: exchange streamId) ifTrue: [ ^ self ].
-	self sendCredit: exchange credit onStream: exchange streamId.
+	credit := exchange credit.
+	credit = 0 ifTrue: [ ^ self ].
+	self sendCredit: credit onStream: exchange streamId.
 	controlFrames flush
 ]
 
@@ -498,7 +501,6 @@ GRPCHTTP2Connection >> startStream: aGRPCRequest deadline: aGRPCDeadline default
 
 	exchange := GRPCHTTP2StreamExchange streamId: self nextClientStreamId request: aGRPCRequest sendWindowSize: peerInitialWindowSize.
 	frames
-		maximumDataSize: nil;
 		writeFrame: (self headersFrameOf: aGRPCRequest defaultMetadata: aGRPCMetadata userAgent: aStringOrNil);
 		flush;
 		timeout: defaultTimeoutSeconds.

@@ -33,17 +33,32 @@ GRPCHTTP2FrameCodecTest >> testAnswersNilAtTheEnd [
 ]
 
 { #category : 'tests' }
+GRPCHTTP2FrameCodecTest >> testCountsNoBytesOfAnotherStreamForTheLimit [
+
+	| reader stream |
+	stream := (self bytesOf: {
+			           (GRPCHTTP2DataFrame streamId: 1 payload: #[ 1 2 3 ] endStream: true).
+			           (GRPCHTTP2DataFrame streamId: 3 payload: #[ 4 5 ] endStream: false).
+			           (GRPCHTTP2DataFrame streamId: 3 payload: #[ 6 ] endStream: true) }) readStream.
+	reader := GRPCHTTP2FrameReader new.
+	reader maximumDataSize: 2 onStream: 3.
+	self assert: (reader readNextFrameFrom: stream) payload equals: #[ 1 2 3 ].
+	self assert: (reader readNextFrameFrom: stream) payload equals: #[ 4 5 ].
+	self should: [ reader readNextFrameFrom: stream ] raise: GRPCMessageTooLarge
+]
+
+{ #category : 'tests' }
 GRPCHTTP2FrameCodecTest >> testCountsTheBytesOfAllDataFramesForTheLimit [
 
 	| reader stream |
 	stream := (self bytesOf: {
-		           (GRPCHTTP2DataFrame streamId: 1 payload: #[ 1 2 ] endStream: false).
-		           (GRPCHTTP2DataFrame streamId: 1 payload: #[ 3 ] endStream: true) }) readStream.
+			           (GRPCHTTP2DataFrame streamId: 1 payload: #[ 1 2 ] endStream: false).
+			           (GRPCHTTP2DataFrame streamId: 1 payload: #[ 3 ] endStream: true) }) readStream.
 	reader := GRPCHTTP2FrameReader new.
-	reader maximumDataSize: 3.
+	reader maximumDataSize: 3 onStream: 1.
 	self assert: (reader readNextFrameFrom: stream) payload equals: #[ 1 2 ].
 	self assert: (reader readNextFrameFrom: stream) payload equals: #[ 3 ].
-	reader maximumDataSize: 2.
+	reader maximumDataSize: 2 onStream: 1.
 	stream reset.
 	reader readNextFrameFrom: stream.
 	self should: [ reader readNextFrameFrom: stream ] raise: GRPCMessageTooLarge
@@ -123,7 +138,7 @@ GRPCHTTP2FrameCodecTest >> testRejectsOversizedDataBeforeReadingPayload [
 	| reader stream |
 	stream := (self bytesOf: { (GRPCHTTP2DataFrame streamId: 1 payload: #[ 1 2 3 ] endStream: true) }) readStream.
 	reader := GRPCHTTP2FrameReader new.
-	reader maximumDataSize: 2.
+	reader maximumDataSize: 2 onStream: 1.
 	self should: [ reader readNextFrameFrom: stream ] raise: GRPCMessageTooLarge.
 	self assert: stream upToEnd equals: #[ 1 2 3 ]
 ]

@@ -104,10 +104,10 @@ GRPCHTTP2FrameStream >> maxFrameSize: anInteger [
 ]
 
 { #category : 'settings' }
-GRPCHTTP2FrameStream >> maximumDataSize: anIntegerOrNil [
-	"How many bytes of DATA may still come. nil sets no limit."
+GRPCHTTP2FrameStream >> maximumDataSize: anIntegerOrNil onStream: streamId [
+	"How many bytes of DATA may still come on this HTTP/2 stream. nil sets no limit."
 
-	reader maximumDataSize: anIntegerOrNil
+	reader maximumDataSize: anIntegerOrNil onStream: streamId
 ]
 
 { #category : 'reading' }

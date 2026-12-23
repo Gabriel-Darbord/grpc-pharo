@@ -37,17 +37,20 @@ GRPCHTTP2StreamingTest >> assertReceiveFailsWith: aClass saying: aString usable:
 
 { #category : 'helpers' }
 GRPCHTTP2StreamingTest >> assertTakesAnotherCall [
-	"What a connection that says it is usable must do"
+	"What a connection that says it is usable must do. The limit is for the answer of this call, whatever still comes for the one before."
 
 	| response |
 	self assert: connection isUsable.
 	peer inBackground: [ peer answerUnaryCall ].
 	response := connection
-		            executeUnaryRequest: (GRPCRequest service: 'test.Service' method: 'Call' payload: #[ 7 8 9 ])
+		            executeUnaryRequest: ((GRPCRequest service: 'test.Service' method: 'Call' payload: #[ 7 8 9 ])
+				             maxResponseSize: 3;
+				             yourself)
 		            defaultMetadata: GRPCMetadata new
 		            userAgent: nil.
 	self assert: response status isOk.
-	self assert: response payload equals: #[ 7 8 9 ]
+	self assert: response payload equals: #[ 7 8 9 ].
+	self assert: connection isUsable
 ]
 
 { #category : 'helpers' }
@@ -362,6 +365,22 @@ GRPCHTTP2StreamingTest >> testClosedConnectionEndsItsCall [
 	self assertEmpty: self clientProcesses
 ]
 
+{ #category : 'tests - flow control' }
+GRPCHTTP2StreamingTest >> testCreditOfTheLastFrameIsWritten [
+	"The client cancels in the middle of a frame, whose bytes make the connection give credit. A server that never gets it could not answer the next calls."
+
+	self open.
+	peer sendHeaders.
+	2 timesRepeat: [ peer sendData: (ByteArray new: 16000) ].
+	peer sendData: (ByteArray new: 16000) pausingFor: [
+			self wait: 100 milliSeconds.
+			self inBackground: [ call cancel ].
+			self wait: 100 milliSeconds ].
+	call cancel.
+	self assertTakesAnotherCall.
+	self assert: peer responseCreditOfConnection > 48000
+]
+
 { #category : 'tests - ending' }
 GRPCHTTP2StreamingTest >> testDeadlineCoversTheOpening [
 	"The server says nothing, not even its settings."
@@ -645,6 +664,21 @@ GRPCHTTP2StreamingTest >> testMessageThatIsDamaged [
 ]
 
 { #category : 'tests - ending' }
+GRPCHTTP2StreamingTest >> testMessageThatIsDamagedBeforeAReset [
+	"The reset stays the reason, and no message follows an error."
+
+	self open.
+	peer
+		sendHeaders: { ('grpc-encoding' -> 'gzip') };
+		sendData: (GRPCMessageFramer frameMessage: #[ 1 2 3 ] compressed: true);
+		sendMessage: #[ 1 ];
+		reset: 2.
+	self waitUntil: [ connection isUsable ].
+	self assertReceiveFailsWith: GRPCTransportError saying: 'INTERNAL_ERROR' usable: true.
+	self assertTakesAnotherCall
+]
+
+{ #category : 'tests - ending' }
 GRPCHTTP2StreamingTest >> testMessageThatIsTooLarge [
 	"Refused by its size, before it comes"
 
@@ -659,6 +693,55 @@ GRPCHTTP2StreamingTest >> testMessageThatIsTooLarge [
 	self assertReceiveFailsWith: GRPCMessageTooLarge saying: '11 bytes' usable: true.
 	self assert: (peer nextFrameOf: GRPCHTTP2RstStreamFrame) errorCode equals: 8.
 	self assertTakesAnotherCall
+]
+
+{ #category : 'tests - ending' }
+GRPCHTTP2StreamingTest >> testMessageThatIsTooLargeAndStillComes [
+	"The server had sent it before it learned that the client refuses it."
+
+	self open: (self request
+			 maxResponseSize: 1000;
+			 yourself).
+	peer
+		sendHeaders;
+		sendData: #[ 0 0 0 7 208 ].
+	self assertReceiveFailsWith: GRPCMessageTooLarge saying: '2000 bytes' usable: true.
+	peer sendData: (ByteArray new: 2000).
+	self assertTakesAnotherCall
+]
+
+{ #category : 'tests - ending' }
+GRPCHTTP2StreamingTest >> testMessageThatIsTooLargeBeforeAReset [
+	"The reset is known first, for the client had not received so far."
+
+	self open: (self request
+			 maxResponseSize: 10;
+			 yourself).
+	peer
+		sendHeaders;
+		sendMessage: #[ 1 ];
+		sendData: #[ 0 0 0 0 11 ];
+		reset: 2.
+	self waitUntil: [ connection isUsable ].
+	self assert: call receive equals: #[ 1 ].
+	self assertReceiveFailsWith: GRPCTransportError saying: 'INTERNAL_ERROR' usable: true.
+	self assertTakesAnotherCall
+]
+
+{ #category : 'tests - ending' }
+GRPCHTTP2StreamingTest >> testMessageThatIsTooLargeBeforeTheConnectionIsLost [
+
+	self open: (self request
+			 maxResponseSize: 10;
+			 yourself).
+	peer
+		sendHeaders;
+		sendMessage: #[ 1 ];
+		sendData: #[ 0 0 0 0 11 ];
+		disconnect.
+	self waitUntil: [ connection isClosed ].
+	self assert: call receive equals: #[ 1 ].
+	self assertReceiveFailsWith: GRPCTransportError saying: peer endpoint authority usable: false
 ]
 
 { #category : 'tests - both directions' }
@@ -699,6 +782,22 @@ GRPCHTTP2StreamingTest >> testProcessThatIsTerminatedLeavesTheCallInOrder [
 			[ call receive ] valueWithin: 1 milliSecond onTimeout: [ ] ].
 	peer sendMessage: #[ 1 ].
 	self assert: call receive equals: #[ 1 ]
+]
+
+{ #category : 'tests - receiving' }
+GRPCHTTP2StreamingTest >> testReceiversThatWaitLeaveTheProcessorToOthers [
+	"Also to a process of a lower priority. They have mine, so that I can end them when they do not."
+
+	| received turn |
+	self open.
+	peer sendHeaders.
+	received := OrderedCollection new.
+	2 timesRepeat: [ [ received add: call receive ] fork ].
+	self wait: 50 milliSeconds.
+	turn := Semaphore new.
+	[ turn signal ] forkAt: Processor activePriority - 1.
+	self deny: (turn waitTimeoutSeconds: 2).
+	self assertEmpty: received
 ]
 
 { #category : 'tests - receiving' }

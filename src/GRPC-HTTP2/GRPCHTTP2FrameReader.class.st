@@ -4,10 +4,10 @@ I read HTTP/2 frames from a binary stream, and decode their headers.
 I skip the frames of a type I do not know, as RFC 9113 asks. I refuse those a server may not send to this client. I answer nil when the stream ended between two frames.
 
 	reader := GRPCHTTP2FrameReader new.
-	reader maximumDataSize: 1024 * 1024.
+	reader maximumDataSize: 1024 * 1024 onStream: 1.
 	frame := reader readNextFrameFrom: socketStream
 
-The limit on DATA holds for all frames read after it is set, and is checked before a payload is read.
+The limit on DATA holds for all frames of that HTTP/2 stream read after it is set, and is checked before a payload is read. DATA of another stream does not count: it can still come for a call that the client has ended.
 "
 Class {
 	#name : 'GRPCHTTP2FrameReader',
@@ -15,7 +15,8 @@ Class {
 	#instVars : [
 		'hpackDecoder',
 		'remainingDataSize',
-		'maxFrameSize'
+		'maxFrameSize',
+		'limitedStreamId'
 	],
 	#category : 'GRPC-HTTP2',
 	#package : 'GRPC-HTTP2'
@@ -81,10 +82,11 @@ GRPCHTTP2FrameReader >> maxFrameSize: anInteger [
 ]
 
 { #category : 'accessing' }
-GRPCHTTP2FrameReader >> maximumDataSize: anIntegerOrNil [
-	"How many bytes of DATA may follow, in all frames together. nil sets no limit."
+GRPCHTTP2FrameReader >> maximumDataSize: anIntegerOrNil onStream: streamId [
+	"How many bytes of DATA may follow on this HTTP/2 stream, in all frames together. nil sets no limit, and other streams have none."
 
-	remainingDataSize := anIntegerOrNil
+	remainingDataSize := anIntegerOrNil.
+	limitedStreamId := streamId
 ]
 
 { #category : 'private' }
@@ -125,7 +127,7 @@ GRPCHTTP2FrameReader >> readDataFrame: aGRPCHTTP2FrameHeader from: aReadStream [
 	self checkIsForStream: aGRPCHTTP2FrameHeader named: 'DATA'.
 	paddingSize := self readPaddingSizeOf: aGRPCHTTP2FrameHeader from: aReadStream.
 	payloadSize := aGRPCHTTP2FrameHeader length - paddingSize.
-	self spendDataSize: payloadSize.
+	self spendDataSize: payloadSize onStream: aGRPCHTTP2FrameHeader streamId.
 	payload := self readBytes: payloadSize from: aReadStream.
 	self readBytes: (paddingSize - 1 max: 0) from: aReadStream.
 	^ (GRPCHTTP2DataFrame streamId: aGRPCHTTP2FrameHeader streamId payload: payload endStream: aGRPCHTTP2FrameHeader isEndStream)
@@ -268,9 +270,9 @@ GRPCHTTP2FrameReader >> signalInvalidPadding [
 ]
 
 { #category : 'private' }
-GRPCHTTP2FrameReader >> spendDataSize: anInteger [
+GRPCHTTP2FrameReader >> spendDataSize: anInteger onStream: streamId [
 
-	remainingDataSize ifNil: [ ^ self ].
+	(remainingDataSize isNil or: [ streamId ~= limitedStreamId ]) ifTrue: [ ^ self ].
 	anInteger > remainingDataSize ifTrue: [ GRPCMessageTooLarge signal: 'gRPC response exceeds its maximum message size' ].
 	remainingDataSize := remainingDataSize - anInteger
 ]

@@ -411,10 +411,21 @@ GRPCHTTP2SocketPeer >> sendBytes: aByteArray [
 GRPCHTTP2SocketPeer >> sendData: aByteArray [
 	"In one frame. Waits for credit first."
 
-	self waitForCall.
-	self readUntil: [ self responseCredit >= aByteArray size ].
-	#( 0 ) , { lastStreamId } do: [ :id | responseCredit at: id put: (responseCredit at: id) - aByteArray size ].
+	self takeCredit: aByteArray size.
 	self send: (GRPCHTTP2DataFrame streamId: lastStreamId payload: aByteArray endStream: false)
+]
+
+{ #category : 'sending' }
+GRPCHTTP2SocketPeer >> sendData: aByteArray pausingFor: aBlock [
+	"In one frame, of which the client has only half while the block runs"
+
+	| bytes |
+	self takeCredit: aByteArray size.
+	bytes := ByteArray streamContents: [ :output |
+		         writer writeFrame: (GRPCHTTP2DataFrame streamId: lastStreamId payload: aByteArray endStream: false) on: output ].
+	self sendBytes: (bytes first: bytes size // 2).
+	aBlock value.
+	self sendBytes: (bytes allButFirst: bytes size // 2)
 ]
 
 { #category : 'sending' }
@@ -474,6 +485,15 @@ GRPCHTTP2SocketPeer >> sendPadding: anInteger [
 GRPCHTTP2SocketPeer >> sendTrailers: associations [
 
 	self sendHeaders: associations endStream: true
+]
+
+{ #category : 'sending' }
+GRPCHTTP2SocketPeer >> takeCredit: anInteger [
+	"Waits until the client allows that many bytes on the stream of the last call."
+
+	self waitForCall.
+	self readUntil: [ self responseCredit >= anInteger ].
+	#( 0 ) , { lastStreamId } do: [ :id | responseCredit at: id put: (responseCredit at: id) - anInteger ]
 ]
 
 { #category : 'reading' }

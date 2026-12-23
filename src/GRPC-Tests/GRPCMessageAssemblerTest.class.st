@@ -55,6 +55,16 @@ GRPCMessageAssemblerTest >> testRefusesASizeAboveTheLimit [
 ]
 
 { #category : 'tests' }
+GRPCMessageAssemblerTest >> testRefusesASizeAboveTheLimitEachTime [
+	"A message it has refused is never complete."
+
+	queue nextPutAll: #[ 0 0 0 0 11 7 ].
+	2 timesRepeat: [
+			self should: [ assembler takeFrom: queue ] raise: GRPCMessageTooLarge.
+			self deny: assembler isComplete ]
+]
+
+{ #category : 'tests' }
 GRPCMessageAssemblerTest >> testTakesNoRoomForAPromise [
 	"A server can announce a very large message and send nothing."
 

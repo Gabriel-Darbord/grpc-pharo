@@ -15,7 +15,7 @@ Three processes work for me, so that the client may do as it likes. They have a 
 
 The client and these processes share the connection and the exchange, and hold my lock while they use them. Nobody waits for the network with the lock held.
 
-I end in two steps. First I am ended: the server has answered, the client has cancelled, or something failed. The first of these that comes decides. The keeper then lets the reader and the writer finish their frame, for a short time. When they do, the connection can take another call. When they do not, it is closed. Only then am I settled, and only then does the client learn how I ended. So a program that handles my error can already ask the connection whether it is usable.
+I end in two steps. First I am ended: the server has answered, the client has cancelled, or something failed. The first of these that comes decides. The keeper then lets the reader and the writer finish their frame, for a short time. The writer leaves last, because it may still have to answer the last frame of the reader. When they do, the connection can take another call. When they do not, it is closed. Only then am I settled, and only then does the client learn how I ended. So a program that handles my error can already ask the connection whether it is usable.
 
 The answer of the server only counts once its messages are taken. Until then the client can still cancel, and a message can still turn out to be damaged.
 "
@@ -179,6 +179,12 @@ GRPCHTTP2StreamingCall >> hasFailedForGood [
 	^ lock critical: [ isSettled and: [ failure isNotNil and: [ self hasMessage not ] ] ]
 ]
 
+{ #category : 'processes' }
+GRPCHTTP2StreamingCall >> hasFramesToWrite [
+
+	^ controlFrames isNotEmpty or: [ isEnded not and: [ connection hasDataToSend ] ]
+]
+
 { #category : 'testing' }
 GRPCHTTP2StreamingCall >> hasMessage [
 	"Whether a whole message is here to take. Can find out that a message is wrong."
@@ -284,7 +290,7 @@ GRPCHTTP2StreamingCall >> newProcess: aBlock named: aString [
 
 { #category : 'processes' }
 GRPCHTTP2StreamingCall >> nextFramesToWrite [
-	"What answers the server goes first. Answers nothing when I have ended."
+	"What answers the server goes first. Answers nothing when I have ended and the reader has left, for the last frame it reads can still ask for an answer. Without it the server could lack the credit for the next call."
 
 	^ lock
 		  critical: [
@@ -294,7 +300,7 @@ GRPCHTTP2StreamingCall >> nextFramesToWrite [
 							  isEnded
 								  ifTrue: [ #(  ) ]
 								  ifFalse: [ { connection nextStreamDataFrame } ] ] ]
-		  when: [ controlFrames isNotEmpty or: [ isEnded or: [ connection hasDataToSend ] ] ]
+		  when: [ self hasFramesToWrite or: [ isEnded and: [ isReading not ] ] ]
 ]
 
 { #category : 'processes' }
@@ -333,10 +339,10 @@ GRPCHTTP2StreamingCall >> receiveFrame: aGRPCHTTP2Frame [
 
 { #category : 'ending - private' }
 GRPCHTTP2StreamingCall >> refuseMessagesWith: anError [
-	"A message of the server is wrong. That also counts when the server has answered, for the client does not know the status yet."
+	"A message of the server is wrong, so those behind it have no use either. That also counts when the server has answered, for the client does not know the status yet. A failure that came before stays the one the client learns."
 
-	(failure isNotNil or: [ isCancelled ]) ifTrue: [ ^ self ].
 	exchange dropMessages.
+	(failure isNotNil or: [ isCancelled ]) ifTrue: [ ^ self ].
 	failure := anError.
 	self end
 ]

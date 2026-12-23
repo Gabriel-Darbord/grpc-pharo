@@ -66,11 +66,11 @@ GRPCMessageAssembler >> setMaximumSize: anIntegerOrNil [
 ]
 
 { #category : 'private' }
-GRPCMessageAssembler >> signalTooLarge [
+GRPCMessageAssembler >> signalTooLarge: anInteger [
 
 	GRPCMessageTooLarge signal:
 		('The server sent a message of {1} bytes, and the request accepts {2}. It sets the limit with maxResponseSize:' format: {
-				 payloadSize.
+				 anInteger.
 				 maximumSize })
 ]
 
@@ -87,13 +87,15 @@ GRPCMessageAssembler >> takeFrom: aGRPCByteQueue [
 
 { #category : 'private' }
 GRPCMessageAssembler >> takeHeadFrom: aGRPCByteQueue [
-	"One byte says whether the message is compressed, and four give its size."
+	"One byte says whether the message is compressed, and four give its size. I note the size only when I accept it, so a message I refuse is never complete."
 
+	| size |
 	head := head , (aGRPCByteQueue next: 5 - head size).
 	(head isEmpty or: [ head first <= 1 ]) ifFalse: [ GRPCProtocolError signal: 'Invalid gRPC compressed flag' ].
 	head size = 5 ifFalse: [ ^ self ].
-	payloadSize := head unsignedLongAt: 2 bigEndian: true.
-	(maximumSize isNotNil and: [ payloadSize > maximumSize ]) ifTrue: [ self signalTooLarge ].
+	size := head unsignedLongAt: 2 bigEndian: true.
+	(maximumSize isNotNil and: [ size > maximumSize ]) ifTrue: [ self signalTooLarge: size ].
 	"The size is only a promise, so the room grows with what comes."
-	payload := WriteStream on: (ByteArray new: (payloadSize min: 65536))
+	payload := WriteStream on: (ByteArray new: (size min: 65536)).
+	payloadSize := size
 ]
