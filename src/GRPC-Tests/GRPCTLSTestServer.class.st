@@ -1,0 +1,188 @@
+"
+I am a server with TLS on this machine, for one test. I bring an authority of my own, and a certificate for localhost and 127.0.0.1.
+
+	server := GRPCTLSTestServer new.
+	stream := server connectWith: server clientSettings host: 'localhost'.
+	server stream nextPutAll: #[ 1 2 3 ]; flush.
+	stream next: 3.
+	server close
+
+The handshake runs in a process of my own, because the client waits for me meanwhile. When it fails, failure has the error, and stream is nil.
+"
+Class {
+	#name : 'GRPCTLSTestServer',
+	#superclass : 'Object',
+	#instVars : [
+		'directory',
+		'authority',
+		'certificate',
+		'context',
+		'listener',
+		'process',
+		'ending',
+		'stream',
+		'failure'
+	],
+	#category : 'GRPC-Tests-TLS',
+	#package : 'GRPC-Tests',
+	#tag : 'TLS'
+}
+
+{ #category : 'connecting' }
+GRPCTLSTestServer >> accept [
+	"Runs the handshake with the next client, in the background."
+
+	stream ifNotNil: [ self closeStream ].
+	stream := failure := nil.
+	ending := Semaphore new.
+	process := [
+		           [ self runHandshakeOn: (listener waitForAcceptFor: 5) ]
+			           on: Error
+			           do: [ :error | failure := error freeze ].
+		           ending signal ] forkAt: Processor activePriority + 1
+]
+
+{ #category : 'accessing' }
+GRPCTLSTestServer >> authority [
+
+	^ authority
+]
+
+{ #category : 'accessing' }
+GRPCTLSTestServer >> certificate [
+
+	^ certificate
+]
+
+{ #category : 'accessing' }
+GRPCTLSTestServer >> certificate: aGRPCTLSTestCertificate [
+
+	self certificate: aGRPCTLSTestCertificate with: [ :new |  ]
+]
+
+{ #category : 'accessing' }
+GRPCTLSTestServer >> certificate: aGRPCTLSTestCertificate with: aBlock [
+	"The block configures a new GRPCTLSTestContext."
+
+	certificate := aGRPCTLSTestCertificate.
+	context := GRPCTLSTestContext certificate: certificate with: aBlock
+]
+
+{ #category : 'accessing' }
+GRPCTLSTestServer >> clientSettings [
+	"For a client that trusts my authority"
+
+	^ GRPCTLSSettings new
+		  certificateAuthoritiesFile: authority file;
+		  yourself
+]
+
+{ #category : 'initialization' }
+GRPCTLSTestServer >> close [
+
+	process ifNotNil: [ process terminate ].
+	stream ifNotNil: [ self closeStream ].
+	listener destroy.
+	directory deleteAll
+]
+
+{ #category : 'private' }
+GRPCTLSTestServer >> closeStream [
+
+	[ stream close ]
+		on: NetworkError
+		do: [ :error | error return ]
+]
+
+{ #category : 'connecting' }
+GRPCTLSTestServer >> connectWith: aGRPCTLSSettings host: aString [
+	"Answers the stream of a client, when both sides have finished the handshake."
+
+	| client |
+	self accept.
+	client := GRPCHTTP2SecureStream on: GRPCHTTP2Socket newTCP settings: aGRPCTLSSettings host: aString.
+	client timeout: 5.
+	client socket connectTo: NetNameResolver loopBackAddress port: self port waitForConnectionFor: 5.
+	[ client connect ] ensure: [ self waitForHandshake ].
+	^ client
+]
+
+{ #category : 'accessing' }
+GRPCTLSTestServer >> context [
+
+	^ context
+]
+
+{ #category : 'connecting' }
+GRPCTLSTestServer >> cut [
+	"Leaves without saying so."
+
+	stream socket
+		whenClosing: nil;
+		close
+]
+
+{ #category : 'accessing' }
+GRPCTLSTestServer >> directory [
+
+	^ directory
+]
+
+{ #category : 'accessing' }
+GRPCTLSTestServer >> failure [
+	"The error that ended the handshake, or nil"
+
+	^ failure
+]
+
+{ #category : 'initialization' }
+GRPCTLSTestServer >> initialize [
+
+	super initialize.
+	directory := FileLocator temp asFileReference / ('grpc-pharo-' , UUID new asString).
+	directory ensureCreateDirectory.
+	authority := GRPCTLSTestCertificate authorityIn: directory.
+	self certificate: (authority issueFor: 'DNS:localhost,IP:127.0.0.1').
+	listener := GRPCHTTP2TestListener newOnLoopback
+]
+
+{ #category : 'accessing' }
+GRPCTLSTestServer >> listener [
+
+	^ listener
+]
+
+{ #category : 'accessing' }
+GRPCTLSTestServer >> port [
+
+	^ listener localPort
+]
+
+{ #category : 'private' }
+GRPCTLSTestServer >> runHandshakeOn: aSocket [
+
+	| new |
+	new := GRPCHTTP2SecureStream on: aSocket context: context host: ''.
+	new timeout: 5.
+	new connect.
+	stream := new
+]
+
+{ #category : 'accessing' }
+GRPCTLSTestServer >> session [
+
+	^ stream session
+]
+
+{ #category : 'accessing' }
+GRPCTLSTestServer >> stream [
+	"To the last client. nil when the handshake failed"
+
+	^ stream
+]
+
+{ #category : 'connecting' }
+GRPCTLSTestServer >> waitForHandshake [
+
+	(ending waitTimeoutSeconds: 5) ifTrue: [ TestResult failure signal: 'The handshake of the server does not end' ]
+]

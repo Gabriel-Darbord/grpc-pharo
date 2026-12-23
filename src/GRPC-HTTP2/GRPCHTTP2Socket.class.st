@@ -11,6 +11,9 @@ So the one that waits to write tries again every few milliseconds, and each time
 Class {
 	#name : 'GRPCHTTP2Socket',
 	#superclass : 'Socket',
+	#instVars : [
+		'whenClosing'
+	],
 	#category : 'GRPC-HTTP2',
 	#package : 'GRPC-HTTP2'
 }
@@ -19,6 +22,39 @@ Class {
 GRPCHTTP2Socket class >> millisecondsBetweenAttempts [
 
 	^ 5
+]
+
+{ #category : 'connection open/close' }
+GRPCHTTP2Socket >> close [
+
+	whenClosing ifNotNil: [ :block |
+			whenClosing := nil.
+			block value ].
+	super close
+]
+
+{ #category : 'receiving' }
+GRPCHTTP2Socket >> receiveNowInto: aByteArray [
+	"Does not wait. Answers how many bytes were here, 0 also when the connection has ended."
+
+	self dataAvailable ifFalse: [ ^ 0 ].
+	^ self
+		  primSocket: self socketHandle
+		  receiveDataInto: aByteArray
+		  startingAt: 1
+		  count: aByteArray size
+]
+
+{ #category : 'sending' }
+GRPCHTTP2Socket >> sendNow: aByteArray startIndex: startInteger count: countInteger [
+	"Does not wait. Answers how many bytes were taken, 0 when there is no room or no connection."
+
+	self isConnected ifFalse: [ ^ 0 ].
+	^ self
+		  primSocket: self socketHandle
+		  sendData: aByteArray
+		  startIndex: startInteger
+		  count: countInteger
 ]
 
 { #category : 'sending' }
@@ -40,4 +76,11 @@ GRPCHTTP2Socket >> sendSomeData: aByteArray startIndex: startInteger count: coun
 				ConnectionTimedOut signal: ('The other side has read nothing for {1} s' format: { timeoutSeconds }) ].
 			writeSemaphore waitTimeoutMilliseconds: self class millisecondsBetweenAttempts ].
 	^ sent
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2Socket >> whenClosing: aBlock [
+	"The block runs once, just before I close, and can still send something. TLS says there that it ends."
+
+	whenClosing := aBlock
 ]

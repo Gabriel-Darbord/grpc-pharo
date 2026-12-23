@@ -68,7 +68,7 @@ GRPCHTTP2StreamingTest >> bytes: anInteger [
 { #category : 'tests - channel' }
 GRPCHTTP2StreamingTest >> channel [
 
-	^ GRPCChannel endpoint: peer endpoint transport: GRPCHTTP2Transport new
+	^ GRPCChannel endpoint: peer endpoint transport: peer transport
 ]
 
 { #category : 'helpers' }
@@ -103,6 +103,12 @@ GRPCHTTP2StreamingTest >> inBackground: aBlock [
 GRPCHTTP2StreamingTest >> messagesOf: aGRPCStreamingCall [
 
 	^ Array streamContents: [ :output | aGRPCStreamingCall messagesDo: [ :each | output nextPut: each ] ]
+]
+
+{ #category : 'private' }
+GRPCHTTP2StreamingTest >> newPeer [
+
+	^ GRPCHTTP2SocketPeer new
 ]
 
 { #category : 'helpers' }
@@ -144,7 +150,7 @@ GRPCHTTP2StreamingTest >> resultOf: anAssociation [
 GRPCHTTP2StreamingTest >> setUp [
 
 	super setUp.
-	peer := GRPCHTTP2SocketPeer new
+	peer := self newPeer
 ]
 
 { #category : 'running' }
@@ -386,7 +392,7 @@ GRPCHTTP2StreamingTest >> testDeadlineCoversTheOpening [
 	"The server says nothing, not even its settings."
 
 	peer acceptInSilence.
-	connection := GRPCHTTP2Transport new connectTo: peer endpoint.
+	connection := peer transport connectTo: peer endpoint.
 	self should: [ self open: (self requestEndingAfter: 100) ] raise: GRPCDeadlineExceeded.
 	self assert: connection isClosed.
 	peer waitUntilDisconnected

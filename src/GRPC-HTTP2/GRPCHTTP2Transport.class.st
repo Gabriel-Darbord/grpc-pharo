@@ -6,7 +6,11 @@ I run each call of a GRPCChannel on a new HTTP/2 connection, and close it afterw
 	response := channel executeUnaryRequest: aGRPCRequest.
 	channel openStream: anotherGRPCRequest during: [ :call | call receive ]
 
-An https endpoint is reached with TLS. I do not check the certificate of the server. For anything else, give me a block that opens the stream:
+An https endpoint is reached with TLS, and the certificate of its server is checked. tlsSettings says how, and can give the client a certificate of its own:
+
+	transport tlsSettings certificateAuthoritiesFile: 'ca.pem'
+
+For anything else, give me a block that opens the stream. Then it is the block that decides about TLS, and tlsSettings is not used:
 
 	transport streamFactory: [ :endpoint |
 		(ZdcSocketStream on: GRPCHTTP2Socket newTCP)
@@ -24,7 +28,8 @@ Class {
 	#superclass : 'GRPCTransport',
 	#instVars : [
 		'streamFactory',
-		'defaultSocketTimeoutSeconds'
+		'defaultSocketTimeoutSeconds',
+		'tlsSettings'
 	],
 	#category : 'GRPC-HTTP2',
 	#package : 'GRPC-HTTP2'
@@ -85,7 +90,8 @@ GRPCHTTP2Transport >> executeUnaryRequest: aGRPCRequest endpoint: aGRPCEndpoint 
 GRPCHTTP2Transport >> initialize [
 
 	super initialize.
-	defaultSocketTimeoutSeconds := 30
+	defaultSocketTimeoutSeconds := 30.
+	tlsSettings := GRPCTLSSettings new
 ]
 
 { #category : 'private' }
@@ -104,15 +110,13 @@ GRPCHTTP2Transport >> openDefaultStreamTo: aGRPCEndpoint timeoutSeconds: timeout
 	address := self addressOf: aGRPCEndpoint timeoutSeconds: timeoutSeconds.
 	socket := GRPCHTTP2Socket newTCP.
 	^ [
-		  socketStream := (aGRPCEndpoint isSecure
-			                   ifTrue: [ GRPCHTTP2SecureStream ]
-			                   ifFalse: [ ZdcSocketStream ]) on: socket.
+		  socketStream := aGRPCEndpoint isSecure
+			                  ifTrue: [ GRPCHTTP2SecureStream on: socket settings: tlsSettings host: aGRPCEndpoint host ]
+			                  ifFalse: [ ZdcSocketStream on: socket ].
 		  socketStream
 			  timeout: timeoutSeconds;
 			  connectTo: address port: (self effectivePortFor: aGRPCEndpoint).
-		  aGRPCEndpoint isSecure ifTrue: [
-				  socketStream sslSession serverName: aGRPCEndpoint host.
-				  socketStream connect ].
+		  aGRPCEndpoint isSecure ifTrue: [ socketStream connect ].
 		  socketStream ] ifCurtailed: [ socket destroy ]
 ]
 
@@ -163,4 +167,17 @@ GRPCHTTP2Transport >> streamFactory [
 GRPCHTTP2Transport >> streamFactory: aBlockClosure [
 
 	streamFactory := aBlockClosure
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2Transport >> tlsSettings [
+	"Which servers an https endpoint accepts, and the certificate of the client. A stream factory does not use them."
+
+	^ tlsSettings
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2Transport >> tlsSettings: aGRPCTLSSettings [
+
+	tlsSettings := aGRPCTLSSettings
 ]
