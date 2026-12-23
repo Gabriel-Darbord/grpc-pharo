@@ -1,5 +1,5 @@
 "
-I check that one process can read from a socket while another one writes, with TLS and without. The TLS here is a fake one that needs no certificate.
+I check that one process can read from a socket while another one writes, with TLS and without.
 "
 Class {
 	#name : 'GRPCHTTP2DuplexTest',
@@ -7,14 +7,15 @@ Class {
 	#instVars : [
 		'listener',
 		'stream',
-		'server'
+		'server',
+		'secureServer'
 	],
 	#category : 'GRPC-Tests',
 	#package : 'GRPC-Tests'
 }
 
 { #category : 'helpers' }
-GRPCHTTP2DuplexTest >> assertReadsWhileAWriteWaitsTurning: aBoolean [
+GRPCHTTP2DuplexTest >> assertReadsWhileAWriteWaits [
 	"The writer has more than the system takes at once, so it waits with a part of its bytes in a buffer. What is read meanwhile must neither change them nor hold them up."
 
 	| written done start received |
@@ -33,9 +34,7 @@ GRPCHTTP2DuplexTest >> assertReadsWhileAWriteWaitsTurning: aBoolean [
 			| piece |
 			piece := ByteArray new: 100 withAll: each.
 			server
-				nextPutAll: (aBoolean
-						 ifTrue: [ self bytesTurned: piece ]
-						 ifFalse: [ piece ]);
+				nextPutAll: piece;
 				flush.
 			self assert: (stream next: 100) equals: piece ].
 	self deny: stream isDataAvailable.
@@ -43,14 +42,7 @@ GRPCHTTP2DuplexTest >> assertReadsWhileAWriteWaitsTurning: aBoolean [
 	received := server next: written size.
 	self deny: (done waitTimeoutSeconds: 4).
 	self assert: (Time millisecondsSince: start) < 4000.
-	aBoolean ifTrue: [ received := self bytesTurned: received ].
 	self assert: received = written description: 'The bytes have changed on their way'
-]
-
-{ #category : 'helpers' }
-GRPCHTTP2DuplexTest >> bytesTurned: aByteArray [
-
-	^ aByteArray collect: [ :each | 255 - each ]
 ]
 
 { #category : 'helpers' }
@@ -59,6 +51,14 @@ GRPCHTTP2DuplexTest >> connect: aStreamClass [
 	stream := aStreamClass on: GRPCHTTP2Socket newTCP.
 	stream connectTo: NetNameResolver loopBackAddress port: listener localPort.
 	server := ZdcSocketStream on: (listener waitForAcceptFor: 5)
+]
+
+{ #category : 'helpers' }
+GRPCHTTP2DuplexTest >> connectWithTLS [
+
+	secureServer := GRPCTLSTestServer new.
+	stream := secureServer connectWith: secureServer clientSettings host: 'localhost'.
+	server := secureServer stream
 ]
 
 { #category : 'running' }
@@ -75,19 +75,17 @@ GRPCHTTP2DuplexTest >> tearDown [
 	stream ifNotNil: [
 			stream socket destroy.
 			server socket destroy ].
+	secureServer ifNotNil: [ secureServer close ].
 	listener destroy.
 	super tearDown
 ]
 
 { #category : 'tests' }
 GRPCHTTP2DuplexTest >> testDoesNotWaitForARecordThatIsHere [
-	"The stream takes it from the socket in several pieces, and only the first is announced."
+	"The stream takes a record from the socket in several pieces, and only the first is announced."
 
 	| frames start |
-	self connect: GRPCHTTP2SecureStream.
-	stream instVarNamed: 'sslSession' put: (GRPCHTTP2FakeTLSSession new
-			 recordSize: 16000;
-			 yourself).
+	self connectWithTLS.
 	server
 		nextPutAll: (ByteArray new: 16000);
 		flush.
@@ -126,15 +124,14 @@ GRPCHTTP2DuplexTest >> testReadsAfterAWriteFoundNoRoom [
 GRPCHTTP2DuplexTest >> testReadsWhileAWriteWaits [
 
 	self connect: ZdcSocketStream.
-	self assertReadsWhileAWriteWaitsTurning: false
+	self assertReadsWhileAWriteWaits
 ]
 
 { #category : 'tests' }
 GRPCHTTP2DuplexTest >> testReadsWhileAWriteWaitsWithTLS [
 
-	self connect: GRPCHTTP2SecureStream.
-	stream instVarNamed: 'sslSession' put: GRPCHTTP2FakeTLSSession new.
-	self assertReadsWhileAWriteWaitsTurning: true
+	self connectWithTLS.
+	self assertReadsWhileAWriteWaits
 ]
 
 { #category : 'tests' }

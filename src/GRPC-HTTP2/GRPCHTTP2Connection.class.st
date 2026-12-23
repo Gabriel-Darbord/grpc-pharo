@@ -464,12 +464,17 @@ GRPCHTTP2Connection >> signalNetworkError: anError [
 
 { #category : 'private' }
 GRPCHTTP2Connection >> signalNetworkErrorsAsTransportErrorsDuring: aBlock [
-	"The socket signals its own errors. A caller needs to know one kind, and which server it is about."
+	"The socket signals its own errors. A caller needs to know one kind, and which server it is about. When a connection is cut after a GOAWAY, the GOAWAY says more."
 
 	^ [
-		  aBlock
-			  on: ConnectionClosed
-			  do: [ :error | self signalClosedByServer ] ]
+		  [
+			  aBlock
+				  on: ConnectionClosed
+				  do: [ :error | self signalClosedByServer ] ]
+			  on: GRPCTLSConnectionCut
+			  do: [ :error |
+					  goAwayFrame ifNotNil: [ self signalClosedByServer ].
+					  self signalNetworkError: error ] ]
 		  on: NetworkError , SocketError
 		  do: [ :error | self signalNetworkError: error ]
 ]

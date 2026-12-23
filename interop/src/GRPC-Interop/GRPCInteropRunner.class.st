@@ -37,7 +37,7 @@ GRPCInteropRunner class >> endpoint: aGRPCEndpoint [
 GRPCInteropRunner class >> runFromEnvironment [
 	"The interface with run.sh. The report is written before a failure is signalled."
 
-	| variables runner |
+	| variables runner secureRunner |
 	variables := OSPlatform current environment.
 	runner := self endpoint: (GRPCEndpoint fromString: (variables at: 'INTEROP_SERVER')).
 	runner
@@ -46,10 +46,19 @@ GRPCInteropRunner class >> runFromEnvironment [
 				 endpoint: (GRPCEndpoint fromString: (variables at: 'INTEROP_HEALTH'))
 				 driverUrl: (variables at: 'INTEROP_HEALTH_DRIVER'));
 		run.
-	(GRPCInteropReport on: runner)
+	secureRunner := GRPCInteropSecureRunner endpoint: (GRPCEndpoint fromString: (variables at: 'INTEROP_TLS_SERVER')).
+	secureRunner
+		tlsSettings: (GRPCTLSSettings new
+				 certificateAuthoritiesFile: (variables at: 'INTEROP_TLS_AUTHORITIES');
+				 serverName: (variables at: 'INTEROP_TLS_SERVER_NAME');
+				 yourself);
+		servers:
+		(GRPCInteropTLSServers in: (variables at: 'INTEROP_TLS_CASES') asFileReference driverUrl: (variables at: 'INTEROP_TLS_DRIVER'));
+		run.
+	(GRPCInteropReport on: runner secure: secureRunner)
 		variables: variables;
 		writeTo: (variables at: 'INTEROP_REPORT') asFileReference.
-	runner hasPassed ifFalse: [ self error: 'Some cases fail, see the report' ]
+	(runner hasPassed and: [ secureRunner hasPassed ]) ifFalse: [ self error: 'Some cases fail, see the report' ]
 ]
 
 { #category : 'accessing' }
@@ -257,9 +266,16 @@ GRPCInteropRunner >> missingCaseNames [
 								  each key } ] ]
 ]
 
+{ #category : 'reporting' }
+GRPCInteropRunner >> referenceVariableOf: aString [
+	"The environment variable that says how the Go client did in this case"
+
+	^ 'INTEROP_REFERENCE_' , aString
+]
+
 { #category : 'accessing' }
 GRPCInteropRunner >> requiredCaseNames [
-	"Of interop-test-descriptions.md, what the server of grpc-go supports without TLS"
+	"Of interop-test-descriptions.md, what the server of grpc-go supports without credentials"
 
 	^ {
 		  (#unary
@@ -273,14 +289,20 @@ GRPCInteropRunner >> requiredCaseNames [
 { #category : 'running' }
 GRPCInteropRunner >> run [
 
-	self serverCases do: [ :each |
-			each runAgainst: endpoint times: self callsPerCase within: self timeLimit.
-			self showCase: each ].
+	self runServerCases.
 	health runTimes: self callsPerCase within: self timeLimit.
 	self showCase: health watchCase.
 	headerCases run.
 	self show: 'header blocks' passed: headerCases hasPassed details: headerCases failures.
-	self missingCaseNames ifNotEmpty: [ :names | self show: 'standard cases that did not run' passed: false details: names ]
+	self showMissingCases
+]
+
+{ #category : 'running' }
+GRPCInteropRunner >> runServerCases [
+
+	self serverCases do: [ :each |
+			each runAgainst: endpoint times: self callsPerCase within: self timeLimit.
+			self showCase: each ]
 ]
 
 { #category : 'accessing' }
@@ -340,6 +362,12 @@ GRPCInteropRunner >> showLine: aString [
 		nextPutAll: aString;
 		lf;
 		flush
+]
+
+{ #category : 'reporting' }
+GRPCInteropRunner >> showMissingCases [
+
+	self missingCaseNames ifNotEmpty: [ :names | self show: 'standard cases that did not run' passed: false details: names ]
 ]
 
 { #category : 'cases' }

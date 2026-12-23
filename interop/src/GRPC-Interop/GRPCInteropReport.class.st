@@ -1,7 +1,7 @@
 "
-I write what the cases of a runner gave, as Markdown.
+I write what the cases of two runners gave, as Markdown: those without TLS, and those over TLS.
 
-	(GRPCInteropReport on: runner)
+	(GRPCInteropReport on: runner secure: secureRunner)
 		variables: OSPlatform current environment;
 		writeTo: 'REPORT.md' asFileReference
 
@@ -13,18 +13,30 @@ Class {
 	#instVars : [
 		'runner',
 		'stream',
-		'variables'
+		'variables',
+		'secureRunner'
 	],
 	#category : 'GRPC-Interop',
 	#package : 'GRPC-Interop'
 }
 
 { #category : 'instance creation' }
-GRPCInteropReport class >> on: aGRPCInteropRunner [
+GRPCInteropReport class >> on: aGRPCInteropRunner secure: aGRPCInteropSecureRunner [
 
 	^ self new
-		  setRunner: aGRPCInteropRunner;
+		  setRunner: aGRPCInteropRunner secure: aGRPCInteropSecureRunner;
 		  yourself
+]
+
+{ #category : 'private' }
+GRPCInteropReport >> countIn: aRunner of: aString [
+
+	| cases |
+	cases := aRunner allCases.
+	^ '{1} of {2} cases pass {3}' format: {
+			  (cases count: [ :each | each isPassed ]).
+			  cases size.
+			  aString }
 ]
 
 { #category : 'constants' }
@@ -32,6 +44,17 @@ GRPCInteropReport >> descriptionsCommit [
 	"The version of the descriptions that the expected values come from"
 
 	^ '50d122b438922ee55e7a2fc54655a05ba33ef293'
+]
+
+{ #category : 'private' }
+GRPCInteropReport >> handshakeIn: aGRPCInteropHandshakeCase [
+	"Why it is refused, when that is right"
+
+	| refusals |
+	refusals := aGRPCInteropHandshakeCase refusalTexts.
+	^ (aGRPCInteropHandshakeCase isPassed and: [ refusals isNotEmpty ])
+		  ifTrue: [ '<br>or: ' join: refusals ]
+		  ifFalse: [ self happenedIn: aGRPCInteropHandshakeCase ]
 ]
 
 { #category : 'private' }
@@ -43,16 +66,32 @@ GRPCInteropReport >> happenedIn: aCase [
 ]
 
 { #category : 'private' }
-GRPCInteropReport >> referenceResultOf: aCase [
+GRPCInteropReport >> openSSLVersion [
+	"The one that the library found on this computer. Each of its numbers has its own bits, and the last one moved in OpenSSL 3."
+
+	| number major |
+	number := GRPCOpenSSLLibrary critical: [ GRPCLibCrypto uniqueInstance versionNumber ].
+	major := number >> 28.
+	^ '{1}.{2}.{3}' format: {
+			  major.
+			  (number >> 20 bitAnd: 255).
+			  (number >> (major < 3
+					    ifTrue: [ 12 ]
+					    ifFalse: [ 4 ]) bitAnd: 255) }
+]
+
+{ #category : 'private' }
+GRPCInteropReport >> referenceResultOf: aCase in: aRunner [
 	"What the Go client of the same version got"
 
-	^ aCase referenceName ifNil: [ 'no such call' ] ifNotNil: [ :name | variables at: 'INTEROP_REFERENCE_' , name ]
+	^ aCase referenceName ifNil: [ 'no such call' ] ifNotNil: [ :name | variables at: (aRunner referenceVariableOf: name) ]
 ]
 
 { #category : 'initialization' }
-GRPCInteropReport >> setRunner: aGRPCInteropRunner [
+GRPCInteropReport >> setRunner: aGRPCInteropRunner secure: aGRPCInteropSecureRunner [
 
-	runner := aGRPCInteropRunner
+	runner := aGRPCInteropRunner.
+	secureRunner := aGRPCInteropSecureRunner
 ]
 
 { #category : 'private' }
@@ -87,13 +126,13 @@ GRPCInteropReport >> verdictOf: aCase [
 ]
 
 { #category : 'writing' }
-GRPCInteropReport >> writeDownloads [
+GRPCInteropReport >> writeDownloadsOf: aRunner [
 
 	self
-		writeParagraph: '## Download size';
+		writeParagraph: '### Download size';
 		writeParagraph: 'A request of a few bytes that asks for a body of the size given.';
 		writeTableOf: #( 'Enveloped' 'Message' 'Body' 'Expected' 'Happened' 'Result' ) aligned: '|---:|---:|---:|---|---|---|'.
-	runner downloadCases do: [ :each |
+	aRunner downloadCases do: [ :each |
 		| messageSize |
 		messageSize := GRPCInteropMessage sizeOfMessageWithBodySize: each responseBodySize.
 		self writeRow: {
@@ -103,6 +142,25 @@ GRPCInteropReport >> writeDownloads [
 			each expectedText.
 			(self happenedIn: each).
 			(self verdictOf: each) } ].
+	stream lf
+]
+
+{ #category : 'writing' }
+GRPCInteropReport >> writeHandshakes [
+
+	self
+		writeParagraph: '### Certificates and handshakes';
+		writeParagraph:
+			('Servers that `interop/tls` runs with the TLS of Go, each with a certificate made for the run. A server that has to be refused stands beside one that differs in this point only, and passes. "Refused" also means that the client has sent no headers of a call, and that the server has read no byte. Each case is run {1} times.'
+				 format: { secureRunner callsPerHandshake });
+		writeTableOf: #( 'Case' 'Expected' 'Happened' 'Result' 'Go client' ) aligned: '|---|---|---|---|---|'.
+	secureRunner handshakeCases do: [ :each |
+			self writeRow: {
+					each name.
+					each expectedText.
+					(self handshakeIn: each).
+					(self verdictOf: each).
+					each goClientText } ].
 	stream lf
 ]
 
@@ -132,7 +190,7 @@ GRPCInteropReport >> writeHeaderCases [
 GRPCInteropReport >> writeHealth [
 
 	self
-		writeParagraph: '## Health service';
+		writeParagraph: '### Health service';
 		writeParagraph:
 			'The health service of the same version of grpc-go, which `interop/health` runs. Each call watches a name the server does not know yet. The harness changes its status once the client has seen the one before, then the client cancels the watch and the server tells why the watch ended.';
 		writeTableOfCases: { runner health watchCase }
@@ -141,27 +199,28 @@ GRPCInteropReport >> writeHealth [
 { #category : 'writing' }
 GRPCInteropReport >> writeIntroduction [
 
-	| cases missing |
-	cases := runner allCases.
 	self
 		writeParagraph: '# grpc-pharo against the Go interoperability server';
 		writeParagraph: 'Written by `interop/run.sh`. Run it again instead of editing this file.';
 		writeList: {
 				('Library: the directory `src` with the Git tree `{1}`' format: { (variables at: 'INTEROP_TREE') }).
-				('Server: `google.golang.org/grpc/interop/server` {1}, without TLS' format: { (variables at: 'INTEROP_GRPC_GO') }).
+				('Server: `google.golang.org/grpc/interop/server` {1}' format: { (variables at: 'INTEROP_GRPC_GO') }).
 				('Image: {1}' format: { (variables at: 'INTEROP_PHARO') }).
-				('Each case: {1} calls, one after the other, each stopped after {2} seconds. A case ends at its first call that hangs.'
+				('OpenSSL: {1}' format: { self openSSLVersion }).
+				('Each case: {1} calls, one after the other, each stopped after {2} seconds, unless its section says otherwise. A case ends at its first call that hangs.'
 					 format: {
 							 runner callsPerCase.
 							 runner timeLimit asSeconds }) }.
 	stream lf.
 	self writeParagraph:
-		('**{1} of {2} cases pass.** A case passes when all its calls give what is expected, and none sends more DATA than the server had allowed by then.'
+		('**{1}, and {2}.** A case passes when all its calls give what is expected, and none sends more DATA than the server had allowed by then.'
 			 format: {
-					 (cases count: [ :each | each isPassed ]).
-					 cases size }).
-	missing := runner missingCaseNames.
-	missing ifNotEmpty: [ self writeParagraph: ('**Not run: {1}.**' format: { (', ' join: missing) }) ]
+					 (self countIn: runner of: 'without TLS').
+					 (self countIn: secureRunner of: 'over TLS') }).
+	{
+		runner.
+		secureRunner } do: [ :each |
+		each missingCaseNames ifNotEmpty: [ :names | self writeParagraph: ('**Not run: {1}.**' format: { (', ' join: names) }) ] ]
 ]
 
 { #category : 'private' }
@@ -184,12 +243,15 @@ GRPCInteropReport >> writeOn: aStream [
 	stream := aStream.
 	self
 		writeIntroduction;
-		writeStandardCases;
-		writeStreamCases;
+		writeParagraph: '## Without TLS';
+		writeServerCasesOf: runner;
 		writeHealth;
-		writeUploads;
-		writeDownloads;
-		writeSharedCases;
+		writeParagraph: '## Over TLS';
+		writeParagraph:
+			'The same server and the same cases, with `-use_tls`. The server has the test certificate of grpc-go for `foo.test.google.fr`, and refuses a client that does not offer `h2`. Both clients check the certificate against the test authority of grpc-go.';
+		writeServerCasesOf: secureRunner;
+		writeHandshakes;
+		writeTransfers;
 		writeHeaderCases;
 		writeUncovered
 ]
@@ -208,36 +270,47 @@ GRPCInteropReport >> writeRow: cells [
 ]
 
 { #category : 'writing' }
-GRPCInteropReport >> writeSharedCases [
+GRPCInteropReport >> writeServerCasesOf: aRunner [
 
 	self
-		writeParagraph: '## Calls that share a connection';
-		writeParagraph:
-			'In the other cases each call has a connection of its own. Here all calls of a case use the same one, so they also share its windows and its header tables. Each stream is followed by a unary call.';
-		writeTableOfCases: runner sharedCases , runner sharedStreamCases
+		writeStandardCasesOf: aRunner;
+		writeStreamCasesOf: aRunner;
+		writeUploadsOf: aRunner;
+		writeDownloadsOf: aRunner;
+		writeSharedCasesOf: aRunner
 ]
 
 { #category : 'writing' }
-GRPCInteropReport >> writeStandardCases [
+GRPCInteropReport >> writeSharedCasesOf: aRunner [
 
 	self
-		writeParagraph: '## Standard cases, unary';
+		writeParagraph: '### Calls that share a connection';
+		writeParagraph:
+			'In the other cases each call has a connection of its own. Here all calls of a case use the same one, so they also share its windows and its header tables. Each stream is followed by a unary call.';
+		writeTableOfCases: aRunner sharedCases , aRunner sharedStreamCases
+]
+
+{ #category : 'writing' }
+GRPCInteropReport >> writeStandardCasesOf: aRunner [
+
+	self
+		writeParagraph: '### Standard cases, unary';
 		writeParagraph:
 			('Those of the [interoperability test descriptions](https://github.com/grpc/grpc/blob/{1}/doc/interop-test-descriptions.md).'
 				 format: { self descriptionsCommit });
 		writeParagraph:
 			'The last column is the Go client of the same version against the same server, run once for each case before the client of this library. In its `custom_metadata` it sends and asks for one byte, instead of the sizes of the description. The second `custom_metadata` here does the same.';
-		writeTableOfStandard: runner standardCases
+		writeTableOfStandard: aRunner standardCases of: aRunner
 ]
 
 { #category : 'writing' }
-GRPCInteropReport >> writeStreamCases [
+GRPCInteropReport >> writeStreamCasesOf: aRunner [
 
 	self
-		writeParagraph: '## Standard cases, streaming';
+		writeParagraph: '### Standard cases, streaming';
 		writeParagraph:
 			'Of `custom_metadata` and `status_code_and_message`, this is the half that uses `FullDuplexCall`; the Go client runs both halves as one case. The last case is not in the descriptions: it waits for a message when its deadline passes, while the one before it is often still connecting.';
-		writeTableOfStandard: runner streamCases
+		writeTableOfStandard: aRunner streamCases of: aRunner
 ]
 
 { #category : 'private' }
@@ -262,7 +335,7 @@ GRPCInteropReport >> writeTableOfCases: cases [
 ]
 
 { #category : 'private' }
-GRPCInteropReport >> writeTableOfStandard: cases [
+GRPCInteropReport >> writeTableOfStandard: cases of: aRunner [
 
 	self writeTableOf: #( 'Case' 'Expected' 'Happened' 'Result' 'Go client' ) aligned: '|---|---|---|---|---|'.
 	cases do: [ :each |
@@ -271,7 +344,7 @@ GRPCInteropReport >> writeTableOfStandard: cases [
 					each expectedText.
 					(self happenedIn: each).
 					(self verdictOf: each).
-					(self referenceResultOf: each) } ].
+					(self referenceResultOf: each in: aRunner) } ].
 	stream lf
 ]
 
@@ -283,25 +356,46 @@ GRPCInteropReport >> writeTo: aFileReference [
 ]
 
 { #category : 'writing' }
+GRPCInteropReport >> writeTransfers [
+
+	self
+		writeParagraph: '### Pieces and many connections';
+		writeList: {
+				('{1}: {2} calls through a peer that passes on at most 1 byte at a time in the first call, 2 in the second, and so on. Each sends large messages while the server sends them back. {3}, {4}.'
+					 format: {
+							 secureRunner piecesCase name.
+							 secureRunner pieceSizes.
+							 (self happenedIn: secureRunner piecesCase).
+							 (self verdictOf: secureRunner piecesCase) }).
+				('{1}: {2} connections, one after the other. Afterwards {3}. {4}, {5}.' format: {
+							 secureRunner manyConnections name.
+							 secureRunner connectionCount asStringWithCommas.
+							 secureRunner manyConnections expectedText.
+							 (self happenedIn: secureRunner manyConnections).
+							 (self verdictOf: secureRunner manyConnections) }) }.
+	stream lf
+]
+
+{ #category : 'writing' }
 GRPCInteropReport >> writeUncovered [
 
 	self
 		writeParagraph: '## Not covered';
 		writeList:
 			#( 'The cases with compression, such as `server_compressed_streaming`: this server does not support it. The tests of the library cover it.'
-			   'The cases for credentials and load balancers, and TLS.' )
+			   'The cases for credentials of a user and for load balancers.' )
 ]
 
 { #category : 'writing' }
-GRPCInteropReport >> writeUploads [
+GRPCInteropReport >> writeUploadsOf: aRunner [
 
 	self
-		writeParagraph: '## Upload size';
+		writeParagraph: '### Upload size';
 		writeParagraph:
 			'A request with a body of the size given, whose answer is empty. "Past the window" is the most bytes that were sent beyond what the server had allowed. "In one write" gives TCP the same bytes in fewer pieces.';
 		writeTableOf: #( 'Enveloped' 'Message' 'Body' 'Past the window' 'Expected' 'Happened' 'Result' )
 		aligned: '|---:|---:|---:|---:|---|---|---|'.
-	runner uploadCases do: [ :each |
+	aRunner uploadCases do: [ :each |
 		self writeRow: {
 			(self uploadSizeOf: each).
 			each requestSize asStringWithCommas.

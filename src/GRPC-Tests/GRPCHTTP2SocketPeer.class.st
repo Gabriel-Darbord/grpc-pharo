@@ -61,9 +61,7 @@ GRPCHTTP2SocketPeer >> acceptInSilence [
 GRPCHTTP2SocketPeer >> acceptWith: aBlock [
 
 	socket := listener waitForAcceptFor: 5.
-	stream := (ZdcSocketStream on: socket)
-		          timeout: 5;
-		          yourself.
+	stream := self newStream.
 	aBlock value.
 	accepting signal
 ]
@@ -106,7 +104,7 @@ GRPCHTTP2SocketPeer >> connect [
 
 	self forgetClient.
 	self accept.
-	^ GRPCHTTP2Transport new connectTo: self endpoint
+	^ self transport connectTo: self endpoint
 ]
 
 { #category : 'connecting' }
@@ -208,8 +206,7 @@ GRPCHTTP2SocketPeer >> initialWindowSize: anInteger [
 GRPCHTTP2SocketPeer >> initialize [
 
 	super initialize.
-	listener := Socket newTCP.
-	listener listenOn: 0 backlogSize: 8 interface: NetNameResolver loopBackAddress.
+	listener := self newListener.
 	initialWindowSize := 65535.
 	helpers := OrderedCollection new.
 	errors := OrderedCollection new.
@@ -232,6 +229,21 @@ GRPCHTTP2SocketPeer >> lastMessageIsCompressed [
 GRPCHTTP2SocketPeer >> lastStreamId [
 
 	^ lastStreamId
+]
+
+{ #category : 'private' }
+GRPCHTTP2SocketPeer >> newListener [
+
+	^ GRPCHTTP2TestListener newOnLoopback
+]
+
+{ #category : 'private' }
+GRPCHTTP2SocketPeer >> newStream [
+	"To the client that is on the socket"
+
+	^ (ZdcSocketStream on: socket)
+		  timeout: 5;
+		  yourself
 ]
 
 { #category : 'reading' }
@@ -494,6 +506,13 @@ GRPCHTTP2SocketPeer >> takeCredit: anInteger [
 	self waitForCall.
 	self readUntil: [ self responseCredit >= anInteger ].
 	#( 0 ) , { lastStreamId } do: [ :id | responseCredit at: id put: (responseCredit at: id) - anInteger ]
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2SocketPeer >> transport [
+	"A new one, for a client of mine"
+
+	^ GRPCHTTP2Transport new
 ]
 
 { #category : 'reading' }
