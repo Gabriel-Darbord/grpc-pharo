@@ -69,4 +69,6 @@ jobs:
         working-directory: ${{ runner.temp }}/pharo
         run: |
           & "$env:RUNNER_TEMP/vm/PharoConsole.exe" --headless ci.image test --fail-on-failure 'GRPC-Tests' | Out-Host
-          exit $LASTEXITCODE
+          $status = $LASTEXITCODE
+          & "$env:RUNNER_TEMP/vm/PharoConsole.exe" --headless ci.image eval "String streamContents: [ :s | { GRPCHTTP2DuplexTest->#testReadsWhileAWriteWaits. GRPCHTTP2StreamingTest->#testAnswersThatNobodyReadsDoNotPileUp. GRPCHTTP2SocketTest->#testRefusedConnectionIsATransportError } do: [ :a | [ (a key selector: a value) runCase. s << 'ok' ] on: Exception do: [ :e | s << 'DETAIL ' << a value << ' ' << e class name << ': ' << e messageText asString; cr. (e signalerContext stack first: 12) do: [ :c | s << '  ' << c printString; cr ] ] ] ]" | Out-Host
+          exit $status

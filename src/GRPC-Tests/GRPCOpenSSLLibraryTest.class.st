@@ -28,11 +28,14 @@ GRPCOpenSSLLibraryTest >> testHasATextForAnErrorWithoutAName [
 
 { #category : 'tests' }
 GRPCOpenSSLLibraryTest >> testLooksInTheSystemFirstOnLinux [
+	"The first name has no directory. This also runs on Windows, whose paths have another separator."
 
 	| candidates |
 	candidates := GRPCLibSSL uniqueInstance unixCandidatesOfVersion: '3'.
 	self assert: candidates first equals: 'libssl.so.3'.
-	candidates allButFirstDo: [ :each | self assert: (each endsWith: '/libssl.so.3') ]
+	candidates allButFirstDo: [ :each |
+			self assert: each asFileReference basename equals: 'libssl.so.3'.
+			self assert: each asFileReference isAbsolute ]
 ]
 
 { #category : 'tests' }
