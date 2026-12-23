@@ -12,7 +12,9 @@ Class {
 	#instVars : [
 		'wire',
 		'holdsWrites',
-		'bytesBeyondWindow'
+		'bytesBeyondWindow',
+		'tlsSettings',
+		'headersSent'
 	],
 	#category : 'GRPC-Interop',
 	#package : 'GRPC-Interop'
@@ -30,7 +32,15 @@ GRPCInteropRecorder >> finishWire [
 
 	wire ifNil: [ ^ self ].
 	bytesBeyondWindow := bytesBeyondWindow max: wire bytesBeyondWindow.
+	headersSent := headersSent + wire headersSent.
 	wire := nil
+]
+
+{ #category : 'accessing' }
+GRPCInteropRecorder >> headersSent [
+	"How many HEADERS frames were sent, on all the connections that have ended. Each call starts with one."
+
+	^ headersSent
 ]
 
 { #category : 'recording' }
@@ -51,7 +61,8 @@ GRPCInteropRecorder >> initialize [
 
 	super initialize.
 	holdsWrites := false.
-	bytesBeyondWindow := 0
+	bytesBeyondWindow := 0.
+	headersSent := 0
 ]
 
 { #category : 'reporting' }
@@ -75,10 +86,18 @@ GRPCInteropRecorder >> record: aSocketStream [
 ]
 
 { #category : 'recording' }
+GRPCInteropRecorder >> tlsSettings: aGRPCTLSSettings [
+	"For an https endpoint"
+
+	tlsSettings := aGRPCTLSSettings
+]
+
+{ #category : 'recording' }
 GRPCInteropRecorder >> transport [
 
 	| transport |
 	transport := GRPCHTTP2Transport new.
+	tlsSettings ifNotNil: [ transport tlsSettings: tlsSettings ].
 	^ transport
 		  streamFactory: [ :endpoint |
 			  self record: (transport openDefaultStreamTo: endpoint timeoutSeconds: transport defaultSocketTimeoutSeconds) ];

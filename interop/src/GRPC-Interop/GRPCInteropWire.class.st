@@ -78,6 +78,12 @@ GRPCInteropWire >> frames [
 	^ Array streamContents: [ :frames | chunks do: [ :each | self writeFramesOf: each after: pending on: frames ] ]
 ]
 
+{ #category : 'accessing' }
+GRPCInteropWire >> headersSent [
+
+	^ self frames count: [ :each | each isSent and: [ each isHeaders ] ]
+]
+
 { #category : 'initialization' }
 GRPCInteropWire >> holdWrites [
 
