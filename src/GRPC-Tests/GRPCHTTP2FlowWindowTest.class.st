@@ -43,6 +43,22 @@ GRPCHTTP2FlowWindowTest >> testHasNothingToGiveBelowZero [
 ]
 
 { #category : 'tests' }
+GRPCHTTP2FlowWindowTest >> testReceiveWindowGivesBackOnlyWhatIsReleased [
+
+	| window |
+	window := GRPCHTTP2ReceiveWindow new.
+	window hold: 65535.
+	self assert: window takeCredit equals: 0.
+	self should: [ window hold: 1 ] raise: GRPCProtocolError.
+	window release: 32767.
+	self assert: window takeCredit equals: 0.
+	window release: 1.
+	self assert: window takeCredit equals: 32768.
+	window hold: 32768.
+	self should: [ window hold: 1 ] raise: GRPCProtocolError
+]
+
+{ #category : 'tests' }
 GRPCHTTP2FlowWindowTest >> testRefusesMoreThanItGave [
 
 	| window |

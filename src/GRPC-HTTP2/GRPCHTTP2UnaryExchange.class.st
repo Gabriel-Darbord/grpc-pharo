@@ -11,50 +11,24 @@ The connection drives me. It asks me for DATA frames while the server gives room
 "
 Class {
 	#name : 'GRPCHTTP2UnaryExchange',
-	#superclass : 'Object',
+	#superclass : 'GRPCHTTP2Exchange',
 	#instVars : [
-		'streamId',
-		'request',
-		'unsentBytes',
-		'sendWindow',
-		'receiveWindow',
-		'accumulator',
-		'resetCode'
+		'unsentBytes'
 	],
 	#category : 'GRPC-HTTP2',
 	#package : 'GRPC-HTTP2'
 }
 
-{ #category : 'instance creation' }
-GRPCHTTP2UnaryExchange class >> streamId: anInteger request: aGRPCRequest sendWindowSize: sizeInteger [
-
-	^ self new setStreamId: anInteger request: aGRPCRequest sendWindowSize: sizeInteger
-]
-
-{ #category : 'initialization' }
-GRPCHTTP2UnaryExchange >> initialize [
-
-	super initialize.
-	receiveWindow := GRPCHTTP2ReceiveWindow new.
-	accumulator := GRPCHTTP2ResponseAccumulator new
-]
-
 { #category : 'testing' }
-GRPCHTTP2UnaryExchange >> isFinished [
+GRPCHTTP2UnaryExchange >> hasDataFor: anInteger [
 
-	^ self isReset or: [ accumulator isComplete ]
+	^ self isRequestSent not and: [ (anInteger min: sendWindow available) > 0 ]
 ]
 
 { #category : 'testing' }
 GRPCHTTP2UnaryExchange >> isRequestSent [
 
 	^ unsentBytes atEnd
-]
-
-{ #category : 'testing' }
-GRPCHTTP2UnaryExchange >> isReset [
-
-	^ resetCode isNotNil
 ]
 
 { #category : 'sending' }
@@ -78,58 +52,20 @@ GRPCHTTP2UnaryExchange >> receiveData: aGRPCHTTP2DataFrame [
 		  ifFalse: [ receiveWindow takeCredit ]
 ]
 
-{ #category : 'receiving' }
-GRPCHTTP2UnaryExchange >> receiveHeaders: aGRPCHTTP2HeadersFrame [
-
-	accumulator consumeHeadersFrame: aGRPCHTTP2HeadersFrame
-]
-
-{ #category : 'receiving' }
-GRPCHTTP2UnaryExchange >> resetWithCode: anInteger [
-
-	resetCode := anInteger
-]
-
 { #category : 'accessing' }
 GRPCHTTP2UnaryExchange >> response [
 	"The response with its message decompressed. Signals an error when the server reset the stream instead of answering, or when its message is wrong."
 
-	resetCode ifNotNil: [ self signalReset ].
+	self isReset ifTrue: [ self resetError signal ].
 	^ accumulator response
 		  checkIsUnary;
 		  decompressMessagesUpTo: request maxDecompressedSize;
 		  yourself
 ]
 
-{ #category : 'accessing' }
-GRPCHTTP2UnaryExchange >> sendWindow [
-
-	^ sendWindow
-]
-
 { #category : 'initialization' }
 GRPCHTTP2UnaryExchange >> setStreamId: anInteger request: aGRPCRequest sendWindowSize: sizeInteger [
 
-	streamId := anInteger.
-	request := aGRPCRequest.
-	unsentBytes := aGRPCRequest framedPayload readStream.
-	sendWindow := GRPCHTTP2FlowWindow size: sizeInteger
-]
-
-{ #category : 'private' }
-GRPCHTTP2UnaryExchange >> signalReset [
-
-	GRPCTransportError signal: (String streamContents: [ :stream |
-		 stream
-			 nextPutAll: 'The server reset the call ';
-			 nextPutAll: request path;
-			 nextPutAll: ' (RST_STREAM) with ';
-			 nextPutAll: (GRPCHTTP2ErrorCode describe: resetCode).
-		 resetCode = GRPCHTTP2ErrorCode refusedStream ifTrue: [ stream nextPutAll: ', before it started on the call' ] ])
-]
-
-{ #category : 'accessing' }
-GRPCHTTP2UnaryExchange >> streamId [
-
-	^ streamId
+	super setStreamId: anInteger request: aGRPCRequest sendWindowSize: sizeInteger.
+	unsentBytes := aGRPCRequest framedPayload readStream
 ]

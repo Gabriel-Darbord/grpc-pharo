@@ -46,6 +46,12 @@ GRPCHTTP2ResponseAccumulator >> endResponse: aGRPCHTTP2HeadersFrame [
 	complete := true
 ]
 
+{ #category : 'testing' }
+GRPCHTTP2ResponseAccumulator >> hasHeaders [
+
+	^ response httpStatus isNotNil
+]
+
 { #category : 'initialization' }
 GRPCHTTP2ResponseAccumulator >> initialize [
 
@@ -61,10 +67,31 @@ GRPCHTTP2ResponseAccumulator >> isComplete [
 	^ complete
 ]
 
+{ #category : 'testing' }
+GRPCHTTP2ResponseAccumulator >> isGRPC [
+	"Whether the headers can start a gRPC response. A server that leaves out the type is given the benefit of the doubt."
+
+	^ response httpStatus = 200 and: [ response contentType isNil or: [ response contentType beginsWith: 'application/grpc' ] ]
+]
+
+{ #category : 'testing' }
+GRPCHTTP2ResponseAccumulator >> isTrailersOnly [
+	"Whether the first headers were also the last ones"
+
+	^ complete and: [ response initialMetadata == response trailingMetadata ]
+]
+
 { #category : 'private' }
 GRPCHTTP2ResponseAccumulator >> metadataFromHeaders: headers [
 
 	^ GRPCMetadata fromHttpHeaderAssociations: (headers reject: [ :each | each key beginsWith: ':' ])
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2ResponseAccumulator >> partialResponse [
+	"What is known so far, without the messages"
+
+	^ response
 ]
 
 { #category : 'accessing' }
@@ -107,4 +134,11 @@ GRPCHTTP2ResponseAccumulator >> statusIn: headers [
 	"Answers nil when no header gives the HTTP status."
 
 	^ headers detect: [ :each | each key = ':status' ] ifFound: [ :header | header value asInteger ] ifNone: [ nil ]
+]
+
+{ #category : 'initialization' }
+GRPCHTTP2ResponseAccumulator >> writePayloadOn: aGRPCByteQueue [
+	"In place of keeping it. My response then has no messages."
+
+	payload := aGRPCByteQueue
 ]
