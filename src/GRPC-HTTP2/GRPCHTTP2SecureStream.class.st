@@ -38,7 +38,9 @@ Class {
 
 { #category : 'instance creation' }
 GRPCHTTP2SecureStream class >> on: aGRPCHTTP2Socket context: aGRPCTLSContext host: aString [
+	"The end of the handshake and the first request are small writes that follow each other, so the socket must not hold them back."
 
+	aGRPCHTTP2Socket sendWithoutDelay.
 	^ (self on: aGRPCHTTP2Socket)
 		  setContext: aGRPCTLSContext host: aString;
 		  yourself

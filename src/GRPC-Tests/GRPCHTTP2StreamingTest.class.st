@@ -526,11 +526,15 @@ GRPCHTTP2StreamingTest >> testGivesNoRoomForWhatNobodyReceives [
 	self assert: peer responseCreditOfStream equals: 0.
 	self assert: peer responseCreditOfConnection > 32767.
 	8 timesRepeat: [ call receive ].
-	peer readFor: 50.
+	peer
+		readUntil: [ peer responseCreditOfStream >= 32768 ];
+		readFor: 50.
 	self assert: peer responseCreditOfStream equals: 32768.
 	peer sendData: #[ 0 ].
 	8 timesRepeat: [ call receive ].
-	peer readFor: 50.
+	peer
+		readUntil: [ peer responseCreditOfStream >= 65535 ];
+		readFor: 50.
 	self assert: peer responseCreditOfStream equals: 65535
 ]
 
@@ -1069,11 +1073,15 @@ GRPCHTTP2StreamingTest >> testSendsWithinTheWindowOfTheStream [
 	peer initialWindowSize: 10.
 	self open.
 	result := self inBackground: [ call send: (self bytes: 20) ].
-	peer readFor: 50.
+	peer
+		readUntil: [ peer receivedSize = 10 ];
+		readFor: 50.
 	self assert: peer receivedSize equals: 10.
 	self assertWaits: result.
-	peer grant: 14 onStream: 1.
-	peer readFor: 50.
+	peer
+		grant: 14 onStream: 1;
+		readUntil: [ peer receivedSize = 24 ];
+		readFor: 50.
 	self assertWaits: result.
 	peer grant: 1 onStream: 1.
 	self assert: peer nextMessage equals: (self bytes: 20).

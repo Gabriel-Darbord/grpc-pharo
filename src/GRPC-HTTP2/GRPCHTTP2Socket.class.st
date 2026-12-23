@@ -78,6 +78,13 @@ GRPCHTTP2Socket >> sendSomeData: aByteArray startIndex: startInteger count: coun
 	^ sent
 ]
 
+{ #category : 'sending' }
+GRPCHTTP2Socket >> sendWithoutDelay [
+	"Sends small writes at once too. Without this, the system holds a small write back until the other side has confirmed the one before (Nagle's algorithm), and Linux can take 40 ms to confirm."
+
+	self setOption: 'TCP_NODELAY' value: true
+]
+
 { #category : 'accessing' }
 GRPCHTTP2Socket >> whenClosing: aBlock [
 	"The block runs once, just before I close, and can still send something. TLS says there that it ends."

@@ -67,7 +67,8 @@ names, except the one in development, and the interoperability cases. The check
 `All jobs passed` is the one a merge waits for.
 
 `optional.yml` runs the tests on the Pharo in development, which can break for
-reasons outside of this repository. No merge waits for it.
+reasons outside of this repository, and the tests of TLS on Windows. No merge waits
+for it.
 
 `changes.yml` decides if a change needs these jobs. A change that touches only
 documentation does not.

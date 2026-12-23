@@ -193,6 +193,13 @@ GRPCHTTP2SecureStreamTest >> testChangesKeysInTheMiddle [
 			self assertExchange ]
 ]
 
+{ #category : 'tests' }
+GRPCHTTP2SecureStreamTest >> testDoesNotHoldSmallWritesBack [
+
+	self connect.
+	self deny: (client socket getOption: 'TCP_NODELAY') second equals: 0
+]
+
 { #category : 'tests - end' }
 GRPCHTTP2SecureStreamTest >> testFreesTheMemoryOfOpenSSL [
 	"Closed by the user, by the server, and by a failure"
