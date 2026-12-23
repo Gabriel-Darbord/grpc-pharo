@@ -87,7 +87,14 @@ GRPCHTTP2StreamingTest >> defaultTimeLimit [
 
 { #category : 'helpers' }
 GRPCHTTP2StreamingTest >> inBackground: aBlock [
-	"Runs the block in a process that waits for the server. Answers an association: its key is signalled at the end, and its value is a collection with what the block answered, or with the class of its error."
+	"Runs the block in a process that waits for the server, see inBackground:at:."
+
+	^ self inBackground: aBlock at: Processor activePriority + 1
+]
+
+{ #category : 'helpers' }
+GRPCHTTP2StreamingTest >> inBackground: aBlock at: anInteger [
+	"Runs the block in a process of that priority. Answers an association: its key is signalled at the end, and its value is a collection with what the block answered, or with the class of its error."
 
 	| result |
 	result := Semaphore new -> OrderedCollection new.
@@ -95,7 +102,7 @@ GRPCHTTP2StreamingTest >> inBackground: aBlock [
 		result value add: ([ aBlock value ]
 				 on: Error
 				 do: [ :error | error class ]).
-		result key signal ] forkAt: Processor activePriority + 1.
+		result key signal ] forkAt: anInteger.
 	^ result
 ]
 
@@ -357,6 +364,26 @@ GRPCHTTP2StreamingTest >> testChannelEndsTheCallWithItsBlock [
 		equals: #[ 1 ].
 	self assert: call status codeName equals: 'CANCELLED'.
 	peer waitUntilDisconnected
+]
+
+{ #category : 'tests - ending' }
+GRPCHTTP2StreamingTest >> testClosedConnectionEndsAUnaryCall [
+	"The program closes it from another process. The call runs before that process, in turns with it, and after it."
+
+	#( 1 0 -1 ) do: [ :difference |
+			| result |
+			connection := peer connect.
+			result := self
+				          inBackground: [
+						          connection
+							          executeUnaryRequest: (GRPCRequest service: 'test.Service' method: 'Call' payload: #[ 1 ])
+							          defaultMetadata: GRPCMetadata new
+							          userAgent: nil ]
+				          at: Processor activePriority + difference.
+			peer waitForEndOfRequest.
+			self wait: 20 milliSeconds.
+			connection close.
+			self assert: (self resultOf: result) equals: GRPCTransportError ]
 ]
 
 { #category : 'tests - ending' }

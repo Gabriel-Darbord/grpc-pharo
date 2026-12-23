@@ -92,6 +92,22 @@ GRPCHTTP2SecureStreamTest >> echo: anInteger [
 ]
 
 { #category : 'private' }
+GRPCHTTP2SecureStreamTest >> errorClassOf: aBlock at: anInteger in: anOrderedCollection [
+	"Runs the block in a process of that priority, which adds the class of its error, or nil. Answers a semaphore that is signalled then."
+
+	| ending |
+	ending := Semaphore new.
+	[
+		anOrderedCollection add: ([
+				 aBlock value.
+				 nil ]
+				 on: Error
+				 do: [ :error | error class ]).
+		ending signal ] forkAt: anInteger.
+	^ ending
+]
+
+{ #category : 'private' }
 GRPCHTTP2SecureStreamTest >> serveNames: aString [
 
 	server certificate: (server authority issueFor: aString)
@@ -171,6 +187,20 @@ GRPCHTTP2SecureStreamTest >> testAcceptsTheNameInTheSettings [
 				 yourself)
 		host: 'localhost'.
 	self assertExchange
+]
+
+{ #category : 'tests' }
+GRPCHTTP2SecureStreamTest >> testAsksForSettings [
+	"The messages that open any stream do not say which certificate to accept."
+
+	| socket |
+	socket := GRPCHTTP2Socket newTCP.
+	[
+		self
+			should: [ GRPCHTTP2SecureStream on: socket ]
+			raise: GRPCTLSError
+			whoseDescriptionIncludes: 'on:settings:host:'
+			description: 'The error names the message to use' ] ensure: [ socket destroy ]
 ]
 
 { #category : 'tests - end' }
@@ -340,6 +370,22 @@ GRPCHTTP2SecureStreamTest >> testRefusesAnotherName [
 	self assertRefusesWith: server clientSettings host: 'example.com' because: 'hostname mismatch'
 ]
 
+{ #category : 'tests - end' }
+GRPCHTTP2SecureStreamTest >> testSaysThatItIsClosed [
+	"To a program that goes on with it"
+
+	self connect.
+	client close.
+	self should: [ client next ] raise: ConnectionClosed.
+	self
+		should: [
+				client
+					nextPutAll: #[ 1 2 3 ];
+					flush ]
+		raise: ConnectionClosed.
+	self deny: client isDataAvailable
+]
+
 { #category : 'tests - client certificate' }
 GRPCHTTP2SecureStreamTest >> testSendsTheCertificateOfTheClient [
 
@@ -491,4 +537,27 @@ GRPCHTTP2SecureStreamTest >> testTellsTheServerWhyItIsRefused [
 
 	self should: [ self connectWith: GRPCTLSSettings new host: 'localhost' ] raise: GRPCTLSError.
 	self assert: (server failure messageText includesSubstring: 'unknown ca')
+]
+
+{ #category : 'tests - end' }
+GRPCHTTP2SecureStreamTest >> testTellsThoseWhoWaitThatItIsClosed [
+	"One process reads and another one writes, while I close the stream as a connection does. They run before me, in turns with me, and after me."
+
+	#( 1 0 -1 ) do: [ :difference |
+			| errors endings |
+			errors := OrderedCollection new.
+			self connect.
+			endings := {
+				           [ client next: 3 ].
+				           [
+					           client
+						           nextPutAll: (ByteArray new: 32 * 1024 * 1024);
+						           flush ] } collect: [ :each | self errorClassOf: each at: Processor activePriority + difference in: errors ].
+			50 milliSeconds wait.
+			self assertEmpty: errors.
+			(GRPCHTTP2FrameStream on: client) close.
+			endings do: [ :each | self deny: (each waitTimeoutSeconds: 4) ].
+			self assert: errors asArray equals: {
+					ConnectionClosed.
+					ConnectionClosed } ]
 ]

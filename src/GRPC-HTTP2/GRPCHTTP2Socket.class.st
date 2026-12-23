@@ -59,10 +59,12 @@ GRPCHTTP2Socket >> sendNow: aByteArray startIndex: startInteger count: countInte
 
 { #category : 'sending' }
 GRPCHTTP2Socket >> sendSomeData: aByteArray startIndex: startInteger count: countInteger for: timeoutSeconds [
-	"Waits until there is room for at least one byte. Answers how many bytes were taken."
+	"Waits until there is room for at least one byte. Answers how many bytes were taken. Another process can destroy me meanwhile, which also takes the semaphores away."
 
-	| start sent |
+	| start sent reading writing |
 	start := Time millisecondClockValue.
+	reading := readSemaphore.
+	writing := writeSemaphore.
 	[
 		self isConnected ifFalse: [ ConnectionClosed signal: 'The other side has closed the connection' ].
 		sent := self
@@ -71,10 +73,10 @@ GRPCHTTP2Socket >> sendSomeData: aByteArray startIndex: startInteger count: coun
 			        startIndex: startInteger
 			        count: countInteger.
 		sent > 0 ] whileFalse: [
-			readSemaphore signal.
+			reading signal.
 			(Time millisecondsSince: start) < (timeoutSeconds * 1000) ifFalse: [
 				ConnectionTimedOut signal: ('The other side has read nothing for {1} s' format: { timeoutSeconds }) ].
-			writeSemaphore waitTimeoutMilliseconds: self class millisecondsBetweenAttempts ].
+			writing waitTimeoutMilliseconds: self class millisecondsBetweenAttempts ].
 	^ sent
 ]
 

@@ -37,11 +37,18 @@ Class {
 }
 
 { #category : 'instance creation' }
+GRPCHTTP2SecureStream class >> on: aSocket [
+	"The messages of my superclass that open a connection also end here. None of them says which server to accept."
+
+	GRPCTLSError signal: self name , ' is opened with on:settings:host:, for it checks the certificate of the server'
+]
+
+{ #category : 'instance creation' }
 GRPCHTTP2SecureStream class >> on: aGRPCHTTP2Socket context: aGRPCTLSContext host: aString [
 	"The end of the handshake and the first request are small writes that follow each other, so the socket must not hold them back."
 
 	aGRPCHTTP2Socket sendWithoutDelay.
-	^ (self on: aGRPCHTTP2Socket)
+	^ (super on: aGRPCHTTP2Socket)
 		  setContext: aGRPCTLSContext host: aString;
 		  yourself
 ]
@@ -62,8 +69,9 @@ GRPCHTTP2SecureStream >> checkProtocol [
 
 { #category : 'initialization' }
 GRPCHTTP2SecureStream >> close [
+	"Another process can be reading or writing. My superclass would take the socket and the buffers away from it, and then it fails anywhere. I leave them, so it finds a socket that is closed and signals ConnectionClosed."
 
-	[ super close ] ensure: [ session ifNotNil: [ session free ] ]
+	[ self isOpen ifTrue: [ self flush ] ] ensure: [ [ self socketClose ] ensure: [ session ifNotNil: [ session free ] ] ]
 ]
 
 { #category : 'private' }
@@ -224,7 +232,7 @@ GRPCHTTP2SecureStream >> sayEnd [
 
 { #category : 'private - out' }
 GRPCHTTP2SecureStream >> sendAll [
-	"Waits until the socket has taken all that the session has for the server. A process that reads can add something at any time, and leaves it to me while I send. So I look again once I have stopped."
+	"Waits until the socket has taken all that the session has for the server. A process that reads can add something at any time, and leaves it to me while I send. So I look again once I have stopped. When another process has closed me, what was still to be sent is lost."
 
 	[
 		sending critical: [
@@ -234,7 +242,8 @@ GRPCHTTP2SecureStream >> sendAll [
 								 startIndex: outgoingStart
 								 count: outgoingEnd - outgoingStart + 1
 								 for: timeout) ] ].
-		session hasOutput ] whileTrue
+		session hasOutput ] whileTrue.
+	session isFree ifTrue: [ ConnectionClosed signal: 'The connection is closed' ]
 ]
 
 { #category : 'private - out' }
