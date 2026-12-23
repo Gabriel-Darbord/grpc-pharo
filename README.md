@@ -6,7 +6,8 @@
 grpc-pharo is a [gRPC](https://grpc.io) client written in Pharo. It calls a
 method of a server with one message and gets one message back, or keeps the call
 open and streams messages in both directions. HTTP/2 and the compression of its
-headers are written in Pharo too, so there is no native library to install.
+headers are written in Pharo too. TLS is the one of OpenSSL, which the virtual
+machine of Pharo brings, so there is no native library to install.
 
 The messages are bytes. A protobuf library makes them and reads them.
 
@@ -20,8 +21,9 @@ Metacello new
 ```
 
 This loads a release. The [changelog](CHANGELOG.md) says what each release
-changed, and what is on `main` but in no release yet. Streaming calls are not in a
-release yet: replace `v0.1.0` with `main` to have them.
+changed, and what is on `main` but in no release yet. Streaming calls and the
+checked TLS below are not in a release yet: replace `v0.1.0` with `main` to have
+them.
 
 ## Example
 
@@ -80,12 +82,28 @@ channel openStream: request during: [ :watch |
 The end of the block cancels the watch, and the server learns it. See
 [Streaming calls](docs/streaming.md).
 
+## TLS
+
+An `https` endpoint works without a setting. The certificate of the server is
+checked against the authorities that the system trusts. For a server with an
+authority of its own, and to show it a certificate of the client:
+
+```smalltalk
+transport := GRPCHTTP2Transport new.
+transport tlsSettings
+	certificateAuthoritiesFile: 'ca.pem';
+	clientCertificateFile: 'client.pem' keyFile: 'client.key'.
+```
+
+See [TLS](docs/connections.md#tls), also for what is known of each platform.
+
 ## What it does not cover
 
 - A gRPC server.
 - Code made from `.proto` files.
 - Several calls at the same time on one connection.
-- Checking the certificate of a server, see [TLS](docs/connections.md#tls).
+- TLS on Windows is written but was never run, and a certificate that was revoked
+  is not noticed on any platform, see [TLS](docs/connections.md#tls).
 - Load balancing, retries, and service configuration.
 
 ## Documentation
@@ -101,7 +119,7 @@ The end of the block cancels the watch, and the server learns it. See
 - [Connections](docs/connections.md): TLS, flow control, several calls on one
   connection, and streams of your own.
 - [Interoperability](docs/interoperability.md): the checks against the Go
-  server, with their [report](interop/REPORT.md).
+  server, with and without TLS, with their [report](interop/REPORT.md).
 - [Development](docs/development.md): the packages, the tests and the CI.
 - [Versioning](docs/versioning.md): what a version number promises.
 
@@ -118,6 +136,11 @@ The end of the block cancels the watch, and the server learns it. See
   Its author says that it does not work.
 - [HTTP-2](https://github.com/hpi-swa-teaching/HTTP-2) is a web client for HTTP/2
   in Smalltalk.
+- [pharo-openssl](https://github.com/pharo-cig/pharo-openssl) has generated bindings
+  for all of OpenSSL, and [OpenSSL-Pharo](https://github.com/PierceNg/OpenSSL-Pharo)
+  wraps parts of it. grpc-pharo depends on neither. It needs about forty functions,
+  has to choose the file of the library itself, for OpenSSL 1.1 and 3, and must read
+  the reason of an error before another connection uses OpenSSL.
 
 ## Licence
 

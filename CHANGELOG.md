@@ -2,11 +2,18 @@
 
 ## Unreleased
 
-The client now streams calls in both directions, and works against the
-interoperability server of grpc-go. `interop/REPORT.md` has the cases.
+The client now streams calls in both directions, checks the certificate of a server,
+and works against the interoperability server of grpc-go, with and without TLS.
+`interop/REPORT.md` has the cases.
 
 ### Added
 
+- `https` works with servers that ask for HTTP/2 in the TLS handshake (ALPN), such as
+  those of grpc-go. The TLS is that of OpenSSL, which the virtual machine brings. See
+  `docs/connections.md`.
+- `GRPCHTTP2Transport>>tlsSettings`, a `GRPCTLSSettings`: a file with certificate
+  authorities, the name to expect in the certificate, and a certificate of the client
+  with its key.
 - Streaming calls. `GRPCChannel>>openStream:during:` gives a `GRPCStreamingCall` to
   a block, and ends the call with the block. The client and the server send their
   messages when they have them, also at the same time. A slow program slows the
@@ -32,6 +39,17 @@ interoperability server of grpc-go. `interop/REPORT.md` has the cases.
 
 These can need a change in a program:
 
+- **`https` checks the certificate of the server**: its authority, its dates and its
+  name. Before, any certificate was accepted. When a server has an authority of its
+  own, or signed its certificate itself, give the file to
+  `transport tlsSettings certificateAuthoritiesFile:`. When the certificate has another
+  name than the endpoint, use `serverName:`. `acceptAnyServerCertificate` brings back
+  what was before, and is not safe.
+- `https` refuses a server that does not choose HTTP/2 in the handshake (ALPN), and one
+  that has only TLS 1.1 or older. Before, it tried to speak HTTP/2 anyway.
+- `https` needs OpenSSL 1.1 or 3. The virtual machines of Pharo 12 to 15 bring it for
+  macOS, for Linux on x86-64 and for Windows, where it was not tried. A `streamFactory:`
+  decides about TLS itself and stays as it was.
 - A deadline covers the whole call, from the search of the address on. Before, it
   limited each wait of the socket, so a call could take much longer.
 - Errors of the network are signalled as `GRPCTransportError`. Before, the errors
