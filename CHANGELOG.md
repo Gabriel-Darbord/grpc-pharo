@@ -48,8 +48,18 @@ These can need a change in a program:
 - `https` refuses a server that does not choose HTTP/2 in the handshake (ALPN), and one
   that has only TLS 1.1 or older. Before, it tried to speak HTTP/2 anyway.
 - `https` needs OpenSSL 1.1 or 3. The virtual machines of Pharo 12 to 15 bring it for
-  macOS, for Linux on x86-64 and for Windows. A `streamFactory:` decides about TLS
-  itself and stays as it was.
+  macOS, for Linux on x86-64 and for Windows.
+- A `streamFactory:` decides about TLS itself, and one that was written for v0.1.0
+  stays as it was. This also means that it gets nothing of the above: one that opens a
+  `ZdcSecureSocketStream` still checks no certificate and still does not ask for
+  HTTP/2, so grpc-go closes the connection. The OTLP exporters of
+  [opentelemetry-pharo](https://github.com/Gabriel-Darbord/opentelemetry-pharo) have
+  such a factory. See
+  [A stream of your own](docs/connections.md#a-stream-of-your-own).
+- `GRPCHTTP2SecureStream` is in no release yet, but a `streamFactory:` that took it from
+  `main` needs a change. `GRPCHTTP2SecureStream on: socket` now signals an error: use
+  `on:settings:host:`, which says which server to accept. `sslSession` is gone, for the
+  stream no longer uses the TLS of Zodiac.
 - On Linux, `https` no longer waits 40 ms or more in each connection for the server to
   confirm a small write.
 - A deadline covers the whole call, from the search of the address on. Before, it

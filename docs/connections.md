@@ -191,5 +191,14 @@ transport streamFactory: [ :endpoint |
 		yourself ].
 ```
 
+`GRPCHTTP2SecureStream on: socket` signals an error, for it does not say which server
+to accept.
+
+A library that uses this one can bring a factory of its own. Then its `https` is that of
+the factory, and the settings above change nothing. This is so for the OTLP exporters of
+[opentelemetry-pharo](https://github.com/Gabriel-Darbord/opentelemetry-pharo): they open
+a `ZdcSecureSocketStream`. As long as they do, they check no certificate, and an
+OpenTelemetry Collector whose receiver uses TLS closes their connection.
+
 A stream whose `socket` is `nil` works too, but `cancel` cannot wake it while it
 waits for the server. The connection is then closed.
