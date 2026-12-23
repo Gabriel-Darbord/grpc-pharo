@@ -18,6 +18,15 @@ GRPCOpenSSLLibraryTest >> testDoesNotFindAFileThatIsNotThere [
 ]
 
 { #category : 'tests' }
+GRPCOpenSSLLibraryTest >> testHasATextForAnErrorWithoutAName [
+
+	| crypto |
+	crypto := GRPCLibCrypto uniqueInstance.
+	self assert: (crypto textOfUnnamedError: 16r14094460) equals: 'tlsv1 alert no application protocol'.
+	self assert: (crypto textOfUnnamedError: 16r14094001) equals: 'error 0x14094001 of OpenSSL'
+]
+
+{ #category : 'tests' }
 GRPCOpenSSLLibraryTest >> testLooksInTheSystemFirstOnLinux [
 
 	| candidates |

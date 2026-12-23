@@ -48,7 +48,7 @@ GRPCLibCrypto >> firstErrorText [
 	self clearErrors.
 	reason := self reasonOfError: error.
 	^ reason isNull
-		  ifTrue: [ 'error 0x{1} of OpenSSL' format: { error printStringHex } ]
+		  ifTrue: [ self textOfUnnamedError: error ]
 		  ifFalse: [ reason bytesFromCString utf8Decoded ]
 ]
 
@@ -124,6 +124,15 @@ GRPCLibCrypto >> setHost: host size: size verifyParameters: parameters [
 GRPCLibCrypto >> setHostFlags: flags verifyParameters: parameters [
 
 	^ self ffiCall: #( void X509_VERIFY_PARAM_set_hostflags #( void * parameters , uint flags ) )
+]
+
+{ #category : 'errors' }
+GRPCLibCrypto >> textOfUnnamedError: error [
+	"OpenSSL 1.1 has no text for the alert with which a server refuses HTTP/2. OpenSSL 3 has this one. The reason is in the last bits, and an alert of the server counts from 1000."
+
+	^ (error bitAnd: 16rFFF) = 1120
+		  ifTrue: [ 'tlsv1 alert no application protocol' ]
+		  ifFalse: [ 'error 0x{1} of OpenSSL' format: { error printStringHex } ]
 ]
 
 { #category : 'verifying' }
