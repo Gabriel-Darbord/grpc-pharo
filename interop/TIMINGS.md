@@ -12,9 +12,10 @@ milliseconds.
 | 10 MB from the server, one message | 265 | 265 | 285 | 288 |
 | 10 MB to the server, ten messages of one stream | 98 | 98 | 94 | 96 |
 
-A small call on an open connection takes about 0.1 ms longer. The rest is within a few percent, except that a
-large download takes about 8% longer. Checking the certificate costs too little to
-be seen: the authorities are read once, not for each connection.
+A small call on an open connection takes about 0.1 ms longer. The rest is within a
+few percent, except that a large download takes about 8% longer. Checking the
+certificate costs too little to be seen: the authorities are read once, not for each
+connection.
 
 The old TLS never checked a certificate. It could only be measured against a
 server that was told to accept a client without ALPN. The same server without
@@ -27,6 +28,13 @@ credentials: cannot check peer: missing selected ALPN property
 Measured on 23 December 2026, on a Mac with an Apple processor, in Pharo 14 with
 OpenSSL 3.6.0. The server ran on the same computer, so there is no network in these
 numbers.
+
+## Small writes on Linux
+
+The system can hold a small write back until the other side has confirmed the one
+before, and Linux can take 40 ms to confirm. `GRPCHTTP2SecureStream` turns this off
+(`TCP_NODELAY`). On Linux, 500 connections one after the other, half of them refused,
+took 10.4 seconds before that and 1.1 seconds after. Plain connections still wait.
 
 ## Measure again
 

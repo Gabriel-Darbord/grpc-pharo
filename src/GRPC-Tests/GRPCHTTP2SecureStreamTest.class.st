@@ -195,7 +195,9 @@ GRPCHTTP2SecureStreamTest >> testChangesKeysInTheMiddle [
 
 { #category : 'tests' }
 GRPCHTTP2SecureStreamTest >> testDoesNotHoldSmallWritesBack [
+	"On Windows the virtual machine sets this option, but signals an error when it is asked for it."
 
+	OSPlatform current isWindows ifTrue: [ ^ self skip ].
 	self connect.
 	self deny: (client socket getOption: 'TCP_NODELAY') second equals: 0
 ]

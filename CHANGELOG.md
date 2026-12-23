@@ -50,6 +50,8 @@ These can need a change in a program:
 - `https` needs OpenSSL 1.1 or 3. The virtual machines of Pharo 12 to 15 bring it for
   macOS, for Linux on x86-64 and for Windows. A `streamFactory:` decides about TLS
   itself and stays as it was.
+- On Linux, `https` no longer waits 40 ms or more in each connection for the server to
+  confirm a small write.
 - A deadline covers the whole call, from the search of the address on. Before, it
   limited each wait of the socket, so a call could take much longer.
 - Errors of the network are signalled as `GRPCTransportError`. Before, the errors
