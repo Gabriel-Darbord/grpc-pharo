@@ -128,8 +128,10 @@ brings it, so there is nothing to install:
 
 `GRPCLibSSL uniqueInstance libraryName` answers the file that is used.
 
-- **Windows was not tried.** The code for it is there, written after the files of its
-  virtual machine and the documentation of Windows, but no call has run on it.
+- On Windows only the tests of the library have run, in Pharo 14, against a server in
+  the same image. OpenSSL is found and the authorities of Windows are read, and the
+  tests of TLS pass. The [interoperability cases](interoperability.md) were not run on
+  Windows, nor a call to a server of somebody else, nor another version of Pharo.
 - On Linux, a container can have no certificates at all. Install the package
   `ca-certificates`, or give a file.
 - On macOS, a certificate that you added to the keychain is not in

@@ -102,8 +102,8 @@ See [TLS](docs/connections.md#tls), also for what is known of each platform.
 - A gRPC server.
 - Code made from `.proto` files.
 - Several calls at the same time on one connection.
-- TLS on Windows is written but was never run, and a certificate that was revoked
-  is not noticed on any platform, see [TLS](docs/connections.md#tls).
+- Noticing that the certificate of a server was revoked.
+- Windows is hardly tried, see [Which OpenSSL](docs/connections.md#which-openssl).
 - Load balancing, retries, and service configuration.
 
 ## Documentation
