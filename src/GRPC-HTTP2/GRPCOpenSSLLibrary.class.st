@@ -32,8 +32,9 @@ GRPCOpenSSLLibrary class >> critical: aBlock [
 
 { #category : 'class initialization' }
 GRPCOpenSSLLibrary class >> initialize [
+	"A deadline can stop a process that waits for the lock, which a Mutex does not allow."
 
-	Lock := Mutex new
+	Lock := GRPCHTTP2Mutex new
 ]
 
 { #category : 'finding' }

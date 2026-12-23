@@ -55,6 +55,8 @@ use another TLS, replace these four, and keep the messages of the first two.
 
 A block given to `GRPCOpenSSLLibrary class>>critical:` has OpenSSL for itself. It never
 waits for the network and signals no error. The comments of these classes say why.
+The lock is a `GRPCHTTP2Mutex`, not a `Mutex` of Pharo: a deadline can stop a process that
+waits for it, and a `Mutex` would then let two processes in.
 
 The tests run with the OpenSSL that the library finds. On macOS, Pharo 12 and 13 show
 OpenSSL 1.1, and Pharo 14 and 15 show OpenSSL 3. An error can have another text, or none,

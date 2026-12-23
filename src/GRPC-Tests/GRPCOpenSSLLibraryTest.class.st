@@ -27,6 +27,31 @@ GRPCOpenSSLLibraryTest >> testHasATextForAnErrorWithoutAName [
 ]
 
 { #category : 'tests' }
+GRPCOpenSSLLibraryTest >> testHasOneUserAlsoAfterADeadline [
+	"A deadline can stop a process that waits for its turn. The one after it still waits."
+
+	| inside leave done entered |
+	inside := Semaphore new.
+	leave := Semaphore new.
+	done := Semaphore new.
+	entered := OrderedCollection new.
+	[
+		GRPCOpenSSLLibrary critical: [
+				inside signal.
+				leave wait ].
+		done signal ] forkAt: Processor activePriority + 1.
+	inside wait.
+	[
+		[ GRPCOpenSSLLibrary critical: [ entered add: 1 ] ] valueWithin: 20 milliSeconds onTimeout: [ entered add: 2 ].
+		[
+			GRPCOpenSSLLibrary critical: [ entered add: 3 ].
+			done signal ] forkAt: Processor activePriority + 1.
+		self assert: entered asArray equals: #( 2 ) ] ensure: [ leave signal ].
+	2 timesRepeat: [ self deny: (done waitTimeoutSeconds: 5) ].
+	self assert: entered asArray equals: #( 2 3 )
+]
+
+{ #category : 'tests' }
 GRPCOpenSSLLibraryTest >> testLooksInTheSystemFirstOnLinux [
 	"The first name has no directory. This also runs on Windows, whose paths have another separator."
 
