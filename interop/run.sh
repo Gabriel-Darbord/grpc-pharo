@@ -1,30 +1,34 @@
 #!/usr/bin/env bash
-# Runs the client of this checkout against the Go interoperability server and
-# the HPACK test cases, and writes interop/REPORT.md, or the file given as the
-# only argument. Fails when a case does, after it has written the report.
+# Runs the client of this checkout against the Go interoperability server, the
+# Go health service and the HPACK test cases, and writes interop/REPORT.md, or
+# the file given as the only argument. Fails when a case does, and when the Go
+# client does, after it has written the report.
 #
 # Needs go, git, curl and unzip. What it downloads is kept in
 # ~/.cache/grpc-pharo-interop (or $GRPC_INTEROP_CACHE); everything else lives in
 # a temporary directory, removed with the server and the image at the end.
 set -euo pipefail
 
-GRPC_GO=v1.86.0
 HPACK_CASES=8a1406e7d14bfcb6c046021f13cc15cfb162726d
 PHARO_IMAGE=Pharo14.0-SNAPSHOT.build.830.sha.869e4afb96.arch.64bit
 PHARO_SHA256=131109614ec7b781a3176bd2e3664b8b4b51baf1419c7eb64bd08bbad1f799b4
 
 here=$(cd "$(dirname "$0")" && pwd)
 checkout=$(dirname "$here")
+# interop/health is built with the version of grpc-go it names, and the server
+# and the client with the same one.
+GRPC_GO=$(sed -n 's/^require google.golang.org\/grpc \(v[0-9.]*\)$/\1/p' "$here/health/go.mod")
+[ -n "$GRPC_GO" ] || { echo "No version of grpc-go in $here/health/go.mod" >&2; exit 1; }
 report=${1:-$here/REPORT.md}
 case $report in /*) ;; *) report=$PWD/$report ;; esac
 cache=${GRPC_INTEROP_CACHE:-$HOME/.cache/grpc-pharo-interop}
 work=$(mktemp -d "${TMPDIR:-/tmp}/grpc-pharo-interop.XXXXXX")
-server_pid= client_pid= image_pid=
+server_pid= health_pid= client_pid= image_pid=
 
 stop() {
 	status=$?
 	trap - EXIT
-	for pid in $image_pid $client_pid $server_pid; do end "$pid"; done
+	for pid in $image_pid $client_pid $health_pid $server_pid; do end "$pid"; done
 	if [ $status -eq 0 ]; then
 		rm -rf "$work"
 	else
@@ -42,6 +46,28 @@ end() {
 	done
 	kill -KILL "$1" 2>/dev/null || true
 	wait "$1" 2>/dev/null || true
+}
+
+# Waits until a process ends, for so many seconds. Fails when it goes on.
+ends_within() {
+	for _ in $(seq $(($2 * 10))); do
+		kill -0 "$1" 2>/dev/null || return 0
+		sleep 0.1
+	done
+	return 1
+}
+# Waits for a server to say where it listens, and prints that. Takes its
+# process, its log, and the sed command that finds it.
+listening() {
+	for _ in $(seq 100); do
+		found=$(sed -n "$3" "$2")
+		[ -z "$found" ] || { echo "$found"; return; }
+		kill -0 "$1" 2>/dev/null || break
+		sleep 0.1
+	done
+	cat "$2" >&2
+	echo "The server does not listen" >&2
+	return 1
 }
 
 trap stop EXIT
@@ -92,34 +118,32 @@ if [ ! -d "$hpack" ]; then
 	mv "$work/hpack" "$hpack"
 fi
 
-# --- The server, on a free port of its choosing
+echo "Building the health service"
+(cd "$here/health" && go build -o "$work/health" .)
+
+# --- The servers, on free ports of their choosing
 
 GRPC_GO_LOG_SEVERITY_LEVEL=info "$go_bin/server" -port 0 >"$work/server.log" 2>&1 &
 server_pid=$!
-port=
-for _ in $(seq 100); do
-	port=$(sed -n 's/.*interop server listening on .*:\([0-9][0-9]*\)$/\1/p' "$work/server.log")
-	[ -n "$port" ] && break
-	kill -0 $server_pid 2>/dev/null || { cat "$work/server.log" >&2; exit 1; }
-	sleep 0.1
-done
-[ -n "$port" ] || { echo "The server does not listen" >&2; exit 1; }
-echo "The server listens on port $port"
+"$work/health" >"$work/health.log" 2>&1 &
+health_pid=$!
+port=$(listening $server_pid "$work/server.log" 's/.*interop server listening on .*:\([0-9][0-9]*\)$/\1/p')
+ports=$(listening $health_pid "$work/health.log" 's/^listening on \([0-9]*\), driven on \([0-9]*\)$/\1 \2/p')
+health_port=${ports% *} driver_port=${ports#* }
+echo "The server listens on port $port, the health service on port $health_port"
 
 # --- The Go client, to know that the server gives what a case expects. It puts
-# --- no deadline on its calls, so the time limit is here.
+# --- no deadline on most of its calls, so the time limit is here.
 
-reference=()
+reference=() reference_failed=
 for name in empty_unary large_unary custom_metadata status_code_and_message \
-	special_status_message unimplemented_method unimplemented_service; do
+	special_status_message unimplemented_method unimplemented_service \
+	client_streaming server_streaming ping_pong empty_stream \
+	cancel_after_begin cancel_after_first_response timeout_on_sleeping_server; do
 	"$go_bin/client" -server_host 127.0.0.1 -server_port "$port" -test_case $name \
 		>>"$work/client.log" 2>&1 &
 	client_pid=$!
-	for _ in $(seq 50); do
-		kill -0 $client_pid 2>/dev/null || break
-		sleep 0.1
-	done
-	if kill -0 $client_pid 2>/dev/null; then
+	if ! ends_within $client_pid 5; then
 		end $client_pid
 		result="hangs, stopped after 5 seconds"
 	elif wait $client_pid; then
@@ -128,6 +152,7 @@ for name in empty_unary large_unary custom_metadata status_code_and_message \
 		result=FAIL
 	fi
 	client_pid=
+	[ "$result" = pass ] || reference_failed=yes
 	echo "Go client, $name: $result"
 	reference+=("INTEROP_REFERENCE_$name=$result")
 done
@@ -153,6 +178,8 @@ SMALLTALK
 cd "$work/image"
 env "${reference[@]}" \
 	INTEROP_SERVER="http://127.0.0.1:$port" \
+	INTEROP_HEALTH="http://127.0.0.1:$health_port" \
+	INTEROP_HEALTH_DRIVER="http://127.0.0.1:$driver_port" \
 	INTEROP_REPORT="$report" \
 	INTEROP_TREE="$tree" \
 	INTEROP_HPACK_CASES="$hpack" \
@@ -162,13 +189,23 @@ env "${reference[@]}" \
 	"$cache/vm/$vm" --headless interop.image st "$work/run.st" --quit \
 	>"$work/image.log" 2>&1 &
 image_pid=$!
-if wait $image_pid; then failed=; else failed=yes; fi
+# Each call has its own limit in the image. This one is for the image itself.
+failed=
+if ! ends_within $image_pid 480; then
+	end $image_pid
+	echo "The image does not end, stopped after 480 seconds" >&2
+	failed=yes
+elif ! wait $image_pid; then
+	failed=yes
+fi
 image_pid=
 grep -E '^(pass |FAIL |Tests of the harness|      )' "$work/image.log" || true
 
 kill -0 $server_pid || { echo "The server stopped on its own" >&2; exit 1; }
+kill -0 $health_pid || { echo "The health service stopped on its own" >&2; exit 1; }
 if [ -n "$failed" ]; then
 	grep -q '^FAIL ' "$work/image.log" || tail -40 "$work/image.log" >&2
 	exit 1
 fi
+[ -z "$reference_failed" ] || { echo "The Go client fails against its own server" >&2; exit 1; }
 echo "Wrote $report"

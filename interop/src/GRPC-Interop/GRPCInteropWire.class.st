@@ -6,7 +6,7 @@ I stand between the connection under test and its socket stream. I pass every by
 	wire frames.
 	wire bytesBeyondWindow
 
-While the call runs I only keep the bytes, so that the client is not slower between two writes. #frames cuts them into frames afterwards.
+While the call runs I only keep the bytes, so that the client is not slower between two writes. #frames cuts them into frames afterwards. One process may read while another one writes.
 
 After #holdWrites I pass on what the client writes in one piece, when it flushes. The bytes and their order stay the same. Only the pieces that TCP is given differ, and no HTTP/2 peer may depend on them.
 
@@ -18,7 +18,8 @@ Class {
 	#instVars : [
 		'socketStream',
 		'chunks',
-		'heldBytes'
+		'heldBytes',
+		'mutex'
 	],
 	#category : 'GRPC-Interop',
 	#package : 'GRPC-Interop'
@@ -87,7 +88,8 @@ GRPCInteropWire >> holdWrites [
 GRPCInteropWire >> initialize [
 
 	super initialize.
-	chunks := OrderedCollection new
+	chunks := OrderedCollection new.
+	mutex := Mutex new
 ]
 
 { #category : 'stream' }
@@ -122,13 +124,13 @@ GRPCInteropWire >> nextPutAll: aByteArray [
 { #category : 'recording' }
 GRPCInteropWire >> noteReceived: aByteArray [
 
-	chunks add: false -> aByteArray
+	mutex critical: [ chunks add: false -> aByteArray ]
 ]
 
 { #category : 'recording' }
 GRPCInteropWire >> noteSent: aByteArray [
 
-	chunks add: true -> aByteArray
+	mutex critical: [ chunks add: true -> aByteArray ]
 ]
 
 { #category : 'initialization' }

@@ -12,6 +12,16 @@ Class {
 }
 
 { #category : 'private' }
+GRPCInteropTest >> answerWithBodySizes: sizes [
+
+	^ GRPCInteropStreamAnswer new
+		  status: GRPCStatus ok;
+		  messages:
+			  (sizes collect: [ :each | GRPCInteropMessage field: 1 bytes: (GRPCInteropMessage field: 2 bytes: (ByteArray new: each)) ]);
+		  yourself
+]
+
+{ #category : 'private' }
 GRPCInteropTest >> dataOfSize: anInteger stream: anId [
 
 	^ self frameOfType: 0 stream: anId payload: (ByteArray new: anInteger)
@@ -141,6 +151,13 @@ GRPCInteropTest >> testDownloadNeedsItsWholeBody [
 ]
 
 { #category : 'tests' }
+GRPCInteropTest >> testHealthStatusOfResponse [
+
+	self assert: (GRPCInteropMessage healthStatusOfResponse: #[  ]) equals: 'UNKNOWN'.
+	self assert: (GRPCInteropMessage healthStatusOfResponse: #[ 8 3 ]) equals: 'SERVICE_UNKNOWN'
+]
+
+{ #category : 'tests' }
 GRPCInteropTest >> testNewInitialWindowChangesOpenStreams [
 
 	| wire |
@@ -161,6 +178,67 @@ GRPCInteropTest >> testOkNeedsExactlyOneMessage [
 			self assertEmpty: (self textsOf: case withMessages: #( #[  ] )).
 			self denyEmpty: (self textsOf: case withMessages: #(  )).
 			self denyEmpty: (self textsOf: case withMessages: #( #[  ] #[  ] )) ]
+]
+
+{ #category : 'tests' }
+GRPCInteropTest >> testRunnerNamesTheStandardCasesThatDidNotRun [
+	"Also one that is there and made no call"
+
+	| missing |
+	missing := runner missingCaseNames.
+	self assert: missing size equals: 16.
+	runner standardCases do: [ :each | each calls add: GRPCInteropCall new ].
+	runner streamCases do: [ :each | each calls add: GRPCInteropCall new ].
+	self assertEmpty: runner missingCaseNames.
+	(runner streamCases detect: [ :each | each name = 'ping_pong' ]) calls removeAll.
+	self assert: runner missingCaseNames asArray equals: #( 'ping_pong (stream)' ).
+	self deny: runner hasPassed
+]
+
+{ #category : 'tests' }
+GRPCInteropTest >> testStreamNeedsItsMessagesInOrder [
+
+	| case |
+	case := GRPCInteropStreamCases new serverStreaming.
+	self assertEmpty: (self textsOf: case withAnswer: (self answerWithBodySizes: #( 31415 9 2653 58979 ))).
+	#( #( 31415 9 2653 ) #( 9 31415 2653 58979 ) #( 31415 9 2653 58979 0 ) #(  ) ) do: [ :sizes |
+		self denyEmpty: (self textsOf: case withAnswer: (self answerWithBodySizes: sizes)) ]
+]
+
+{ #category : 'tests' }
+GRPCInteropTest >> testStreamedDeadlineCountsAsItsStatus [
+
+	| case answer |
+	case := GRPCInteropStreamCases new timeoutOnSleepingServer.
+	answer := case answerOf: [ GRPCDeadlineExceeded signal: 'late' ].
+	self assert: answer status codeName equals: 'DEADLINE_EXCEEDED'.
+	self assertEmpty: (self textsOf: case withAnswer: answer).
+	self denyEmpty: (self textsOf: case withAnswer: (self answerWithBodySizes: #(  )))
+]
+
+{ #category : 'tests' }
+GRPCInteropTest >> testStreamedMessagesAreEncodedAsTheDescriptionsAsk [
+
+	self assert: (GRPCInteropMessage streamingRequestWithResponseSize: 9) equals: #[ 18 2 8 9 ].
+	self assert: (GRPCInteropMessage streamingInputWithBodySize: 2) equals: #[ 10 4 18 2 0 0 ].
+	self assert: (GRPCInteropMessage aggregatedSizeOfResponse: #[ 8 172 2 ]) equals: 300.
+	self assert: (GRPCInteropMessage healthRequestFor: 'ab') equals: #[ 10 2 97 98 ]
+]
+
+{ #category : 'tests' }
+GRPCInteropTest >> testWatchNeedsEachStatusAndTheEndOnTheServer [
+
+	| case answer |
+	case := (GRPCInteropHealth endpoint: nil driverUrl: nil) watchCase.
+	answer := GRPCInteropStreamAnswer new
+		          status: (GRPCStatus code: 1 message: '' details: nil);
+		          messages: #( #[ 8 3 ] #[ 8 1 ] #[ 8 2 ] );
+		          yourself.
+	self denyEmpty: (self textsOf: case withAnswer: answer).
+	answer note: 'context canceled' as: 'the server saw'.
+	self assertEmpty: (self textsOf: case withAnswer: answer).
+	answer messages: #( #[ 8 3 ] #[ 8 2 ] ).
+	self denyEmpty: (self textsOf: case withAnswer: answer)
 ]
 
 { #category : 'tests' }
@@ -200,13 +278,20 @@ GRPCInteropTest >> testWireFollowsTheWindowsOfTheServer [
 ]
 
 { #category : 'private' }
-GRPCInteropTest >> textsOf: aCase withMessages: messages [
-	"What is wrong with an answer that holds these messages"
+GRPCInteropTest >> textsOf: aCase withAnswer: aGRPCResponse [
+	"What is wrong with this answer"
 
 	aCase calls
 		removeAll;
-		add: (GRPCInteropCall new response: (self okResponseWithMessages: messages)).
+		add: (GRPCInteropCall new response: aGRPCResponse).
 	^ aCase happenedTexts
+]
+
+{ #category : 'private' }
+GRPCInteropTest >> textsOf: aCase withMessages: messages [
+	"What is wrong with an answer that holds these messages"
+
+	^ self textsOf: aCase withAnswer: (self okResponseWithMessages: messages)
 ]
 
 { #category : 'private' }

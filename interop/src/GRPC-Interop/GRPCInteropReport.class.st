@@ -27,6 +27,13 @@ GRPCInteropReport class >> on: aGRPCInteropRunner [
 		  yourself
 ]
 
+{ #category : 'constants' }
+GRPCInteropReport >> descriptionsCommit [
+	"The version of the descriptions that the expected values come from"
+
+	^ '50d122b438922ee55e7a2fc54655a05ba33ef293'
+]
+
 { #category : 'private' }
 GRPCInteropReport >> happenedIn: aCase [
 
@@ -122,27 +129,39 @@ GRPCInteropReport >> writeHeaderCases [
 ]
 
 { #category : 'writing' }
+GRPCInteropReport >> writeHealth [
+
+	self
+		writeParagraph: '## Health service';
+		writeParagraph:
+			'The health service of the same version of grpc-go, which `interop/health` runs. Each call watches a name the server does not know yet. The harness changes its status once the client has seen the one before, then the client cancels the watch and the server tells why the watch ended.';
+		writeTableOfCases: { runner health watchCase }
+]
+
+{ #category : 'writing' }
 GRPCInteropReport >> writeIntroduction [
 
-	| cases |
+	| cases missing |
 	cases := runner allCases.
 	self
 		writeParagraph: '# grpc-pharo against the Go interoperability server';
 		writeParagraph: 'Written by `interop/run.sh`. Run it again instead of editing this file.';
 		writeList: {
-			('Library: the directory `src` with the Git tree `{1}`' format: { (variables at: 'INTEROP_TREE') }).
-			('Server: `google.golang.org/grpc/interop/server` {1}, without TLS' format: { (variables at: 'INTEROP_GRPC_GO') }).
-			('Image: {1}' format: { (variables at: 'INTEROP_PHARO') }).
-			('Each case: {1} calls, one after the other, each stopped after {2} seconds. A case ends at its first call that hangs.'
-				 format: {
-					 runner callsPerCase.
-					 runner timeLimit asSeconds }) }.
+				('Library: the directory `src` with the Git tree `{1}`' format: { (variables at: 'INTEROP_TREE') }).
+				('Server: `google.golang.org/grpc/interop/server` {1}, without TLS' format: { (variables at: 'INTEROP_GRPC_GO') }).
+				('Image: {1}' format: { (variables at: 'INTEROP_PHARO') }).
+				('Each case: {1} calls, one after the other, each stopped after {2} seconds. A case ends at its first call that hangs.'
+					 format: {
+							 runner callsPerCase.
+							 runner timeLimit asSeconds }) }.
 	stream lf.
 	self writeParagraph:
 		('**{1} of {2} cases pass.** A case passes when all its calls give what is expected, and none sends more DATA than the server had allowed by then.'
 			 format: {
-				 (cases count: [ :each | each isPassed ]).
-				 cases size })
+					 (cases count: [ :each | each isPassed ]).
+					 cases size }).
+	missing := runner missingCaseNames.
+	missing ifNotEmpty: [ self writeParagraph: ('**Not run: {1}.**' format: { (', ' join: missing) }) ]
 ]
 
 { #category : 'private' }
@@ -166,6 +185,8 @@ GRPCInteropReport >> writeOn: aStream [
 	self
 		writeIntroduction;
 		writeStandardCases;
+		writeStreamCases;
+		writeHealth;
 		writeUploads;
 		writeDownloads;
 		writeSharedCases;
@@ -192,35 +213,31 @@ GRPCInteropReport >> writeSharedCases [
 	self
 		writeParagraph: '## Calls that share a connection';
 		writeParagraph:
-			'In the other cases each call has a connection of its own. Here all calls of a case use the same one, so they also share its windows and its header tables.';
-		writeTableOf: #( 'Case' 'Expected' 'Happened' 'Result' ) aligned: '|---|---|---|---|'.
-	runner sharedCases do: [ :each |
-		self writeRow: {
-			each name.
-			each expectedText.
-			(self happenedIn: each).
-			(self verdictOf: each) } ].
-	stream lf
+			'In the other cases each call has a connection of its own. Here all calls of a case use the same one, so they also share its windows and its header tables. Each stream is followed by a unary call.';
+		writeTableOfCases: runner sharedCases , runner sharedStreamCases
 ]
 
 { #category : 'writing' }
 GRPCInteropReport >> writeStandardCases [
 
 	self
-		writeParagraph: '## Standard cases';
+		writeParagraph: '## Standard cases, unary';
 		writeParagraph:
-			'The unary ones of the [interoperability test descriptions](https://github.com/grpc/grpc/blob/master/doc/interop-test-descriptions.md).';
+			('Those of the [interoperability test descriptions](https://github.com/grpc/grpc/blob/{1}/doc/interop-test-descriptions.md).'
+				 format: { self descriptionsCommit });
 		writeParagraph:
-			'The last column is the Go client of the same version against the same server, run once for each case. In its `custom_metadata` it sends and asks for one byte, instead of the sizes of the description. The second `custom_metadata` here does the same.';
-		writeTableOf: #( 'Case' 'Expected' 'Happened' 'Result' 'Go client' ) aligned: '|---|---|---|---|---|'.
-	runner standardCases do: [ :each |
-		self writeRow: {
-			each name.
-			each expectedText.
-			(self happenedIn: each).
-			(self verdictOf: each).
-			(self referenceResultOf: each) } ].
-	stream lf
+			'The last column is the Go client of the same version against the same server, run once for each case before the client of this library. In its `custom_metadata` it sends and asks for one byte, instead of the sizes of the description. The second `custom_metadata` here does the same.';
+		writeTableOfStandard: runner standardCases
+]
+
+{ #category : 'writing' }
+GRPCInteropReport >> writeStreamCases [
+
+	self
+		writeParagraph: '## Standard cases, streaming';
+		writeParagraph:
+			'Of `custom_metadata` and `status_code_and_message`, this is the half that uses `FullDuplexCall`; the Go client runs both halves as one case. The last case is not in the descriptions: it waits for a message when its deadline passes, while the one before it is often still connecting.';
+		writeTableOfStandard: runner streamCases
 ]
 
 { #category : 'private' }
@@ -229,6 +246,33 @@ GRPCInteropReport >> writeTableOf: titles aligned: aString [
 	self
 		writeRow: titles;
 		writeLine: aString
+]
+
+{ #category : 'private' }
+GRPCInteropReport >> writeTableOfCases: cases [
+
+	self writeTableOf: #( 'Case' 'Expected' 'Happened' 'Result' ) aligned: '|---|---|---|---|'.
+	cases do: [ :each |
+			self writeRow: {
+					each name.
+					each expectedText.
+					(self happenedIn: each).
+					(self verdictOf: each) } ].
+	stream lf
+]
+
+{ #category : 'private' }
+GRPCInteropReport >> writeTableOfStandard: cases [
+
+	self writeTableOf: #( 'Case' 'Expected' 'Happened' 'Result' 'Go client' ) aligned: '|---|---|---|---|---|'.
+	cases do: [ :each |
+			self writeRow: {
+					each name.
+					each expectedText.
+					(self happenedIn: each).
+					(self verdictOf: each).
+					(self referenceResultOf: each) } ].
+	stream lf
 ]
 
 { #category : 'writing' }
@@ -244,8 +288,7 @@ GRPCInteropReport >> writeUncovered [
 	self
 		writeParagraph: '## Not covered';
 		writeList:
-			#( 'The streaming cases, and the streaming half of `custom_metadata` and `status_code_and_message`: the client is unary only.'
-			   '`client_compressed_unary` and `server_compressed_unary`: this server does not support compression. The tests of the library cover it.'
+			#( 'The cases with compression, such as `server_compressed_streaming`: this server does not support it. The tests of the library cover it.'
 			   'The cases for credentials and load balancers, and TLS.' )
 ]
 
