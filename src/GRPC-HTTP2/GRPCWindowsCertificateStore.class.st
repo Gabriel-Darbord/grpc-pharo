@@ -21,7 +21,7 @@ GRPCWindowsCertificateStore >> closeStore: store flags: flags [
 	^ self ffiCall: #( int CertCloseStore #( void * store , uint flags ) )
 ]
 
-{ #category : 'accessing - platform' }
+{ #category : 'accessing' }
 GRPCWindowsCertificateStore >> libraryName [
 
 	^ 'crypt32.dll'

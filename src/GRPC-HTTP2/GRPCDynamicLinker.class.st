@@ -26,7 +26,7 @@ GRPCDynamicLinker >> dlopen: path flags: flags [
 	^ self ffiCall: #( void * dlopen #( void * path , int flags ) )
 ]
 
-{ #category : 'accessing - platform' }
+{ #category : 'accessing' }
 GRPCDynamicLinker >> libraryName [
 	"dlopen is in the virtual machine itself, or in what it is linked with."
 

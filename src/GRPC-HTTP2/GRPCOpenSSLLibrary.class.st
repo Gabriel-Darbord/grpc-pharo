@@ -100,7 +100,7 @@ GRPCOpenSSLLibrary >> fileOfVersion: aString [
 	^ (self candidatesOfVersion: aString) detect: [ :each | self canLoad: each ] ifNone: [ nil ]
 ]
 
-{ #category : 'accessing - platform' }
+{ #category : 'accessing' }
 GRPCOpenSSLLibrary >> libraryName [
 
 	^ self fileOfVersion: self class version

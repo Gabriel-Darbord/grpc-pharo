@@ -20,14 +20,12 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     continue-on-error: true
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { smalltalk: Pharo64-15, os: ubuntu-latest, name: Pharo64-15 }
-          - { smalltalk: Pharo64-14, os: windows-latest, name: Windows }
-    name: ${{ matrix.name }}
+        smalltalk: [ Pharo64-15 ]
+    name: ${{ matrix.smalltalk }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: hpi-swa/setup-smalltalkCI@bd371622e26479466c994aa017a562df71b26957 # 1.6.4
@@ -38,3 +36,37 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         timeout-minutes: 15
+
+  # smalltalkCI needs unzip, which this runner does not have.
+  windows:
+    name: Windows
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    continue-on-error: true
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download Pharo
+        shell: pwsh
+        run: |
+          $files = 'https://files.pharo.org/get-files/140'
+          Invoke-WebRequest "$files/pharoImage-x86_64.zip" -OutFile "$env:RUNNER_TEMP/image.zip"
+          Invoke-WebRequest "$files/pharo-vm-Windows-x86_64-stable.zip" -OutFile "$env:RUNNER_TEMP/vm.zip"
+          Expand-Archive "$env:RUNNER_TEMP/image.zip" "$env:RUNNER_TEMP/pharo"
+          Expand-Archive "$env:RUNNER_TEMP/vm.zip" "$env:RUNNER_TEMP/vm"
+          Get-Item "$env:RUNNER_TEMP/pharo/*.image" | Rename-Item -NewName ci.image
+          Get-Item "$env:RUNNER_TEMP/pharo/*.changes" | Rename-Item -NewName ci.changes
+      - name: Load the library
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/pharo
+        run: |
+          $src = "$env:GITHUB_WORKSPACE/src".Replace('\', '/')
+          & "$env:RUNNER_TEMP/vm/PharoConsole.exe" --headless ci.image eval --save "Metacello new baseline: 'GRPC'; repository: 'tonel://$src'; load: 'all'" | Out-Host
+          & "$env:RUNNER_TEMP/vm/PharoConsole.exe" --headless ci.image eval "GRPCLibSSL uniqueInstance libraryName -> GRPCTLSSettings new context isVerifying" | Out-Host
+      - name: Test
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/pharo
+        run: |
+          & "$env:RUNNER_TEMP/vm/PharoConsole.exe" --headless ci.image test --fail-on-failure 'GRPC-Tests' | Out-Host
+          exit $LASTEXITCODE
