@@ -73,6 +73,26 @@ GRPCChannel >> initialize [
 	userAgent := 'grpc-pharo/0.1.0'
 ]
 
+{ #category : 'executing' }
+GRPCChannel >> openStream: aGRPCRequest [
+	"Answers a GRPCStreamingCall. It holds a connection until it ends, so cancel it when you stop before that. openStream:during: does it for you."
+
+	^ self transport
+		  openStream: aGRPCRequest
+		  endpoint: self endpoint
+		  defaultMetadata: self defaultMetadata
+		  userAgent: self userAgent
+]
+
+{ #category : 'executing' }
+GRPCChannel >> openStream: aGRPCRequest during: aBlock [
+	"The block takes the call. Answers the value of the block. Whatever ends the block also ends the call."
+
+	| call |
+	call := self openStream: aGRPCRequest.
+	^ [ aBlock value: call ] ensure: [ call cancel ]
+]
+
 { #category : 'accessing' }
 GRPCChannel >> transport [
 

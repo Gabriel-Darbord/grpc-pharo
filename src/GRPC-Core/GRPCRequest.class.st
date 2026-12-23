@@ -40,6 +40,13 @@ GRPCRequest class >> defaultMaxDecompressedSize [
 ]
 
 { #category : 'instance creation' }
+GRPCRequest class >> service: aServiceName method: aMethodName [
+	"A request that opens a stream. Its messages are sent afterwards, see GRPCStreamingCall."
+
+	^ self service: aServiceName method: aMethodName payload: #[  ]
+]
+
+{ #category : 'instance creation' }
 GRPCRequest class >> service: aServiceName method: aMethodName payload: aByteArray [
 
 	^ self new
@@ -86,6 +93,13 @@ GRPCRequest >> acceptedMessageEncodings: aCollection [
 		(GRPCMessageDecoder supportedEncodings includes: each) ifFalse: [
 			GRPCProtocolError signal: ('This library cannot read messages compressed with {1}' format: { each }) ] ].
 	acceptedMessageEncodings := aCollection asArray
+]
+
+{ #category : 'validating' }
+GRPCRequest >> checkOpensStream [
+	"The messages of a stream are sent one by one, so a payload here would be forgotten."
+
+	payload ifNotEmpty: [ GRPCProtocolError signal: 'The request of a stream has no payload. Send each message with send:' ]
 ]
 
 { #category : 'accessing' }
@@ -253,6 +267,13 @@ GRPCRequest >> serviceName: aString [
 	serviceName := aString
 ]
 
+{ #category : 'timeouts' }
+GRPCRequest >> timeoutMilliseconds [
+	"My deadline, never shorter than it is, or nil"
+
+	^ timeoutNanos ifNotNil: [ (timeoutNanos / 1000000) ceiling max: 1 ]
+]
+
 { #category : 'accessing' }
 GRPCRequest >> timeoutNanos [
 
@@ -296,11 +317,9 @@ GRPCRequest >> usesMessageCompression [
 GRPCRequest >> valueWithinDeadline: aBlock [
 	"Answers the value of the block. Stops it wherever it waits when my deadline passes, then signals GRPCDeadlineExceeded."
 
-	| milliseconds |
+	| deadline |
 	timeoutNanos ifNil: [ ^ aBlock value ].
-	milliseconds := (timeoutNanos / 1000000) ceiling max: 1.
-	[ ^ aBlock value ] valueWithin: milliseconds milliSeconds onTimeout: [ "Signals below, once the block is unwound" ].
-	GRPCDeadlineExceeded signal: ('The call {1} took longer than its deadline of {2} ms' format: {
-		 self path.
-		 milliseconds })
+	deadline := GRPCDeadline startNowFor: self.
+	[ ^ aBlock value ] valueWithin: self timeoutMilliseconds milliSeconds onTimeout: [ "Signals below, once the block is unwound" ].
+	deadline exceededError signal
 ]
