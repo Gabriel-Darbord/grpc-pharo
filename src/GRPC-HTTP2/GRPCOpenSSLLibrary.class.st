@@ -6,7 +6,7 @@ I find OpenSSL, for my subclasses that call its two libraries: GRPCLibSSL and GR
 
 I look for a file whose name says its version, and never for a plain libssl: on Linux the virtual machine has such a file of OpenSSL 1.0, and on macOS the system stops a program that loads its own. Both libraries always have the same version.
 
-- macOS: the files that the virtual machine brings.
+- macOS: the files that the virtual machine brings. Pharo also looks beside the image, and in the directories of Homebrew when the virtual machine has none.
 - Linux: OpenSSL 3 of the system first, because the system keeps it up to date. Then OpenSSL 1.1, which the virtual machine brings.
 - Windows: the files that the virtual machine brings, in its own directory only.
 
