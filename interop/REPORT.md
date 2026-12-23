@@ -2,7 +2,7 @@
 
 Written by `interop/run.sh`. Run it again instead of editing this file.
 
-- Library: the directory `src` with the Git tree `10e74e7537c9`
+- Library: the directory `src` with the Git tree `fe9167c12cf5`
 - Server: `google.golang.org/grpc/interop/server` v1.86.0
 - Image: Pharo14.0-SNAPSHOT.build.830.sha.869e4afb96.arch.64bit
 - OpenSSL: 3.6.0
