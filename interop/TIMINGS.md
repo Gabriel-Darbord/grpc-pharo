@@ -33,7 +33,7 @@ numbers.
 
 The system can hold a small write back until the other side has confirmed the one
 before, and Linux can take 40 ms to confirm. `GRPCHTTP2SecureStream` turns this off
-(`TCP_NODELAY`). On Linux, 500 connections one after the other, half of them refused,
+(`TCP_NODELAY`). In a Linux container, 500 connections one after the other, half of them refused,
 took 10.4 seconds before that and 1.1 seconds after. Plain connections still wait.
 
 ## Measure again
