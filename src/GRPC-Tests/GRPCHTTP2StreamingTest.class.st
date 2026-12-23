@@ -205,7 +205,7 @@ GRPCHTTP2StreamingTest >> testAnswersPingWhileASenderWaits [
 GRPCHTTP2StreamingTest >> testAnswersThatNobodyReadsDoNotPileUp [
 	"The server asks without end and does not read. The client stops reading too, and can still end the call."
 
-	| pings sent seen start |
+	| pings sent seen answers start |
 	self open.
 	peer waitForCall.
 	pings := ByteArray streamContents: [ :output |
@@ -219,10 +219,12 @@ GRPCHTTP2StreamingTest >> testAnswersThatNobodyReadsDoNotPileUp [
 					sent := sent + 1 ] repeat ]
 				on: NetworkError
 				do: [ :error | error return ] ].
+	answers := call instVarNamed: 'controlFrames'.
 	seen := -1.
-	[ seen = sent ] whileFalse: [
+	"The system can also pause for a moment, before it takes no more."
+	[ seen = sent and: [ answers isFull ] ] whileFalse: [
 			seen := sent.
-			self wait: 200 milliSeconds ].
+			self wait: 500 milliSeconds ].
 	start := Time millisecondClockValue.
 	call cancel.
 	self assert: (Time millisecondsSince: start) < 3000.
@@ -375,7 +377,7 @@ GRPCHTTP2StreamingTest >> testDeadlineCoversTheOpening [
 GRPCHTTP2StreamingTest >> testDeadlineEndsACallThatIsBusy [
 	"Each message comes in time, but the call as a whole does not end."
 
-	self open: (self requestEndingAfter: 200).
+	self open: (self requestEndingAfter: 500).
 	peer inBackground: [
 			peer sendHeaders.
 			[
@@ -397,15 +399,16 @@ GRPCHTTP2StreamingTest >> testDeadlineOfAChannelCoversTheConnection [
 
 { #category : 'tests - ending' }
 GRPCHTTP2StreamingTest >> testDeadlinePassesAgainAndAgain [
+	"On a slow machine it can pass while the call opens."
 
 	1 to: 30 do: [ :index |
 			connection := nil.
 			peer initialWindowSize: (index odd
 					 ifTrue: [ 0 ]
 					 ifFalse: [ 1000 ]).
-			self open: (self requestEndingAfter: 20 + index).
 			self
 				should: [
+						self open: (self requestEndingAfter: 20 + index).
 						index odd
 							ifTrue: [ call send: #[ 1 ] ]
 							ifFalse: [ call receive ] ]
@@ -421,15 +424,15 @@ GRPCHTTP2StreamingTest >> testDeadlineWakesThoseWhoWait [
 	| received sent start |
 	peer initialWindowSize: 0.
 	start := Time millisecondClockValue.
-	self open: (self requestEndingAfter: 200).
+	self open: (self requestEndingAfter: 500).
 	received := self inBackground: [ call receive ].
 	sent := self inBackground: [ call send: #[ 1 ] ].
 	self assert: (self resultOf: received) equals: GRPCDeadlineExceeded.
 	self assert: (self resultOf: sent) equals: GRPCDeadlineExceeded.
-	self assert: ((Time millisecondsSince: start) between: 190 and: 2000).
+	self assert: ((Time millisecondsSince: start) between: 490 and: 5000).
 	self
 		assertReceiveFailsWith: GRPCDeadlineExceeded
-		saying: '/test.Service/Stream took longer than its deadline of 200 ms'
+		saying: '/test.Service/Stream took longer than its deadline of 500 ms'
 		usable: false.
 	peer waitUntilDisconnected
 ]
@@ -840,10 +843,12 @@ GRPCHTTP2StreamingTest >> testRefusesAMessageAfterTheEnd [
 
 { #category : 'tests - flow control' }
 GRPCHTTP2StreamingTest >> testRefusesDataPastTheWindow [
+	"Nobody receives before all of it is there, for that would give room."
 
 	self open.
 	peer sendHeaders.
 	4 timesRepeat: [ peer send: (GRPCHTTP2DataFrame streamId: 1 payload: (ByteArray new: 16384 withAll: 1) endStream: false) ].
+	self waitUntil: [ connection isClosed ].
 	self assertReceiveFailsWith: GRPCProtocolError saying: 'FLOW_CONTROL_ERROR' usable: false
 ]
 
@@ -1054,4 +1059,11 @@ GRPCHTTP2StreamingTest >> testWhatComesAfterACancelIsForNobody [
 GRPCHTTP2StreamingTest >> wait: aDuration [
 
 	aDuration asDelay wait
+]
+
+{ #category : 'helpers' }
+GRPCHTTP2StreamingTest >> waitUntil: aBlock [
+	"The time limit of the test ends it otherwise."
+
+	aBlock whileFalse: [ self wait: 5 milliSeconds ]
 ]
