@@ -23,12 +23,15 @@ Metacello new
 Run the package `GRPC-Tests`. The tests need no network, only sockets of the same
 machine.
 
-Two classes stand for a server:
+Three classes stand for a server:
 
 - `GRPCHTTP2FakeServer` answers in memory what the client does. Its `stream` is
   the one to give to the client. It counts the windows of flow control, and fails
   the test when the client goes past them or waits for something that will never
   come.
+- `GRPCHTTP2SocketPeer` is a server on a real socket, for streaming calls. The test
+  tells it what to send and when to read, so it can pause each direction. It counts
+  the windows too, in both directions.
 - `GRPCHTTP2MockStream` gives bytes that were written beforehand.
 
 `GRPCHTTP2SocketTest` uses real sockets, for what only a socket shows, such as a

@@ -4,9 +4,9 @@
 [![CI](https://github.com/Gabriel-Darbord/grpc-pharo/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/Gabriel-Darbord/grpc-pharo/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
 
 grpc-pharo is a [gRPC](https://grpc.io) client written in Pharo. It calls a
-method of a server with one message and gets one message back. HTTP/2 and the
-compression of its headers are written in Pharo too, so there is no native
-library to install.
+method of a server with one message and gets one message back, or keeps the call
+open and streams messages in both directions. HTTP/2 and the compression of its
+headers are written in Pharo too, so there is no native library to install.
 
 The messages are bytes. A protobuf library makes them and reads them.
 
@@ -20,7 +20,8 @@ Metacello new
 ```
 
 This loads a release. The [changelog](CHANGELOG.md) says what each release
-changed, and what is on `main` but in no release yet.
+changed, and what is on `main` but in no release yet. Streaming calls are not in a
+release yet: replace `v0.1.0` with `main` to have them.
 
 ## Example
 
@@ -46,9 +47,41 @@ response := channel executeUnaryRequest: request.
 response status codeName. "'OK'"
 ```
 
+## Example: watch a service
+
+A streaming call stays open. This one asks a server to say each time the health of
+a service changes. Start the health service of grpc-go, which needs
+[Go](https://go.dev):
+
+```sh
+git clone https://github.com/Gabriel-Darbord/grpc-pharo
+cd grpc-pharo/interop/health
+go run . -port 50051 -control-port 50052
+```
+
+Then watch the service `demo` from Pharo. The program changes the health itself,
+through the second port, to have something to see:
+
+```smalltalk
+| channel request |
+channel := GRPCChannel
+	endpoint: (GRPCEndpoint fromString: 'http://127.0.0.1:50051')
+	transport: GRPCHTTP2Transport new.
+request := GRPCRequest service: 'grpc.health.v1.Health' method: 'Watch'.
+channel openStream: request during: [ :watch |
+	watch
+		send: #[ 10 4 ] , 'demo' asByteArray;
+		endSending.
+	watch receive. "#[ 8 3 ], the server does not know the service"
+	ZnClient new get: 'http://127.0.0.1:50052/set?service=demo&status=SERVING'.
+	watch receive "#[ 8 1 ], the service is ready" ].
+```
+
+The end of the block cancels the watch, and the server learns it. See
+[Streaming calls](docs/streaming.md).
+
 ## What it does not cover
 
-- Streaming calls, in any direction.
 - A gRPC server.
 - Code made from `.proto` files.
 - Several calls at the same time on one connection.
@@ -59,6 +92,8 @@ response status codeName. "'OK'"
 
 - [Requests and responses](docs/requests.md): messages, metadata, and the
   status of a call.
+- [Streaming calls](docs/streaming.md): how a call that stays open lives and ends,
+  and what it keeps in memory.
 - [Deadlines and errors](docs/errors.md): how a call ends when it does not
   succeed.
 - [Compression and size limits](docs/compression.md): gzip, and how large a
@@ -69,6 +104,20 @@ response status codeName. "'OK'"
   server, with their [report](interop/REPORT.md).
 - [Development](docs/development.md): the packages, the tests and the CI.
 - [Versioning](docs/versioning.md): what a version number promises.
+
+## Related projects
+
+- [PharoProtoBuf](https://github.com/NicolasAnquetil/PharoProtoBuf) encodes and
+  decodes protobuf messages, which are the bytes this library sends. Connect and
+  gRPC-Web over HTTP/1.1 are on its
+  [roadmap](https://github.com/NicolasAnquetil/PharoProtoBuf#roadmap). grpc-pharo
+  does not do them.
+- [pharo-protobuf](https://github.com/zecke/pharo-protobuf) has protobuf messages,
+  and unary calls through the C library of gRPC, which it calls work in progress.
+- [grpc-st](https://github.com/psvensson/grpc-st) is an earlier attempt at gRPC.
+  Its author says that it does not work.
+- [HTTP-2](https://github.com/hpi-swa-teaching/HTTP-2) is a web client for HTTP/2
+  in Smalltalk.
 
 ## Licence
 

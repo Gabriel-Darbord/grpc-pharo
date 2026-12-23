@@ -49,3 +49,9 @@ arrived whole, and the connection stays usable.
 Without `maxResponseSize:`, a compressed message may grow to
 `GRPCRequest defaultMaxDecompressedSize`, and one that is not compressed has no
 limit.
+
+## In a streaming call
+
+All of this counts for each message of a [streaming call](streaming.md), and not
+for all of them together. A message that is too large is dropped as it comes, so
+the connection stays usable after this error too.

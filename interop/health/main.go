@@ -2,8 +2,9 @@
 // tests, and lets them drive it: a test sets a status, watches it change, and
 // asks how the server saw the watch end.
 //
-// It listens on two free ports of the loopback interface and prints them. The
-// first takes gRPC calls. The second takes plain HTTP requests:
+// It listens on two ports of the loopback interface and prints them. They are
+// free ones, unless -port and -control-port name them. The first takes gRPC
+// calls. The second takes plain HTTP requests:
 //
 //	/set?service=NAME&status=SERVING   sets a status
 //	/ended?service=NAME                waits for one watch of the service to
@@ -11,6 +12,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"log"
 	"net"
@@ -63,8 +65,8 @@ func (w *watches) intercept(srv any, stream grpc.ServerStream, _ *grpc.StreamSer
 	return err
 }
 
-func listen() net.Listener {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+func listen(port int) net.Listener {
+	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -72,6 +74,10 @@ func listen() net.Listener {
 }
 
 func main() {
+	port := flag.Int("port", 0, "the port for gRPC calls, 0 for a free one")
+	controlPort := flag.Int("control-port", 0, "the port for HTTP requests, 0 for a free one")
+	flag.Parse()
+
 	statuses := health.NewServer()
 	seen := &watches{}
 	server := grpc.NewServer(grpc.StreamInterceptor(seen.intercept))
@@ -95,7 +101,7 @@ func main() {
 		}
 	})
 
-	calls, control := listen(), listen()
+	calls, control := listen(*port), listen(*controlPort)
 	fmt.Printf("listening on %d, driven on %d\n", calls.Addr().(*net.TCPAddr).Port, control.Addr().(*net.TCPAddr).Port)
 	go func() { log.Fatal(http.Serve(control, nil)) }()
 	log.Fatal(server.Serve(calls))
