@@ -4,6 +4,8 @@ I hold the cases, run them against a server, and write the report. interop/run.s
 	GRPCInteropRunner runFromEnvironment
 
 I run one call at a time. The transport makes a connection for each, except in the cases that are there to share one. Each case is called #callsPerCase times, for what goes wrong between a client and a server can depend on which of them is faster.
+
+I only pass with all the cases that #requiredCaseNames names, so a case that is lost is a failure too.
 "
 Class {
 	#name : 'GRPCInteropRunner',
@@ -14,7 +16,10 @@ Class {
 		'uploadCases',
 		'downloadCases',
 		'sharedCases',
-		'headerCases'
+		'headerCases',
+		'streamCases',
+		'sharedStreamCases',
+		'health'
 	],
 	#category : 'GRPC-Interop',
 	#package : 'GRPC-Interop'
@@ -37,6 +42,9 @@ GRPCInteropRunner class >> runFromEnvironment [
 	runner := self endpoint: (GRPCEndpoint fromString: (variables at: 'INTEROP_SERVER')).
 	runner
 		headerCases: (GRPCInteropHeaderCases on: (variables at: 'INTEROP_HPACK_CASES') asFileReference);
+		health: (GRPCInteropHealth
+				 endpoint: (GRPCEndpoint fromString: (variables at: 'INTEROP_HEALTH'))
+				 driverUrl: (variables at: 'INTEROP_HEALTH_DRIVER'));
 		run.
 	(GRPCInteropReport on: runner)
 		variables: variables;
@@ -47,7 +55,7 @@ GRPCInteropRunner class >> runFromEnvironment [
 { #category : 'accessing' }
 GRPCInteropRunner >> allCases [
 
-	^ standardCases , uploadCases , downloadCases , sharedCases
+	^ self serverCases , { health watchCase }
 ]
 
 { #category : 'accessing' }
@@ -139,7 +147,7 @@ GRPCInteropRunner >> emptyUnary [
 { #category : 'testing' }
 GRPCInteropRunner >> hasPassed [
 
-	^ headerCases hasPassed and: [ self allCases allSatisfy: [ :each | each isPassed ] ]
+	^ self missingCaseNames isEmpty and: [ headerCases hasPassed and: [ self allCases allSatisfy: [ :each | each isPassed ] ] ]
 ]
 
 { #category : 'accessing' }
@@ -154,14 +162,28 @@ GRPCInteropRunner >> headerCases: aGRPCInteropHeaderCases [
 	headerCases := aGRPCInteropHeaderCases
 ]
 
+{ #category : 'accessing' }
+GRPCInteropRunner >> health [
+
+	^ health
+]
+
+{ #category : 'accessing' }
+GRPCInteropRunner >> health: aGRPCInteropHealth [
+
+	health := aGRPCInteropHealth
+]
+
 { #category : 'initialization' }
 GRPCInteropRunner >> initialize [
 
 	super initialize.
 	standardCases := self makeStandardCases.
+	streamCases := GRPCInteropStreamCases new all.
 	uploadCases := self makeUploadCases.
 	downloadCases := self downloadSizes collect: [ :each | self downloadOfEnvelopedSize: each ].
-	sharedCases := self makeSharedCases
+	sharedCases := self makeSharedCases.
+	sharedStreamCases := GRPCInteropStreamCases new sharing: self emptyUnary
 ]
 
 { #category : 'cases' }
@@ -218,24 +240,54 @@ GRPCInteropRunner >> makeUploadCases [
 	^ (self uploadSizes collect: [ :each | self uploadOfEnvelopedSize: each ]) , inOneWrite
 ]
 
+{ #category : 'testing' }
+GRPCInteropRunner >> missingCaseNames [
+	"The names, with the kind of call, of the standard cases that were not run"
+
+	^ self requiredCaseNames associations flatCollect: [ :each |
+			  | cases |
+			  cases := each key = #unary
+				           ifTrue: [ standardCases ]
+				           ifFalse: [ streamCases ].
+			  each value
+				  reject: [ :name | cases anySatisfy: [ :case | case name = name and: [ case calls isNotEmpty ] ] ]
+				  thenCollect: [ :name |
+						  '{1} ({2})' format: {
+								  name.
+								  each key } ] ]
+]
+
+{ #category : 'accessing' }
+GRPCInteropRunner >> requiredCaseNames [
+	"Of interop-test-descriptions.md, what the server of grpc-go supports without TLS"
+
+	^ {
+		  (#unary
+		   ->
+			   #( 'empty_unary' 'large_unary' 'custom_metadata' 'status_code_and_message' 'special_status_message' 'unimplemented_method'
+			      'unimplemented_service' )).
+		  (#stream -> #( 'client_streaming' 'server_streaming' 'ping_pong' 'empty_stream' 'custom_metadata' 'status_code_and_message'
+		      'cancel_after_begin' 'cancel_after_first_response' 'timeout_on_sleeping_server' )) } asDictionary
+]
+
 { #category : 'running' }
 GRPCInteropRunner >> run [
 
-	self allCases do: [ :each | self runCase: each ].
+	self serverCases do: [ :each |
+			each runAgainst: endpoint times: self callsPerCase within: self timeLimit.
+			self showCase: each ].
+	health runTimes: self callsPerCase within: self timeLimit.
+	self showCase: health watchCase.
 	headerCases run.
-	self show: 'header blocks' passed: headerCases hasPassed details: headerCases failures
+	self show: 'header blocks' passed: headerCases hasPassed details: headerCases failures.
+	self missingCaseNames ifNotEmpty: [ :names | self show: 'standard cases that did not run' passed: false details: names ]
 ]
 
-{ #category : 'private' }
-GRPCInteropRunner >> runCase: aCase [
+{ #category : 'accessing' }
+GRPCInteropRunner >> serverCases [
+	"Those for the interoperability server"
 
-	aCase runAgainst: endpoint times: self callsPerCase within: self timeLimit.
-	self
-		show: ('{1}, sends {2} bytes' format: {
-			 aCase name.
-			 aCase envelopedRequestSize asStringWithCommas })
-		passed: aCase isPassed
-		details: aCase happenedTexts
+	^ standardCases , streamCases , uploadCases , downloadCases , sharedCases , sharedStreamCases
 ]
 
 { #category : 'private' }
@@ -256,6 +308,12 @@ GRPCInteropRunner >> sharedCases [
 	^ sharedCases
 ]
 
+{ #category : 'accessing' }
+GRPCInteropRunner >> sharedStreamCases [
+
+	^ sharedStreamCases
+]
+
 { #category : 'private' }
 GRPCInteropRunner >> show: aString passed: aBoolean details: details [
 
@@ -267,6 +325,12 @@ GRPCInteropRunner >> show: aString passed: aBoolean details: details [
 		 verdict.
 		 aString }).
 	details do: [ :each | self showLine: ('      {1}' format: { each }) ]
+]
+
+{ #category : 'private' }
+GRPCInteropRunner >> showCase: aCase [
+
+	self show: aCase title passed: aCase isPassed details: aCase happenedTexts
 ]
 
 { #category : 'private' }
@@ -308,6 +372,12 @@ GRPCInteropRunner >> statusCaseNamed: aString message: messageString [
 GRPCInteropRunner >> statusCodeAndMessage [
 
 	^ self statusCaseNamed: 'status_code_and_message' message: 'test status message'
+]
+
+{ #category : 'accessing' }
+GRPCInteropRunner >> streamCases [
+
+	^ streamCases
 ]
 
 { #category : 'private' }

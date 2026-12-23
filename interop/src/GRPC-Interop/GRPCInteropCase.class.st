@@ -51,6 +51,18 @@ GRPCInteropCase >> beOnOneConnection [
 	isOnOneConnection := true
 ]
 
+{ #category : 'private' }
+GRPCInteropCase >> callOn: aGRPCHTTP2Connection [
+
+	^ aGRPCHTTP2Connection executeUnaryRequest: request defaultMetadata: GRPCMetadata new userAgent: nil
+]
+
+{ #category : 'private' }
+GRPCInteropCase >> callThrough: aGRPCChannel [
+
+	^ aGRPCChannel executeUnaryRequest: request
+]
+
 { #category : 'accessing' }
 GRPCInteropCase >> calls [
 
@@ -206,7 +218,7 @@ GRPCInteropCase >> runOnConnectionsTo: aGRPCEndpoint times: anInteger within: aD
 
 	| channel |
 	channel := GRPCChannel endpoint: aGRPCEndpoint transport: recorder transport.
-	self run: [ channel executeUnaryRequest: request ] times: anInteger within: aDuration
+	self run: [ self callThrough: channel ] times: anInteger within: aDuration
 ]
 
 { #category : 'private' }
@@ -214,11 +226,7 @@ GRPCInteropCase >> runOnOneConnectionTo: aGRPCEndpoint times: anInteger within: 
 
 	| connection |
 	connection := recorder transport connectTo: aGRPCEndpoint.
-	[
-		self
-			run: [ connection executeUnaryRequest: request defaultMetadata: GRPCMetadata new userAgent: nil ]
-			times: anInteger
-			within: aDuration ] ensure: [ connection close ]
+	[ self run: [ self callOn: connection ] times: anInteger within: aDuration ] ensure: [ connection close ]
 ]
 
 { #category : 'initialization' }
@@ -226,4 +234,13 @@ GRPCInteropCase >> setName: aString request: aGRPCRequest [
 
 	name := referenceName := aString.
 	request := aGRPCRequest
+]
+
+{ #category : 'reporting' }
+GRPCInteropCase >> title [
+	"How the console names me"
+
+	^ '{1}, sends {2} bytes' format: {
+			  name.
+			  self envelopedRequestSize asStringWithCommas }
 ]

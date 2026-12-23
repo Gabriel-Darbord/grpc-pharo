@@ -28,6 +28,9 @@ request := GRPCRequest
 response := channel executeUnaryRequest: request.
 ```
 
+This is a unary call, with one message in each direction. For the others, see
+[Streaming calls](streaming.md).
+
 The library adds the envelope that gRPC puts around a message. Do not add it
 yourself.
 

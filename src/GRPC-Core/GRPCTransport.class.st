@@ -22,3 +22,10 @@ GRPCTransport >> executeUnaryRequest: aGRPCRequest endpoint: aGRPCEndpoint defau
 
 	self subclassResponsibility
 ]
+
+{ #category : 'executing' }
+GRPCTransport >> openStream: aGRPCRequest endpoint: aGRPCEndpoint defaultMetadata: aGRPCMetadata userAgent: aStringOrNil [
+	"Answers a GRPCStreamingCall."
+
+	self subclassResponsibility
+]

@@ -1,17 +1,23 @@
 "
-I run each call of a GRPCChannel on a new HTTP/2 connection, and close it afterwards.
+I run each call of a GRPCChannel on a new HTTP/2 connection, and close it afterwards. A call with one message each way and a call that streams are the same for me.
 
 	transport := GRPCHTTP2Transport new.
 	channel := GRPCChannel endpoint: (GRPCEndpoint fromString: 'http://127.0.0.1:4317') transport: transport.
-	response := channel executeUnaryRequest: aGRPCRequest
+	response := channel executeUnaryRequest: aGRPCRequest.
+	channel openStream: anotherGRPCRequest during: [ :call | call receive ]
 
 An https endpoint is reached with TLS. I do not check the certificate of the server. For anything else, give me a block that opens the stream:
 
-	transport streamFactory: [ :endpoint | ZdcSocketStream openConnectionToHostNamed: 'proxy' port: 8080 ]
+	transport streamFactory: [ :endpoint |
+		(ZdcSocketStream on: GRPCHTTP2Socket newTCP)
+			connectTo: (NetNameResolver addressForName: 'proxy') port: 8080;
+			yourself ]
 
 The stream it answers is binary. It understands next:, nextPut:, nextPutAll:, flush, close, timeout:, isDataAvailable, and socket, which can answer nil.
 
-The deadline of a request covers the whole call, from the search of the address on. Without a deadline, each wait for the server is limited by defaultSocketTimeoutSeconds.
+A call that streams reads and writes at the same time, from two processes. GRPCHTTP2Socket allows that where a Socket does not, and with TLS so does GRPCHTTP2SecureStream.
+
+The deadline of a request covers the whole call, from the search of the address on. Without a deadline, each wait for the server is limited by defaultSocketTimeoutSeconds, except that a stream waits for its next message as long as the server likes.
 "
 Class {
 	#name : 'GRPCHTTP2Transport',
@@ -96,18 +102,39 @@ GRPCHTTP2Transport >> openDefaultStreamTo: aGRPCEndpoint timeoutSeconds: timeout
 
 	| address socket socketStream |
 	address := self addressOf: aGRPCEndpoint timeoutSeconds: timeoutSeconds.
-	socket := Socket newTCP.
+	socket := GRPCHTTP2Socket newTCP.
 	^ [
 		  socketStream := (aGRPCEndpoint isSecure
-			                   ifTrue: [ ZdcSecureSocketStream ]
+			                   ifTrue: [ GRPCHTTP2SecureStream ]
 			                   ifFalse: [ ZdcSocketStream ]) on: socket.
 		  socketStream
 			  timeout: timeoutSeconds;
 			  connectTo: address port: (self effectivePortFor: aGRPCEndpoint).
 		  aGRPCEndpoint isSecure ifTrue: [
-			  socketStream sslSession serverName: aGRPCEndpoint host.
-			  socketStream connect ].
+				  socketStream sslSession serverName: aGRPCEndpoint host.
+				  socketStream connect ].
 		  socketStream ] ifCurtailed: [ socket destroy ]
+]
+
+{ #category : 'executing' }
+GRPCHTTP2Transport >> openStream: aGRPCRequest endpoint: aGRPCEndpoint defaultMetadata: aGRPCMetadata userAgent: aStringOrNil [
+	"The call closes its connection when it ends."
+
+	| deadline |
+	aGRPCRequest checkOpensStream.
+	deadline := GRPCDeadline startNowFor: aGRPCRequest.
+	^ aGRPCRequest valueWithinDeadline: [
+			  | connection |
+			  connection := self
+				                newConnectionTo: aGRPCEndpoint
+				                timeoutSeconds: (aGRPCRequest timeoutSecondsIfNone: [ defaultSocketTimeoutSeconds ]).
+			  [
+				  connection
+					  openStream: aGRPCRequest
+					  deadline: deadline
+					  defaultMetadata: aGRPCMetadata
+					  userAgent: aStringOrNil
+					  closeAtEnd: true ] ifCurtailed: [ connection close ] ]
 ]
 
 { #category : 'private' }

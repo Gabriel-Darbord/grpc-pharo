@@ -6,13 +6,16 @@ A call ends in one of two ways:
   call succeeded.
 - There is no usable answer. The call signals an error.
 
+A [streaming call](streaming.md#errors) ends in the same two ways. Its messages can
+come before the error.
+
 ## Errors
 
 | Class | Signalled when |
 |---|---|
 | `GRPCTransportError` | The connection failed: it was refused, closed, or silent for too long, or the server reset the call or sent a GOAWAY. |
 | `GRPCDeadlineExceeded` | The deadline of the request passed. It is a `GRPCTransportError`. |
-| `GRPCMessageTooLarge` | The response is larger than the request accepts. |
+| `GRPCMessageTooLarge` | The response, or a message of a stream, is larger than the request accepts. |
 | `GRPCProtocolError` | The server broke the rules of HTTP/2 or gRPC, or the request asks for something they do not allow. |
 
 The message of the error says what happened, and names the server or the call.
@@ -48,9 +51,12 @@ The server also gets the deadline. It can notice first that the time is over,
 and answer. You then have a response with the status `DEADLINE_EXCEEDED`, and no
 error. Handle both.
 
-Without a deadline, a call can take any time as long as the server keeps
+Without a deadline, a unary call can take any time as long as the server keeps
 sending. Only each single wait is limited, by the transport:
 
 ```smalltalk
 transport defaultSocketTimeoutSeconds: 10.
 ```
+
+A streaming call without a deadline waits for its next message without a limit.
+See [its deadline](streaming.md#deadline).

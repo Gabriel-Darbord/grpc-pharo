@@ -206,6 +206,24 @@ GRPCHTTP2TransportTest >> testMakesTheStatusOfAProxyWhateverItsBody [
 ]
 
 { #category : 'tests' }
+GRPCHTTP2TransportTest >> testOpensAStreamOnAStreamWithoutASocket [
+	"As a program that gives its own kind of stream does"
+
+	| call messages |
+	self serve: {
+			self responseHeaders.
+			(self message: #[ 1 ]).
+			(self message: #[ 2 3 ]).
+			(self headers: { ('grpc-status' -> '0') } endStream: true) }.
+	call := channel openStream: (GRPCRequest service: 'test.Service' method: 'Stream').
+	messages := OrderedCollection new.
+	call messagesDo: [ :each | messages add: each ].
+	self assert: messages asArray equals: #( #[ 1 ] #[ 2 3 ] ).
+	self assert: call status isOk.
+	self assert: stream isClosed
+]
+
+{ #category : 'tests' }
 GRPCHTTP2TransportTest >> testReadsTheResponseThatFollowsAnInterimOne [
 
 	| response |

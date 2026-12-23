@@ -80,6 +80,16 @@ GRPCHTTP2FrameStream >> isDataAvailable [
 	^ stream isDataAvailable
 ]
 
+{ #category : 'testing' }
+GRPCHTTP2FrameStream >> isReadyToRead [
+	"Whether to read now: a frame has started, or the connection has ended. A stream without a socket cannot say, and answers true."
+
+	| socket |
+	^ self isDataAvailable or: [
+			  socket := stream socket.
+			  socket isNil or: [ socket isConnected not or: [ socket isOtherEndClosed ] ] ]
+]
+
 { #category : 'settings' }
 GRPCHTTP2FrameStream >> maxFrameSize [
 
@@ -94,10 +104,10 @@ GRPCHTTP2FrameStream >> maxFrameSize: anInteger [
 ]
 
 { #category : 'settings' }
-GRPCHTTP2FrameStream >> maximumDataSize: anIntegerOrNil [
-	"How many bytes of DATA may still come. nil sets no limit."
+GRPCHTTP2FrameStream >> maximumDataSize: anIntegerOrNil onStream: streamId [
+	"How many bytes of DATA may still come on this HTTP/2 stream. nil sets no limit."
 
-	reader maximumDataSize: anIntegerOrNil
+	reader maximumDataSize: anIntegerOrNil onStream: streamId
 ]
 
 { #category : 'reading' }
@@ -122,11 +132,28 @@ GRPCHTTP2FrameStream >> setStream: aStream [
 	stream := aStream
 ]
 
+{ #category : 'reading' }
+GRPCHTTP2FrameStream >> stopWaiting [
+	"Lets a process go on that is in waitToReadAtMost:. A process that reads a frame only finds that there is still nothing, and waits again."
+
+	stream socket ifNotNil: [ :socket | socket readSemaphore ifNotNil: [ :semaphore | semaphore signal ] ]
+]
+
 { #category : 'settings' }
 GRPCHTTP2FrameStream >> timeout: anInteger [
 	"In seconds, for each wait"
 
 	stream timeout: anInteger
+]
+
+{ #category : 'reading' }
+GRPCHTTP2FrameStream >> waitToReadAtMost: milliseconds [
+	"Waits between two frames, where it does no harm to stop. Can answer before there is something to read. With TLS, bytes can be here that are not yet a whole record. More of it may be here too, and nothing announces that again."
+
+	self isReadyToRead ifTrue: [ ^ self ].
+	stream socket ifNotNil: [ :socket |
+			socket dataAvailable ifTrue: [ ^ self ].
+			socket readSemaphore ifNotNil: [ :semaphore | semaphore waitTimeoutMilliseconds: milliseconds ] ]
 ]
 
 { #category : 'writing' }

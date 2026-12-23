@@ -2,11 +2,20 @@
 
 ## Unreleased
 
-The client now works against the interoperability server of grpc-go, in every
-unary case. `interop/REPORT.md` has the cases.
+The client now streams calls in both directions, and works against the
+interoperability server of grpc-go. `interop/REPORT.md` has the cases.
 
 ### Added
 
+- Streaming calls. `GRPCChannel>>openStream:during:` gives a `GRPCStreamingCall` to
+  a block, and ends the call with the block. The client and the server send their
+  messages when they have them, also at the same time. A slow program slows the
+  server down. `cancel` ends a call from any process. See `docs/streaming.md`.
+- `GRPCRequest class>>service:method:` makes a request without a payload, for a
+  streaming call.
+- `GRPCHTTP2Socket` and `GRPCHTTP2SecureStream`, a socket and a TLS stream that one
+  process can read while another one writes. A `streamFactory:` needs them for
+  streaming calls.
 - Responses compressed with gzip are read. Before, the request said that it
   accepts them, and the response was refused. A compressed message may grow to
   `maxResponseSize:`, or to `GRPCRequest defaultMaxDecompressedSize` without one,
