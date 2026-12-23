@@ -2,18 +2,18 @@
 
 Written by `interop/run.sh`. Run it again instead of editing this file.
 
-- Library: the directory `src` with the Git tree `47f277323575`
+- Library: the directory `src` with the Git tree `6913edfc2197`
 - Server: `google.golang.org/grpc/interop/server` v1.86.0, without TLS
 - Image: Pharo14.0-SNAPSHOT.build.830.sha.869e4afb96.arch.64bit
 - Each case: 100 calls, one after the other, each stopped after 3 seconds. A case ends at its first call that hangs.
 
-**32 of 32 cases pass.** A case passes when all its calls give what is expected, and none sends more DATA than the server had allowed by then.
+**48 of 48 cases pass.** A case passes when all its calls give what is expected, and none sends more DATA than the server had allowed by then.
 
-## Standard cases
+## Standard cases, unary
 
-The unary ones of the [interoperability test descriptions](https://github.com/grpc/grpc/blob/master/doc/interop-test-descriptions.md).
+Those of the [interoperability test descriptions](https://github.com/grpc/grpc/blob/50d122b438922ee55e7a2fc54655a05ba33ef293/doc/interop-test-descriptions.md).
 
-The last column is the Go client of the same version against the same server, run once for each case. In its `custom_metadata` it sends and asks for one byte, instead of the sizes of the description. The second `custom_metadata` here does the same.
+The last column is the Go client of the same version against the same server, run once for each case before the client of this library. In its `custom_metadata` it sends and asks for one byte, instead of the sizes of the description. The second `custom_metadata` here does the same.
 
 | Case | Expected | Happened | Result | Go client |
 |---|---|---|---|---|
@@ -25,6 +25,32 @@ The last column is the Go client of the same version against the same server, ru
 | special_status_message | status `'UNKNOWN'`, messages `0`, status message `'\t\ntest with whitespace\r\nand Unicode BMP ☺ and non-BMP 😈\t\n'` | As expected | pass | pass |
 | unimplemented_method | status `'UNIMPLEMENTED'`, messages `0` | As expected | pass | pass |
 | unimplemented_service | status `'UNIMPLEMENTED'`, messages `0` | As expected | pass | pass |
+
+## Standard cases, streaming
+
+Of `custom_metadata` and `status_code_and_message`, this is the half that uses `FullDuplexCall`; the Go client runs both halves as one case. The last case is not in the descriptions: it waits for a message when its deadline passes, while the one before it is often still connecting.
+
+| Case | Expected | Happened | Result | Go client |
+|---|---|---|---|---|
+| client_streaming | status `'OK'`, messages `1`, aggregated payload size `74922` | As expected | pass | pass |
+| server_streaming | status `'OK'`, payload body bytes `[31415,9,2653,58979]` | As expected | pass | pass |
+| ping_pong | status `'OK'`, payload body bytes `[31415,9,2653,58979]` | As expected | pass | pass |
+| empty_stream | status `'OK'`, messages `0` | As expected | pass | pass |
+| custom_metadata | status `'OK'`, payload body bytes `[314159]`, initial metadata `['test_initial_metadata_value']`, trailing metadata `[ByteArray['ababab']]`, initial metadata before the first message `['test_initial_metadata_value']` | As expected | pass | no such call |
+| custom_metadata, as the Go client sends it | status `'OK'`, payload body bytes `[1]`, initial metadata `['test_initial_metadata_value']`, trailing metadata `[ByteArray['0a0b0a0b0a0b']]`, initial metadata before the first message `['test_initial_metadata_value']` | As expected | pass | pass |
+| status_code_and_message | status `'UNKNOWN'`, messages `0`, status message `'test status message'` | As expected | pass | pass |
+| cancel_after_begin | status `'CANCELLED'`, messages `0` | As expected | pass | pass |
+| cancel_after_first_response | status `'CANCELLED'`, payload body bytes `[31415]` | As expected | pass | pass |
+| timeout_on_sleeping_server | status `'DEADLINE_EXCEEDED'`, messages `0` | As expected | pass | pass |
+| timeout_on_sleeping_server, after 50 ms | status `'DEADLINE_EXCEEDED'`, messages `0` | As expected | pass | no such call |
+
+## Health service
+
+The health service of the same version of grpc-go, which `interop/health` runs. Each call watches a name the server does not know yet. The harness changes its status once the client has seen the one before, then the client cancels the watch and the server tells why the watch ended.
+
+| Case | Expected | Happened | Result |
+|---|---|---|---|
+| Health.Watch | statuses `['SERVICE_UNKNOWN','SERVING','NOT_SERVING']`, status `'CANCELLED'`, the server saw `'context canceled'` | As expected | pass |
 
 ## Upload size
 
@@ -63,13 +89,17 @@ A request of a few bytes that asks for a body of the size given.
 
 ## Calls that share a connection
 
-In the other cases each call has a connection of its own. Here all calls of a case use the same one, so they also share its windows and its header tables.
+In the other cases each call has a connection of its own. Here all calls of a case use the same one, so they also share its windows and its header tables. Each stream is followed by a unary call.
 
 | Case | Expected | Happened | Result |
 |---|---|---|---|
 | empty_unary | status `'OK'`, messages `1`, message `ByteArray['']` | As expected | pass |
 | large_unary | status `'OK'`, messages `1`, payload body bytes `314159` | As expected | pass |
 | status_code_and_message | status `'UNKNOWN'`, messages `0`, status message `'test status message'` | As expected | pass |
+| ping_pong | status `'OK'`, payload body bytes `[31415,9,2653,58979]`, then empty_unary `'OK'` | As expected | pass |
+| status_code_and_message | status `'UNKNOWN'`, messages `0`, status message `'test status message'`, then empty_unary `'OK'` | As expected | pass |
+| cancel_after_begin | status `'CANCELLED'`, messages `0`, then empty_unary `'OK'` | As expected | pass |
+| cancel_after_first_response | status `'CANCELLED'`, payload body bytes `[31415]`, then empty_unary `'OK'` | As expected | pass |
 
 ## Header blocks
 
@@ -95,6 +125,5 @@ The [HPACK test cases](https://github.com/http2jp/hpack-test-case) at `8a1406e7d
 
 ## Not covered
 
-- The streaming cases, and the streaming half of `custom_metadata` and `status_code_and_message`: the client is unary only.
-- `client_compressed_unary` and `server_compressed_unary`: this server does not support compression. The tests of the library cover it.
+- The cases with compression, such as `server_compressed_streaming`: this server does not support it. The tests of the library cover it.
 - The cases for credentials and load balancers, and TLS.
