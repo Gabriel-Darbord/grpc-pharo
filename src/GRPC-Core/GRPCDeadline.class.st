@@ -38,9 +38,9 @@ GRPCDeadline >> exceededError [
 
 { #category : 'testing' }
 GRPCDeadline >> isNearlyOver [
-	"Whether a server that counts the same deadline can find that I am over. The clock of the virtual machine moves in steps of some milliseconds, so it can be behind."
+	"Whether a server that counts the same deadline can find that I am over. The clock of the virtual machine moves in steps, and is some milliseconds behind on a busy machine."
 
-	^ milliseconds isNotNil and: [ self remainingMilliseconds <= 5 ]
+	^ milliseconds isNotNil and: [ self remainingMilliseconds <= 20 ]
 ]
 
 { #category : 'accessing' }

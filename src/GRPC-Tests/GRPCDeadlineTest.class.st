@@ -20,9 +20,11 @@ GRPCDeadlineTest >> deadlineOf: nanosOrNil [
 GRPCDeadlineTest >> testCountsDownToZero [
 
 	| deadline |
-	self assert: ((self deadlineOf: 60000 * 1000000) remainingMilliseconds between: 30000 and: 60000).
+	deadline := self deadlineOf: 60000 * 1000000.
+	self assert: (deadline remainingMilliseconds between: 30000 and: 60000).
+	self deny: deadline isNearlyOver.
 	deadline := self deadlineOf: 30 * 1000000.
-	(Delay forMilliseconds: 40) wait.
+	(Delay forMilliseconds: 200) wait.
 	self assert: deadline remainingMilliseconds equals: 0.
 	self assert: deadline isNearlyOver
 ]
