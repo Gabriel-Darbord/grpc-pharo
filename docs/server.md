@@ -289,15 +289,15 @@ has: a stream that depends on itself (h2spec `http2/5.3.1`). RFC 9113, 5.3.2, sa
 "This update to HTTP/2 deprecates the priority signaling defined in RFC 7540". It
 does not forbid the older rule, so the server still refuses such a stream.
 
-The program `interop/load` measured this, on an Apple laptop with
-Pharo 14, in December 2026. The client was grpc-go, on the same computer, and each
-message had 100 bytes:
+The program `interop/load` measured this, on an Apple laptop with Pharo 14, in
+December 2026. The client was grpc-go, on the same computer, and each message had 100
+bytes:
 
 | Calls | Per second | Half of the calls within | 99% within |
 |---|---:|---:|---:|
-| one at a time | 6,458 | 0.14 ms | 0.30 ms |
-| 100 at once, on 1 connection, for one minute | 19,098 | 5.2 ms | 6.4 ms |
-| 100 at once, on 20 connections | 13,674 | 7.3 ms | 9.0 ms |
+| one at a time | 6,989 | 0.13 ms | 0.31 ms |
+| 100 at once, on 1 connection, for one minute | 22,894 | 4.3 ms | 5.3 ms |
+| 100 at once, on 20 connections | 16,334 | 6.1 ms | 7.6 ms |
 
 It then opened 10,000 connections and cut each at a random moment, 100 at once.
 This took 25 seconds. In all of this, no answer was wrong and no call failed that
