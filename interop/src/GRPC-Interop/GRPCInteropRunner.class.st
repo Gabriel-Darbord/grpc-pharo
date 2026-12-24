@@ -1,12 +1,11 @@
 "
-I hold the cases and run them against a server. interop/run.sh starts the servers and calls me from a fresh image. There I run once against the Go server and once against the Pharo server, my subclass runs over TLS, and the report is written:
+I hold the cases and run them against a server. interop/run.sh starts the servers and calls me from a fresh image. There I run against the Go server without TLS, and against the Pharo server without TLS and over TLS. My subclass runs against the Go server over TLS. Then the report is written:
 
 	GRPCInteropRunner runFromEnvironment
 
 I run one call at a time. The transport makes a connection for each, except in the cases that are there to share one. Each case is called #callsPerCase times, for what goes wrong between a client and a server can depend on which of them is faster.
 
 I only pass with all the cases that #requiredCaseNames names, so a case that is lost is a failure too.
-
 "
 Class {
 	#name : 'GRPCInteropRunner',
@@ -34,11 +33,22 @@ GRPCInteropRunner class >> endpoint: aGRPCEndpoint [
 		  yourself
 ]
 
+{ #category : 'private' }
+GRPCInteropRunner class >> pharoSecureRunnerIn: aDictionary [
+
+	^ (self runnerFor: 'INTEROP_PHARO_TLS' in: aDictionary)
+		  tlsSettings: (GRPCTLSSettings new
+				   certificateAuthoritiesFile: ((aDictionary at: 'INTEROP_TLS_CASES') asFileReference / 'authority.pem') fullName;
+				   serverName: 'localhost';
+				   yourself);
+		  yourself
+]
+
 { #category : 'running' }
 GRPCInteropRunner class >> runFromEnvironment [
 	"The interface with run.sh. The report is written before a failure is signalled."
 
-	| goRunner pharoRunner secureRunner variables |
+	| goRunner pharoRunner pharoSecureRunner secureRunner variables |
 	variables := OSEnvironment current.
 	goRunner := self runnerFor: 'INTEROP_GO' in: variables.
 	goRunner
@@ -48,14 +58,17 @@ GRPCInteropRunner class >> runFromEnvironment [
 	secureRunner run.
 	pharoRunner := self runnerFor: 'INTEROP_PHARO' in: variables.
 	pharoRunner run.
+	pharoSecureRunner := self pharoSecureRunnerIn: variables.
+	pharoSecureRunner run.
 	(GRPCInteropReport on: goRunner secure: secureRunner)
-		pharoRunner: pharoRunner;
+		pharoRunner: pharoRunner secure: pharoSecureRunner;
 		variables: variables;
 		writeTo: (variables at: 'INTEROP_REPORT') asFileReference.
 	({
 		 goRunner.
 		 secureRunner.
-		 pharoRunner } allSatisfy: [ :each | each hasPassed ]) ifFalse: [ self error: 'Some cases fail, see the report' ]
+		 pharoRunner.
+		 pharoSecureRunner } allSatisfy: [ :each | each hasPassed ]) ifFalse: [ self error: 'Some cases fail, see the report' ]
 ]
 
 { #category : 'private' }
@@ -460,6 +473,14 @@ GRPCInteropRunner >> timeLimit [
 	"Of one call. A call that passes takes some ten milliseconds here."
 
 	^ 3 seconds
+]
+
+{ #category : 'accessing' }
+GRPCInteropRunner >> tlsSettings: aGRPCTLSSettings [
+	"For a server over TLS"
+
+	self serverCases do: [ :each | each recorder tlsSettings: aGRPCTLSSettings ].
+	health ifNotNil: [ health watchCase recorder tlsSettings: aGRPCTLSSettings ]
 ]
 
 { #category : 'private' }

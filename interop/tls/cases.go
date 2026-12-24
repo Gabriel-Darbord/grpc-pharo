@@ -59,6 +59,10 @@ func writePEM(file string, blocks ...*pem.Block) {
 // issue makes a certificate that is valid between the two times, counted from
 // now. A name that is an IP address is written as one.
 func (a *authority) issue(from, to time.Duration, names ...string) tls.Certificate {
+	return a.issueFor([]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}, from, to, names...)
+}
+
+func (a *authority) issueFor(usages []x509.ExtKeyUsage, from, to time.Duration, names ...string) tls.Certificate {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	check(err)
 	template := &x509.Certificate{
@@ -67,7 +71,7 @@ func (a *authority) issue(from, to time.Duration, names ...string) tls.Certifica
 		NotBefore:    time.Now().Add(from),
 		NotAfter:     time.Now().Add(to),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+		ExtKeyUsage:  usages,
 	}
 	for _, name := range names {
 		if ip := net.ParseIP(name); ip != nil {
@@ -81,17 +85,27 @@ func (a *authority) issue(from, to time.Duration, names ...string) tls.Certifica
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
 
-func writeClientCertificate(file string, certificate tls.Certificate) {
+func blocksOf(certificate tls.Certificate) (*pem.Block, *pem.Block) {
 	key, err := x509.MarshalPKCS8PrivateKey(certificate.PrivateKey)
 	check(err)
-	writePEM(file,
-		&pem.Block{Type: "CERTIFICATE", Bytes: certificate.Certificate[0]},
-		&pem.Block{Type: "PRIVATE KEY", Bytes: key})
+	return &pem.Block{Type: "CERTIFICATE", Bytes: certificate.Certificate[0]}, &pem.Block{Type: "PRIVATE KEY", Bytes: key}
+}
+
+func writeClientCertificate(file string, certificate tls.Certificate) {
+	block, key := blocksOf(certificate)
+	writePEM(file, block, key)
+}
+
+// writeServerCertificate writes the one of the Pharo server.
+func writeServerCertificate(directory string, certificate tls.Certificate) {
+	block, key := blocksOf(certificate)
+	writePEM(filepath.Join(directory, "server.pem"), block)
+	writePEM(filepath.Join(directory, "server.key"), key)
 }
 
 // makeCases starts the servers. Each case that has to be refused stands beside
 // one that passes and differs from it in this one point.
-func makeCases(directory string) ([]*clientCase, *pieces) {
+func makeCases(directory string) ([]*clientCase, *pieces, *callers) {
 	const known, unknown = "authority.pem", "unknown-authority.pem"
 	ca, other := newAuthority(directory, known), newAuthority(directory, unknown)
 	now := func(names ...string) tls.Certificate { return ca.issue(-time.Hour, time.Hour, names...) }
@@ -144,5 +158,5 @@ func makeCases(directory string) ([]*clientCase, *pieces) {
 		{Name: "TLS 1.2 only", server: serveGRPC(tls12), ServerName: "localhost", Authorities: known, Passes: true},
 		{Name: "TLS 1.1 only", server: serveGRPC(tls11), ServerName: "localhost", Authorities: known},
 		{Name: "pieces", server: middle.serve(good), ServerName: "localhost", Authorities: known, Passes: true},
-	}, middle
+	}, middle, newCallers(directory, ca, other)
 }

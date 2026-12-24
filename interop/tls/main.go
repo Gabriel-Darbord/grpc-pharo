@@ -16,6 +16,11 @@
 //	                     the last question, and how many connections are open
 //	/pieces?size=NUMBER  the peer in the middle, which is the case "pieces", now
 //	                     passes on at most that many bytes at a time
+//	/callers?not-asked=ADDRESS&asked=ADDRESS&required=ADDRESS&driver=URL
+//	                     calls the three listeners of the Pharo server as clients
+//	                     that it has to accept or refuse, and answers how that
+//	                     went. The certificate of that server is server.pem in the
+//	                     directory, with server.key.
 package main
 
 import (
@@ -251,7 +256,7 @@ func main() {
 		log.Fatal("usage: tls DIRECTORY")
 	}
 	directory := os.Args[1]
-	cases, middle := makeCases(directory)
+	cases, middle, callers := makeCases(directory)
 
 	byName := map[string]*clientCase{}
 	for _, c := range cases {
@@ -289,6 +294,12 @@ func main() {
 		}
 		middle.size.Store(int64(size))
 		fmt.Fprint(w, "set")
+	})
+	http.HandleFunc("/callers", func(w http.ResponseWriter, r *http.Request) {
+		addresses := map[string]string{notAsked: r.FormValue("not-asked"), asked: r.FormValue("asked"), required: r.FormValue("required")}
+		encoder := json.NewEncoder(w)
+		encoder.SetIndent("", "\t")
+		check(encoder.Encode(callers.run(addresses, r.FormValue("driver"))))
 	})
 	control := listen()
 	fmt.Printf("driven on %d\n", control.Addr().(*net.TCPAddr).Port)

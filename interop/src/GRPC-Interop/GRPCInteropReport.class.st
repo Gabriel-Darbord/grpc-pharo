@@ -1,13 +1,12 @@
 "
-I write what the cases of three runners gave, as Markdown, and what run.sh found out without them. The first runner called the Go server without TLS, the second one over TLS, and the third one the Pharo server.
+I write what the cases of four runners gave, as Markdown, and what run.sh found out without them. Two runners called the Go server, without TLS and over TLS, and two the Pharo server.
 
 	(GRPCInteropReport on: goRunner secure: secureRunner)
-		pharoRunner: pharoRunner;
+		pharoRunner: pharoRunner secure: pharoSecureRunner;
 		variables: OSEnvironment current;
 		writeTo: 'REPORT.md' asFileReference
 
 Two runs of the same code against the same servers give the same file, because I leave out times and ports.
-
 "
 Class {
 	#name : 'GRPCInteropReport',
@@ -17,7 +16,8 @@ Class {
 		'stream',
 		'variables',
 		'secureRunner',
-		'pharoRunner'
+		'pharoRunner',
+		'pharoSecureRunner'
 	],
 	#category : 'GRPC-Interop',
 	#package : 'GRPC-Interop'
@@ -29,6 +29,25 @@ GRPCInteropReport class >> on: aGRPCInteropRunner secure: aGRPCInteropSecureRunn
 	^ self new
 		  setRunner: aGRPCInteropRunner secure: aGRPCInteropSecureRunner;
 		  yourself
+]
+
+{ #category : 'private' }
+GRPCInteropReport >> callers [
+	"What interop/tls found, as dictionaries, see callerCase in its clients.go"
+
+	^ (variables at: 'INTEROP_CALLERS') asFileReference readStreamDo: [ :file | STONJSON fromStream: file ]
+]
+
+{ #category : 'private' }
+GRPCInteropReport >> casesByGroupOf: aRunner [
+
+	^ {
+		  ('Standard cases, unary' -> aRunner standardCases).
+		  ('Standard cases, streaming' -> aRunner streamCases).
+		  ('Health service' -> { aRunner health watchCase }).
+		  ('Upload size' -> aRunner uploadCases).
+		  ('Download size' -> aRunner downloadCases).
+		  ('Calls that share a connection' -> (aRunner sharedCases , aRunner sharedStreamCases)) }
 ]
 
 { #category : 'private' }
@@ -52,6 +71,16 @@ GRPCInteropReport >> descriptionsCommit [
 GRPCInteropReport >> goClientCaseNames [
 
 	^ (variables at: 'INTEROP_GO_CLIENT_CASES') substrings
+]
+
+{ #category : 'private' }
+GRPCInteropReport >> goClientCountWithServer: aString [
+
+	| names |
+	names := self goClientCaseNames.
+	^ '{1} of {2}' format: {
+			  (names count: [ :each | (self resultOf: each withServer: aString) = 'pass' ]).
+			  names size }
 ]
 
 { #category : 'private' }
@@ -89,10 +118,11 @@ GRPCInteropReport >> openSSLVersion [
 ]
 
 { #category : 'accessing' }
-GRPCInteropReport >> pharoRunner: aGRPCInteropRunner [
-	"The cases against the server of this library"
+GRPCInteropReport >> pharoRunner: aGRPCInteropRunner secure: anotherGRPCInteropRunner [
+	"The cases against the server of this library, without TLS and over TLS"
 
-	pharoRunner := aGRPCInteropRunner
+	pharoRunner := aGRPCInteropRunner.
+	pharoSecureRunner := anotherGRPCInteropRunner
 ]
 
 { #category : 'private' }
@@ -152,21 +182,21 @@ GRPCInteropReport >> verdictOf: aCase [
 { #category : 'writing' }
 GRPCInteropReport >> writeCounts [
 
-	| names |
-	names := self goClientCaseNames.
 	self
 		writeParagraph:
-			('**The Pharo client passes {1} cases against the Go server without TLS, and {2} over TLS. It passes {3} against the Pharo server.**'
+			('**The Pharo client passes {1} cases against the Go server without TLS, and {2} over TLS. It passes {3} against the Pharo server without TLS, and {4} over TLS.**'
 				 format: {
 						 (self countIn: runner).
 						 (self countIn: secureRunner).
-						 (self countIn: pharoRunner) });
-		writeParagraph: ('**The Go client passes {1} of {2} cases against the Pharo server.**' format: {
-						 (names count: [ :each | (self resultOf: each withServer: 'GO_CLIENT') = 'pass' ]).
-						 names size }).
-	self writeMissingCasesOf: runner titled: 'the Go server without TLS'.
-	self writeMissingCasesOf: secureRunner titled: 'the Go server over TLS'.
-	self writeMissingCasesOf: pharoRunner titled: 'the Pharo server'
+						 (self countIn: pharoRunner).
+						 (self countIn: pharoSecureRunner) });
+		writeParagraph: ('**The Go client passes {1} cases against the Pharo server without TLS, and {2} over TLS.**' format: {
+						 (self goClientCountWithServer: 'GO_CLIENT').
+						 (self goClientCountWithServer: 'GO_CLIENT_TLS') });
+		writeMissingCasesOf: runner titled: 'the Go server without TLS';
+		writeMissingCasesOf: secureRunner titled: 'the Go server over TLS';
+		writeMissingCasesOf: pharoRunner titled: 'the Pharo server without TLS';
+		writeMissingCasesOf: pharoSecureRunner titled: 'the Pharo server over TLS'
 ]
 
 { #category : 'writing' }
@@ -187,6 +217,21 @@ GRPCInteropReport >> writeDownloadsOf: aRunner [
 			(self happenedIn: each).
 			(self verdictOf: each) } ].
 	stream lf
+]
+
+{ #category : 'private' }
+GRPCInteropReport >> writeGroupsOf: aRunner titled: aString [
+
+	(self casesByGroupOf: aRunner) do: [ :each |
+			| passed |
+			passed := each value count: [ :aCase | aCase isPassed ].
+			self writeRow: {
+					aString.
+					each key.
+					('{1} of {2}' format: {
+							 passed.
+							 each value size }).
+					(self verdict: passed = each value size) } ]
 ]
 
 { #category : 'writing' }
@@ -318,9 +363,11 @@ GRPCInteropReport >> writePharoServerOn: aStream [
 	stream := aStream.
 	self
 		writeParagraph: '## The Pharo server';
-		writeParagraph: 'It is `GRPCInteropServer`, without TLS, for the server of this library has none.';
+		writeParagraph:
+			'It is `GRPCInteropServer`. It has one port without TLS, and three over TLS with a certificate that `interop/tls` makes for the run. The three differ in what they want of a client: one asks for no certificate, one asks for one, and one requires one. Where a table says only "over TLS", it is the first of them.';
 		writeServerWithGoClient;
 		writeServerWithPharoClient;
+		writeServerCallers;
 		writeServerProtocol;
 		writeServerLoad
 ]
@@ -329,6 +376,26 @@ GRPCInteropReport >> writePharoServerOn: aStream [
 GRPCInteropReport >> writeRow: cells [
 
 	self writeLine: ('| {1} |' format: { (' | ' join: cells) })
+]
+
+{ #category : 'writing' }
+GRPCInteropReport >> writeServerCallers [
+
+	self
+		writeParagraph: '### Certificates and handshakes';
+		writeParagraph:
+			'Clients that `interop/tls` runs, with certificates made for the run. All are clients of grpc-go, but for the ones whose name starts with "TLS": those speak only the TLS of Go, because grpc-go always offers `h2`. A client that has to be refused stands beside one that differs in this point only, and passes. One that passes also asks the server who called, and compares the subject, the names and the fingerprint with its certificate.';
+		writeTableOf: #( 'Certificate of the client' 'Client' 'Expected' 'The client got' 'The server says' 'Result' )
+		aligned: '|---|---|---|---|---|---|'.
+	self callers do: [ :each |
+			self writeRow: {
+					(each at: 'server').
+					(each at: 'name').
+					(each at: 'expected').
+					(each at: 'client').
+					(each at: 'says').
+					(self verdict: (each at: 'passed')) } ].
+	stream lf
 ]
 
 { #category : 'writing' }
@@ -348,12 +415,15 @@ GRPCInteropReport >> writeServerLoad [
 	self
 		writeParagraph: '### Under load';
 		writeParagraph:
-			('`interop/load` makes calls one at a time, then {1} at once on 1 connection and on 20, for up to {2} each. Then it opens {3} connections and cuts each at a random moment, while other calls go on. It compares every answer with what it sent, and asks the server what is left at the end.'
+			('`interop/load` makes calls one at a time, then {1} at once on 1 connection and on 20, for up to {2} each. Then it opens {3} connections and cuts each at a random moment, while other calls go on. Over TLS, half of them are cut during the handshake. Others then send one byte and wait, or send random bytes instead of a handshake or in the middle of a call. It compares every answer with what it sent, and asks the server what is left at the end.'
 				 format: {
 						 (variables at: 'INTEROP_LOAD_CALLS').
 						 (variables at: 'INTEROP_LOAD_FOR').
 						 (variables at: 'INTEROP_LOAD_CUTS') });
-		writeParagraph: ('Result: {1}' format: { (variables at: 'INTEROP_LOAD') })
+		writeList: {
+				('Without TLS: {1}' format: { (variables at: 'INTEROP_LOAD') }).
+				('Over TLS: {1}' format: { (variables at: 'INTEROP_LOAD_TLS') }) }.
+	stream lf
 ]
 
 { #category : 'writing' }
@@ -364,11 +434,12 @@ GRPCInteropReport >> writeServerProtocol [
 		writeParagraph:
 			('[h2spec](https://github.com/summerwind/h2spec) {1} sends what RFC 7540 and RFC 7541 allow and forbid, and looks at the answer. It runs with `--strict`, which adds what the RFC only recommends.'
 				 format: { (variables at: 'INTEROP_H2SPEC_VERSION') });
-		writeTableOf: #( 'Part' 'Result' ) aligned: '|---|---|'.
+		writeTableOf: #( 'Part' 'Without TLS' 'Over TLS' ) aligned: '|---|---|---|'.
 	#( 'generic' 'http2' 'hpack' ) do: [ :each |
 			self writeRow: {
 					each.
-					(self resultOf: each withServer: 'H2SPEC') } ].
+					(self resultOf: each withServer: 'H2SPEC').
+					(self resultOf: each withServer: 'H2SPEC_TLS') } ].
 	stream lf
 ]
 
@@ -378,42 +449,28 @@ GRPCInteropReport >> writeServerWithGoClient [
 	self
 		writeParagraph: '### With the Go client';
 		writeParagraph:
-			'The Go client runs each case once, against each of the two servers. The soak cases repeat a large call, `channel_soak` with a new connection each time.';
-		writeTableOf: #( 'Case' 'Pharo server' 'Go server' ) aligned: '|---|---|---|'.
+			'The Go client runs each case once, against each of the servers. The soak cases repeat a large call, `channel_soak` with a new connection each time.';
+		writeTableOf: #( 'Case' 'Pharo server' 'Pharo server over TLS' 'Go server' 'Go server over TLS' )
+		aligned: '|---|---|---|---|---|'.
 	self goClientCaseNames do: [ :each |
-			self writeRow: {
-					each.
-					(self resultOf: each withServer: 'GO_CLIENT').
-					(self resultOf: each withServer: 'REFERENCE') } ].
+			self writeRow: { each }
+				, (#( 'GO_CLIENT' 'GO_CLIENT_TLS' 'REFERENCE' 'TLS_REFERENCE' ) collect: [ :server | self resultOf: each withServer: server ]) ].
 	stream lf
 ]
 
 { #category : 'writing' }
 GRPCInteropReport >> writeServerWithPharoClient [
 
-	| groups |
 	self
 		writeParagraph: '### With the Pharo client';
 		writeParagraph: 'The cases of "Without TLS", against the Pharo server in another image.';
-		writeTableOf: #( 'Cases' 'Passed' 'Result' ) aligned: '|---|---:|---|'.
-	groups := {
-		          ('Standard cases, unary' -> pharoRunner standardCases).
-		          ('Standard cases, streaming' -> pharoRunner streamCases).
-		          ('Health service' -> { pharoRunner health watchCase }).
-		          ('Upload size' -> pharoRunner uploadCases).
-		          ('Download size' -> pharoRunner downloadCases).
-		          ('Calls that share a connection' -> (pharoRunner sharedCases , pharoRunner sharedStreamCases)) }.
-	groups do: [ :each |
-			| passed |
-			passed := each value count: [ :aCase | aCase isPassed ].
-			self writeRow: {
-					each key.
-					('{1} of {2}' format: {
-							 passed.
-							 each value size }).
-					(self verdict: passed = each value size) } ].
+		writeTableOf: #( 'Server' 'Cases' 'Passed' 'Result' ) aligned: '|---|---|---:|---|'.
+	self
+		writeGroupsOf: pharoRunner titled: 'without TLS';
+		writeGroupsOf: pharoSecureRunner titled: 'over TLS'.
 	stream lf.
-	(pharoRunner allCases reject: [ :each | each isPassed ]) ifNotEmpty: [ :failed | self writeTableOfCases: failed ]
+	(pharoRunner allCases , pharoSecureRunner allCases reject: [ :each | each isPassed ]) ifNotEmpty: [ :failed |
+		self writeTableOfCases: failed ]
 ]
 
 { #category : 'writing' }

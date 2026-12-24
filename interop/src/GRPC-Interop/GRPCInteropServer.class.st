@@ -3,12 +3,15 @@ I am the Pharo server that the interoperability cases call. interop/run.sh start
 
 	GRPCInteropServer runFromEnvironment
 
-I offer the test service, the health service and reflection on one port. On another I take the plain HTTP requests of a test that drives the health service, the same two as interop/health:
+I offer the test service, the health service and reflection on one port. When I am given the directory of interop/tls, I offer the same over TLS on three more, with the certificate that is there. They differ in what they want of a client: one asks for no certificate, one asks for one, and one requires one.
+
+On another port I take the plain HTTP requests of a test. The first two are those of interop/health:
 
 	/set?service=NAME&status=SERVING   sets a status
 	/ended?service=NAME                waits for one watch of the service to end, and answers why
-	/left                              answers how many connections and calls the server has
-	/stop                              stops the server and answers what is left of it
+	/refusal?wait=1                    waits for a handshake to fail, and answers why; wait=0 forgets those of before
+	/left                              answers how many connections, calls and sessions of OpenSSL the servers have
+	/stop                              stops the servers and answers what is left of them
 "
 Class {
 	#name : 'GRPCInteropServer',
@@ -16,7 +19,9 @@ Class {
 	#instVars : [
 		'server',
 		'health',
-		'driver'
+		'driver',
+		'secureServers',
+		'refusals'
 	],
 	#category : 'GRPC-Interop',
 	#package : 'GRPC-Interop'
@@ -26,11 +31,27 @@ Class {
 GRPCInteropServer class >> runFromEnvironment [
 	"Runs until the process of the image is killed."
 
-	self new
-		port: (OSEnvironment current at: 'INTEROP_PORT' ifAbsent: [ '0' ]) asInteger;
+	| server variables |
+	variables := OSEnvironment current.
+	server := self new.
+	server port: (variables at: 'INTEROP_PORT' ifAbsent: [ '0' ]) asInteger.
+	variables at: 'INTEROP_TLS_CASES' ifPresent: [ :directory | server certificatesIn: directory asFileReference ].
+	server
 		start;
 		showPorts.
 	Semaphore new wait
+]
+
+{ #category : 'private' }
+GRPCInteropServer >> addServerFor: aString in: aFileReference with: aBlock [
+
+	| settings |
+	settings := GRPCTLSServerSettings certificateFile: aFileReference / 'server.pem' keyFile: aFileReference / 'server.key'.
+	aBlock value: settings.
+	secureServers at: aString put: (self newServer
+			 tlsSettings: settings;
+			 onHandshakeError: [ :error | refusals nextPut: error description ];
+			 yourself)
 ]
 
 { #category : 'private' }
@@ -40,11 +61,24 @@ GRPCInteropServer >> answer: aZnRequest [
 	path := aZnRequest uri firstPathSegment.
 	path = 'set' ifTrue: [ ^ self setStatusFrom: aZnRequest uri ].
 	path = 'ended' ifTrue: [ ^ self endOfWatchFrom: aZnRequest uri ].
+	path = 'refusal' ifTrue: [ ^ self refusalFrom: aZnRequest uri ].
 	path = 'left' ifTrue: [ ^ ZnResponse ok: (ZnEntity text: self whatIsLeft) ].
 	path = 'stop' ifTrue: [
-			server stop.
+			self servers do: [ :each | each stop ].
 			^ ZnResponse ok: (ZnEntity text: self whatIsLeft) ].
 	^ ZnResponse notFound: aZnRequest uri
+]
+
+{ #category : 'accessing' }
+GRPCInteropServer >> certificatesIn: aFileReference [
+	"The directory where interop/tls has written the certificate of the servers and the authority of their clients. Without it, there are no servers over TLS."
+
+	| authorities |
+	authorities := aFileReference / 'authority.pem'.
+	self
+		addServerFor: 'not asked' in: aFileReference with: [ :settings | settings askForNoClientCertificate ];
+		addServerFor: 'asked' in: aFileReference with: [ :settings | settings askForClientCertificatesOf: authorities ];
+		addServerFor: 'required' in: aFileReference with: [ :settings | settings requireClientCertificatesOf: authorities ]
 ]
 
 { #category : 'private' }
@@ -75,12 +109,20 @@ GRPCInteropServer >> initialize [
 
 	super initialize.
 	health := GRPCInteropHealthService new.
-	server := GRPCServer new.
-	server
-		addService: GRPCInteropService new;
-		addService: GRPCInteropEchoService new;
-		addService: health;
-		addService: GRPCReflectionService new
+	refusals := SharedQueue new.
+	server := self newServer.
+	secureServers := OrderedDictionary new
+]
+
+{ #category : 'initialization' }
+GRPCInteropServer >> newServer [
+
+	^ GRPCServer new
+		  addService: GRPCInteropService new;
+		  addService: GRPCInteropEchoService new;
+		  addService: health;
+		  addService: GRPCReflectionService new;
+		  yourself
 ]
 
 { #category : 'accessing' }
@@ -90,10 +132,33 @@ GRPCInteropServer >> port: anInteger [
 	server port: anInteger
 ]
 
+{ #category : 'private' }
+GRPCInteropServer >> refusalFrom: aZnUrl [
+	"Why a handshake failed. The client can know it before the server does."
+
+	(aZnUrl queryAt: 'wait') = '0' ifTrue: [
+			refusals removeAll.
+			^ ZnResponse ok: (ZnEntity text: 'forgotten') ].
+	^ ZnResponse ok: (ZnEntity text: ([ refusals next ] valueWithin: 5 seconds onTimeout: [ 'no handshake failed' ]))
+]
+
+{ #category : 'accessing' }
+GRPCInteropServer >> secureServerFor: aString [
+	"What it wants of a client: 'not asked', 'asked' or 'required'"
+
+	^ secureServers at: aString
+]
+
 { #category : 'accessing' }
 GRPCInteropServer >> server [
 
 	^ server
+]
+
+{ #category : 'private' }
+GRPCInteropServer >> servers [
+
+	^ { server } , secureServers values
 ]
 
 { #category : 'private' }
@@ -105,22 +170,29 @@ GRPCInteropServer >> setStatusFrom: aZnUrl [
 	^ ZnResponse ok: (ZnEntity text: 'set')
 ]
 
-{ #category : 'starting' }
-GRPCInteropServer >> showPorts [
-	"For run.sh, as interop/health says it"
+{ #category : 'private' }
+GRPCInteropServer >> showLine: aString [
 
 	Stdio stdout
-		nextPutAll: ('listening on {1}, driven on {2}' format: {
-						 server port.
-						 driver port });
+		nextPutAll: aString;
 		lf;
 		flush
 ]
 
 { #category : 'starting' }
+GRPCInteropServer >> showPorts [
+	"For run.sh, as interop/health says it"
+
+	secureServers ifNotEmpty: [ self showLine: 'over TLS on ' , (' ' join: (secureServers values collect: [ :each | each port ])) ].
+	self showLine: ('listening on {1}, driven on {2}' format: {
+				 server port.
+				 driver port })
+]
+
+{ #category : 'starting' }
 GRPCInteropServer >> start [
 
-	server start.
+	self servers do: [ :each | each start ].
 	driver := ZnServer on: self freePort.
 	driver bindingAddress: NetNameResolver loopBackAddress.
 	driver delegate: (ZnValueDelegate with: [ :request | self answer: request ]).
@@ -131,7 +203,7 @@ GRPCInteropServer >> start [
 GRPCInteropServer >> stop [
 
 	driver stop.
-	server stop
+	self servers do: [ :each | each stop ]
 ]
 
 { #category : 'accessing' }
@@ -142,12 +214,14 @@ GRPCInteropServer >> urlOfDriver [
 
 { #category : 'private' }
 GRPCInteropServer >> whatIsLeft [
-	"For a test that has just closed its connections. A call counts until nothing of its answer is left either."
+	"For a test that has just closed its connections. A call counts until nothing of its answer is left either, and a session until its memory in OpenSSL is free."
 
-	| processes |
+	| processes sessions |
 	processes := Process allInstances select: [ :each | each isTerminated not and: [ each name beginsWith: 'gRPC server' ] ].
-	^ '{1} connections, {2} calls, {3} processes' format: {
-			  server connectionCount.
-			  server openCallCount.
-			  processes size }
+	sessions := GRPCTLSServerSession allInstances reject: [ :each | each isFree ].
+	^ '{1} connections, {2} calls, {3} processes, {4} sessions' format: {
+			  (self servers sumNumbers: [ :each | each connectionCount ]).
+			  (self servers sumNumbers: [ :each | each openCallCount ]).
+			  processes size.
+			  sessions size }
 ]
