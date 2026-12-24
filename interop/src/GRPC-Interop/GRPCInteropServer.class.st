@@ -142,12 +142,12 @@ GRPCInteropServer >> urlOfDriver [
 
 { #category : 'private' }
 GRPCInteropServer >> whatIsLeft [
-	"For a test that has just closed its connections"
+	"For a test that has just closed its connections. A call counts until nothing of its answer is left either."
 
 	| processes |
 	processes := Process allInstances select: [ :each | each isTerminated not and: [ each name beginsWith: 'gRPC server' ] ].
 	^ '{1} connections, {2} calls, {3} processes' format: {
 			  server connectionCount.
-			  server runningCallCount.
+			  server openCallCount.
 			  processes size }
 ]
