@@ -2,7 +2,7 @@
 
 Written by `interop/run.sh`. Run it again instead of editing this file.
 
-- Library: the directory `src` with the Git tree `ad4ab76db05d`
+- Library: the directory `src` with the Git tree `9e4213db47b2`
 - Go: `google.golang.org/grpc/interop/server` and `client` v1.86.0
 - Image: Pharo14.0-SNAPSHOT.build.830.sha.869e4afb96.arch.64bit. The Pharo client and the Pharo server each run in one of their own.
 - OpenSSL: 3.6.0
