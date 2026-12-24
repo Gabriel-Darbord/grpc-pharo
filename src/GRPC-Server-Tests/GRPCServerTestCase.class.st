@@ -29,7 +29,8 @@ GRPCServerTestCase class >> isAbstract [
 GRPCServerTestCase >> assertNothingIsLeft [
 
 	self assert: server connectionCount equals: 0.
-	self assert: server runningCallCount equals: 0
+	self assert: server runningCallCount equals: 0.
+	self assert: server openCallCount equals: 0
 ]
 
 { #category : 'helpers' }

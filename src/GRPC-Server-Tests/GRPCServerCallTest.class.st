@@ -235,6 +235,52 @@ GRPCServerCallTest >> testErrorOfHandlerIsNotShown [
 ]
 
 { #category : 'tests - status' }
+GRPCServerCallTest >> testExceptionOfHandlerThatIsNoError [
+	"It would end a virtual machine without a window, and the calls of all others with it."
+
+	Smalltalk isInteractive ifTrue: [ ^ self skip: 'It opens a debugger here' ].
+	self serve: 'Fail' unary: [ :message :call | Exception new signal: 'secret' ].
+	self assert: (self call: 'Fail' with: #[  ]) status is: 2 saying: 'The handler of the call failed'.
+	self assert: errors first messageText equals: 'secret'
+]
+
+{ #category : 'tests - status' }
+GRPCServerCallTest >> testHaltInHandler [
+
+	Smalltalk isInteractive ifTrue: [ ^ self skip: 'It opens a debugger here' ].
+	self serve: 'Halt' unary: [ :message :call | Halt now ].
+	self assert: (self call: 'Halt' with: #[  ]) status is: 2 saying: 'The handler of the call failed'.
+	self assert: errors size equals: 1
+]
+
+{ #category : 'tests - status' }
+GRPCServerCallTest >> testHaltInTheBlockForErrors [
+
+	Smalltalk isInteractive ifTrue: [ ^ self skip: 'It opens a debugger here' ].
+	server onError: [ :error :call | Halt now ].
+	self serve: 'Fail' unary: [ :message :call | 1 / 0 ].
+	self assert: (self call: 'Fail' with: #[  ]) status is: 2 saying: 'The handler of the call failed'
+]
+
+{ #category : 'tests - status' }
+GRPCServerCallTest >> testHaltWhileCleaningUp [
+
+	| client started |
+	Smalltalk isInteractive ifTrue: [ ^ self skip: 'It opens a debugger here' ].
+	started := Semaphore new.
+	self serve: 'Wait' bidirectional: [ :call |
+			[
+				started signal.
+				call receive ] ensure: [ Halt now ] ].
+	client := self rawClient.
+	client openStream: 1 path: '/demo.Test/Wait' endStream: false.
+	started wait.
+	client send: (GRPCHTTP2RstStreamFrame streamId: 1 errorCode: 8).
+	self waitUntil: [ server openCallCount = 0 ].
+	self assert: errors size equals: 1
+]
+
+{ #category : 'tests - status' }
 GRPCServerCallTest >> testHandlerThatDoesNotAnswerBytes [
 
 	self serve: 'Text' unary: [ :message :call | 'text' ].
@@ -349,6 +395,17 @@ GRPCServerCallTest >> testNotExactlyOneMessage [
 					call endSending.
 					self assert: call receive isNil.
 					self assert: call status code equals: 12 ] ]
+]
+
+{ #category : 'tests - status' }
+GRPCServerCallTest >> testNotificationInHandler [
+	"Nobody listens, and the handler goes on."
+
+	self serve: 'Tell' unary: [ :message :call |
+			Notification signal: 'a word'.
+			message ].
+	self assert: (self call: 'Tell' with: #[ 1 ]) payload equals: #[ 1 ].
+	self assertEmpty: errors
 ]
 
 { #category : 'tests - shapes' }

@@ -12,6 +12,23 @@ Class {
 }
 
 { #category : 'helpers' }
+GRPCServerTest >> callEchoOn: streamInteger of: aGRPCHTTP2RawClient [
+
+	aGRPCHTTP2RawClient
+		openStream: streamInteger path: '/demo.Test/Echo' endStream: false;
+		sendMessage: #[ 7 ] onStream: streamInteger endStream: true
+]
+
+{ #category : 'helpers' }
+GRPCServerTest >> clientThatReadsNothing [
+	"4 is SETTINGS_INITIAL_WINDOW_SIZE."
+
+	^ self newRawClient
+		  greetWith: { (4 -> 0) };
+		  yourself
+]
+
+{ #category : 'helpers' }
 GRPCServerTest >> inBackground: aBlock [
 	"Answers a semaphore, signalled when the block is over."
 
@@ -145,6 +162,26 @@ GRPCServerTest >> testStartTwice [
 	self assert: server isRunning
 ]
 
+{ #category : 'tests - start' }
+GRPCServerTest >> testStartWhileStopping [
+	"The stop would end the calls of the new clients."
+
+	| started stopped |
+	started := self serveSleep.
+	self inBackground: [ self should: [ self call: 'Sleep' with: #[  ] ] raise: GRPCTransportError ].
+	started wait.
+	stopped := self inBackground: [ server stopAfterCallsWithin: 500 milliSeconds ].
+	self waitUntil: [ server isRunning not ].
+	self
+		should: [ server start ]
+		raise: Error
+		whoseDescriptionIncludes: 'is stopping'
+		description: 'A start during the stop'.
+	self deny: (stopped waitTimeoutSeconds: 5).
+	server start.
+	self assert: server isRunning
+]
+
 { #category : 'tests - stop' }
 GRPCServerTest >> testStopAfterCalls [
 
@@ -257,6 +294,26 @@ GRPCServerTest >> testStopLeavesNoProcess [
 ]
 
 { #category : 'tests - stop' }
+GRPCServerTest >> testStopWhileStoppingAfterCalls [
+	"The second one does not wait for the calls, and both are over when it returns."
+
+	| before started stopped |
+	before := self serverProcesses size.
+	started := self serveSleep.
+	self inBackground: [ self should: [ self call: 'Sleep' with: #[  ] ] raise: GRPCTransportError ].
+	started wait.
+	stopped := self inBackground: [ server stopAfterCalls ].
+	self waitUntil: [ server isRunning not ].
+	self assert: [ server stop ] timeToRun < 5 seconds.
+	self assert: cleaned.
+	server start.
+	self deny: (stopped waitTimeoutSeconds: 5).
+	self assert: server isRunning.
+	server stop.
+	self waitUntil: [ self serverProcesses size <= before ]
+]
+
+{ #category : 'tests - stop' }
 GRPCServerTest >> testStopWithHandlerThatDoesNotEnd [
 	"Its ensure: block takes longer than the server waits. The port is free all the same."
 
@@ -293,4 +350,33 @@ GRPCServerTest >> testTooManyConnections [
 	clients removeFirst close.
 	self waitUntil: [ server connectionCount = 0 ].
 	self assert: (self call: 'Echo' with: #[ 1 ]) payload equals: #[ 1 ]
+]
+
+{ #category : 'tests - limits' }
+GRPCServerTest >> testUnreadAnswersCountAsCalls [
+	"The handlers are done, but the answers are in the memory until the clients read them."
+
+	| first second third |
+	server limits maximumCalls: 2.
+	self serve: 'Echo' unary: [ :message :call | message ].
+	first := self clientThatReadsNothing.
+	second := self clientThatReadsNothing.
+	third := self rawClient.
+	{
+		first.
+		second } do: [ :each | self callEchoOn: 1 of: each ].
+	self waitUntil: [ server openCallCount = 2 and: [ server runningCallCount = 0 ] ].
+	self callEchoOn: 1 of: third.
+	self assert: (third next: GRPCHTTP2RstStreamFrame) errorCode equals: GRPCHTTP2ErrorCode refusedStream.
+	"One is read, one is cancelled."
+	first send: (GRPCHTTP2WindowUpdateFrame streamId: 1 increment: 100).
+	second send: (GRPCHTTP2RstStreamFrame streamId: 1 errorCode: GRPCHTTP2ErrorCode cancel).
+	self waitUntil: [ server openCallCount = 0 ].
+	"One is cut."
+	self callEchoOn: 3 of: first.
+	self waitUntil: [ server openCallCount = 1 ].
+	first close.
+	self waitUntil: [ server openCallCount = 0 ].
+	self callEchoOn: 3 of: third.
+	self assert: (third next: GRPCHTTP2DataFrame) payload equals: #[ 0 0 0 0 1 7 ]
 ]

@@ -37,7 +37,9 @@ Class {
 		'errorHandler',
 		'isRunning',
 		'allDone',
-		'fileDescriptors'
+		'fileDescriptors',
+		'openCallCount',
+		'stopCount'
 	],
 	#category : 'GRPC-Server',
 	#package : 'GRPC-Server'
@@ -102,8 +104,10 @@ GRPCServer >> checkConnections [
 
 { #category : 'private' }
 GRPCServer >> checkIsStopped [
+	"A stop that began in the session before is no obstacle: start ends it."
 
-	self isRunning ifTrue: [ self error: 'The server is running' ]
+	self isRunning ifTrue: [ self error: 'The server is running' ].
+	(self isStopping and: [ session == Smalltalk session ]) ifTrue: [ self error: 'The server is stopping' ]
 ]
 
 { #category : 'accessing' }
@@ -111,6 +115,15 @@ GRPCServer >> connectionCount [
 	"How many clients are connected"
 
 	^ mutex critical: [ connections size ]
+]
+
+{ #category : 'private' }
+GRPCServer >> countStopDuring: aBlock [
+
+	mutex critical: [ stopCount := stopCount + 1 ].
+	aBlock ensure: [
+			mutex critical: [ stopCount := stopCount - 1 ].
+			self noteProgress ]
 ]
 
 { #category : 'private' }
@@ -139,9 +152,9 @@ GRPCServer >> fileDescriptors [
 GRPCServer >> handleError: anError of: aCallOrConnection [
 	"An error in the block of the user must not add to the first one."
 
-	[ errorHandler cull: anError cull: aCallOrConnection ]
-		on: Error
-		do: [ :error | self traceError: error of: aCallOrConnection ]
+	self
+		try: [ errorHandler cull: anError cull: aCallOrConnection ]
+		onFailure: [ :error | self traceError: error of: aCallOrConnection ]
 ]
 
 { #category : 'accessing' }
@@ -160,8 +173,9 @@ GRPCServer >> handlerPriority: anInteger [
 
 { #category : 'calls' }
 GRPCServer >> hasRoomForCall [
+	"A call whose answer the client does not read still holds that answer in the memory."
 
-	^ runningCallCount < limits maximumCalls
+	^ openCallCount < limits maximumCalls
 ]
 
 { #category : 'initialization' }
@@ -180,7 +194,7 @@ GRPCServer >> initialize [
 	handlerPriority := Processor userSchedulingPriority.
 	errorHandler := [ :error :call | self traceError: error of: call ].
 	allDone := Semaphore new.
-	runningCallCount := 0.
+	runningCallCount := openCallCount := stopCount := 0.
 	isRunning := false
 ]
 
@@ -197,6 +211,13 @@ GRPCServer >> isRunning [
 	"A server that was saved with its image is not running when the image starts again: its sockets belong to the session before."
 
 	^ isRunning and: [ session == Smalltalk session ]
+]
+
+{ #category : 'private' }
+GRPCServer >> isStopping [
+	"Whether a stop still waits for calls, or closes connections"
+
+	^ stopCount > 0
 ]
 
 { #category : 'accessing' }
@@ -240,22 +261,31 @@ GRPCServer >> methods [
 ]
 
 { #category : 'calls' }
-GRPCServer >> noteCallDone [
+GRPCServer >> noteCallOver [
+	"The handler has ended, and nothing of the answer is left to write."
 
-	mutex critical: [ runningCallCount := runningCallCount - 1 ].
-	self noteProgress
+	mutex critical: [ openCallCount := openCallCount - 1 ]
 ]
 
 { #category : 'calls' }
 GRPCServer >> noteCallStarted [
 
-	mutex critical: [ runningCallCount := runningCallCount + 1 ]
+	mutex critical: [
+			runningCallCount := runningCallCount + 1.
+			openCallCount := openCallCount + 1 ]
 ]
 
 { #category : 'private' }
 GRPCServer >> noteClosed: aGRPCHTTP2ServerConnection [
 
 	mutex critical: [ connections remove: aGRPCHTTP2ServerConnection ifAbsent: [ ] ].
+	self noteProgress
+]
+
+{ #category : 'calls' }
+GRPCServer >> noteHandlerDone [
+
+	mutex critical: [ runningCallCount := runningCallCount - 1 ].
 	self noteProgress
 ]
 
@@ -276,6 +306,13 @@ GRPCServer >> onError: aBlock [
 	"The block gets an error that a handler did not handle, before the stack unwinds, and the call. Without it, the error goes to the Transcript."
 
 	errorHandler := aBlock
+]
+
+{ #category : 'accessing' }
+GRPCServer >> openCallCount [
+	"How many calls have a handler that runs, or an answer that the client has not taken yet"
+
+	^ openCallCount
 ]
 
 { #category : 'private' }
@@ -387,11 +424,11 @@ GRPCServer >> services [
 
 { #category : 'starting' }
 GRPCServer >> start [
-	"Returns once I listen. Signals GRPCTransportError when the port is taken."
+	"Returns once I listen. Signals GRPCTransportError when the port is taken, and an Error while I run or stop."
 
 	self checkIsStopped.
 	"What is left when the image was saved while I ran"
-	isRunning ifTrue: [ self stop ].
+	(isRunning or: [ self isStopping ]) ifTrue: [ self stop ].
 	self ensureSemaphores.
 	listener := self openListener.
 	listeningPort := listener localPort.
@@ -407,15 +444,15 @@ GRPCServer >> start [
 GRPCServer >> statusAfter: aGRPCServerCall [
 	"Runs the handler. The caller learns what the handler says on purpose, and nothing about another error."
 
-	^ [
-		  [
-			  aGRPCServerCall open.
-			  (self methodFor: aGRPCServerCall) runWith: aGRPCServerCall.
-			  GRPCStatus ok ]
-			  on: GRPCStatusError
-			  do: [ :error | error status ] ]
-		  on: Error
-		  do: [ :error |
+	^ self
+		  try: [
+				  [
+					  aGRPCServerCall open.
+					  (self methodFor: aGRPCServerCall) runWith: aGRPCServerCall.
+					  GRPCStatus ok ]
+					  on: GRPCStatusError
+					  do: [ :error | error status ] ]
+		  onFailure: [ :error |
 				  self handleError: error of: aGRPCServerCall.
 				  GRPCStatus code: 2 message: 'The handler of the call failed' details: nil ]
 ]
@@ -429,15 +466,19 @@ GRPCServer >> stop [
 
 { #category : 'stopping' }
 GRPCServer >> stopAfter: aBlock [
-	"The block waits for the calls, as long as it wants. A process of its own does the work, because the one that asks may belong to a call that ends. Its priority is not under the one that asks, so that it is gone when I return."
+	"The block waits for the calls, as long as it wants. A process of its own does the work, because the one that asks may belong to a call that ends. Its priority is not under the one that asks, so that it is gone when I return.
+
+	I return when no other stop is under way either, so that I can be started again."
 
 	| done |
 	done := Semaphore new.
 	[
 		[
-			self stopListening.
-			aBlock value.
-			self stopConnections ] ensure: [ done signal ] ]
+			self countStopDuring: [
+					self stopListening.
+					aBlock value.
+					self stopConnections ].
+			self waitUntil: [ self isStopping not ] within: limits cleanupSeconds seconds ] ensure: [ done signal ] ]
 		forkAt: (handlerPriority + 1 max: Processor activePriority)
 		named: 'gRPC server stopping'.
 	done wait
@@ -483,6 +524,21 @@ GRPCServer >> traceError: anError of: aCallOrConnection [
 	self traceCr: ('gRPC server, {1}: {2}' format: {
 				 aCallOrConnection.
 				 anError description })
+]
+
+{ #category : 'errors' }
+GRPCServer >> try: aBlock onFailure: failureBlock [
+	"For the code of the user. A Halt, or an Exception that is no Error, ends a virtual machine without a window when nobody handles it, and the calls of all clients with it. In an image with a window it opens the debugger, as a breakpoint is meant to. A Warning only leaves a trace, and its process goes on."
+
+	^ [
+		  aBlock
+			  on: Halt , UnhandledError
+			  do: [ :unhandled |
+					  ((Warning handles: unhandled exception) or: [ Smalltalk isInteractive ])
+						  ifTrue: [ unhandled pass ]
+						  ifFalse: [ failureBlock value: unhandled exception ] ] ]
+		  on: Error
+		  do: failureBlock
 ]
 
 { #category : 'calls' }

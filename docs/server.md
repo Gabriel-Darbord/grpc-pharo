@@ -95,6 +95,11 @@ server onError: [ :error | Transcript show: error messageText; cr ].
 The block runs before the stack unwinds, so it can write the stack too. With a
 second argument it also gets the call.
 
+A `Halt` that was forgotten in a handler, or an `Exception` that is not an `Error`,
+does the same in an image without a window. There, it would otherwise end the
+virtual machine and all calls with it. In an image with a window it opens the
+debugger, so breakpoints work.
+
 ## Deadline and cancel
 
 The server ends a handler whose call is over: the deadline of the caller has
@@ -156,7 +161,11 @@ This is the same as [on the side of the client](compression.md).
 
 Both ways to stop return when no process, no socket and no port of the server is
 left. There is one exception: they wait at most `cleanupSeconds` for the `ensure:`
-blocks of the handlers. A server that has stopped can start again.
+blocks of the handlers.
+
+A server that has stopped can start again. While `stopAfterCalls` still waits,
+`start` signals an error. Send `stop` first when you do not want to wait: it ends
+the calls that are left.
 
 ### Who can connect
 
@@ -242,7 +251,7 @@ Set them before the start.
 | Limit | Default | What happens beyond |
 |---|---:|---|
 | `maximumConnections` | 1,000 | a new connection is closed at once |
-| `maximumCalls` | 1,000 | a new call is refused (`REFUSED_STREAM`), which tells the client that nothing was done |
+| `maximumCalls` | 1,000 | a new call is refused (`REFUSED_STREAM`), which tells the client that nothing was done. A call counts until its handler has ended and the client has taken the answer |
 | `maximumCallsPerConnection` | 100 | the same. The client is told the number when it connects |
 | `maximumMessageSize` | 4 MiB | the call ends with `RESOURCE_EXHAUSTED` |
 | `maximumHeaderListSize` | 64 KiB | the call ends with `RESOURCE_EXHAUSTED`. The connection ends when the headers go on without an end |
@@ -273,8 +282,9 @@ A handler has no limit of its own when the caller gave no deadline.
 ## Processes
 
 Each call runs in a process of its own, with the priority `handlerPriority`. It is
-the one of user processes, unless you change it. The processes that read and write a connection have the next one, and the timer and the
-process that accepts connections the one after that.
+the one of user processes, unless you change it. The processes that read and write a
+connection have the next one, and the timer and the process that accepts connections
+the one after that.
 
 A Pharo image runs one process at a time. A handler that computes for long, without
 waiting for anything, slows the others down: they share its priority. Let it send

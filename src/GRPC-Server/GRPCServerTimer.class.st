@@ -42,6 +42,13 @@ GRPCServerTimer >> after: milliseconds do: aBlock [
 	^ entry
 ]
 
+{ #category : 'private' }
+GRPCServerTimer >> endProcess [
+
+	process ifNotNil: [ process terminate ].
+	process := nil
+]
+
 { #category : 'initialization' }
 GRPCServerTimer >> initialize [
 
@@ -114,7 +121,9 @@ GRPCServerTimer >> runNextOrWait [
 
 { #category : 'starting' }
 GRPCServerTimer >> startAt: priorityInteger [
+	"Started again, I still have one process."
 
+	self endProcess.
 	process := [ self runEntries ] forkAt: priorityInteger named: 'gRPC server timer'
 ]
 
@@ -122,7 +131,7 @@ GRPCServerTimer >> startAt: priorityInteger [
 GRPCServerTimer >> stop [
 	"What has not run never runs."
 
-	process ifNotNil: [ process terminate ].
-	process := nil.
-	self reset
+	self
+		endProcess;
+		reset
 ]

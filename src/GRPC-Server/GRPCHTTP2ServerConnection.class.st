@@ -76,6 +76,17 @@ GRPCHTTP2ServerConnection class >> server: aGRPCServer stream: aStream [
 	^ self new setServer: aGRPCServer stream: aStream
 ]
 
+{ #category : 'calls' }
+GRPCHTTP2ServerConnection >> abortStreams [
+	"Send me with the lock held."
+
+	| aborted |
+	aborted := streams values.
+	aborted do: [ :each | each abort ].
+	streams removeAll.
+	aborted do: [ :each | self noteIfOver: each ]
+]
+
 { #category : 'writing' }
 GRPCHTTP2ServerConnection >> addStreamFramesTo: aCollection [
 	"Each stream gives one frame of DATA in its turn."
@@ -126,8 +137,7 @@ GRPCHTTP2ServerConnection >> disconnect [
 
 	self critical: [
 			isBroken := true.
-			streams do: [ :each | each abort ].
-			streams removeAll ].
+			self abortStreams ].
 	writer ifNotNil: [ writer terminate ].
 	frames close.
 	server noteClosed: self
@@ -279,8 +289,18 @@ GRPCHTTP2ServerConnection >> noteHandlerDone: aGRPCHTTP2ServerStream [
 			aGRPCHTTP2ServerStream isHandlerDone ifTrue: [ ^ self ].
 			aGRPCHTTP2ServerStream isHandlerDone: true.
 			runningCallCount := runningCallCount - 1.
-			self noteProgress ].
-	server noteCallDone
+			self
+				noteIfOver: aGRPCHTTP2ServerStream;
+				noteProgress ].
+	server noteHandlerDone
+]
+
+{ #category : 'calls' }
+GRPCHTTP2ServerConnection >> noteIfOver: aGRPCHTTP2ServerStream [
+	"The handler ends and the stream goes in any order. After the second of them, the server has room for another call. Send me with the lock held."
+
+	(aGRPCHTTP2ServerStream isHandlerDone and: [ (streams includesKey: aGRPCHTTP2ServerStream streamId) not ]) ifTrue: [
+		server noteCallOver ]
 ]
 
 { #category : 'calls' }
@@ -524,7 +544,9 @@ GRPCHTTP2ServerConnection >> rejectStream: aGRPCHTTP2StreamError [
 GRPCHTTP2ServerConnection >> removeStream: streamId ignoring: aBoolean [
 	"aBoolean says whether frames can still come for it that mean nothing."
 
-	streams removeKey: streamId ifAbsent: [ ].
+	| removed |
+	removed := streams removeKey: streamId ifAbsent: [ nil ].
+	removed ifNotNil: [ self noteIfOver: removed ].
 	closedStreams remember: streamId ignoring: aBoolean.
 	self noteProgress
 ]
@@ -617,8 +639,7 @@ GRPCHTTP2ServerConnection >> sendGoAway: codeInteger text: aString [
 	"The last frame. The text is for the people who look for the reason."
 
 	self critical: [
-			streams do: [ :each | each abort ].
-			streams removeAll.
+			self abortStreams.
 			self writeFrame: (GRPCHTTP2GoAwayFrame lastStreamId: lastStreamId errorCode: codeInteger debugData: aString utf8Encoded) ]
 ]
 

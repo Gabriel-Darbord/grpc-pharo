@@ -137,7 +137,7 @@ GRPCServerLimits >> keepAliveSeconds: aNumber [
 
 { #category : 'accessing' }
 GRPCServerLimits >> maximumCalls [
-	"How many calls the server runs at the same time, for all clients together"
+	"How many calls the server has at the same time, for all clients together. A call counts until its handler has ended and the client has taken the answer."
 
 	^ maximumCalls
 ]

@@ -83,6 +83,16 @@ GRPCServerTimerTest >> testOrder [
 ]
 
 { #category : 'tests' }
+GRPCServerTimerTest >> testStartAgainLeavesOneProcess [
+
+	| first |
+	timer startAt: Processor userSchedulingPriority + 1.
+	first := timer instVarNamed: #process.
+	timer startAt: Processor userSchedulingPriority + 1.
+	self assert: first isTerminated
+]
+
+{ #category : 'tests' }
 GRPCServerTimerTest >> testStop [
 
 	| hasRun |
