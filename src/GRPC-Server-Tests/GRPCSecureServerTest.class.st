@@ -7,29 +7,11 @@ Each test also checks that no session of OpenSSL is left.
 "
 Class {
 	#name : 'GRPCSecureServerTest',
-	#superclass : 'GRPCServerTestCase',
-	#traits : 'TGRPCSecureServer',
-	#classTraits : 'TGRPCSecureServer classTrait',
-	#instVars : [
-		'handshakeErrors'
-	],
+	#superclass : 'GRPCSecureServerTestCase',
 	#category : 'GRPC-Server-Tests-TLS',
 	#package : 'GRPC-Server-Tests',
 	#tag : 'TLS'
 }
-
-{ #category : 'helpers' }
-GRPCSecureServerTest >> assertCallsWork [
-
-	self assert: (self call: 'Say' with: #[ 1 2 ]) payload equals: #[ 1 2 ]
-]
-
-{ #category : 'helpers' }
-GRPCSecureServerTest >> assertHandshakeErrorIncludes: aString [
-
-	self waitUntil: [ handshakeErrors isNotEmpty ].
-	self assert: (handshakeErrors first includesSubstring: aString) description: handshakeErrors first
-]
 
 { #category : 'helpers' }
 GRPCSecureServerTest >> assertStartFailsWith: aGRPCTLSServerSettings because: aString [
@@ -56,32 +38,6 @@ GRPCSecureServerTest >> clientHello [
 ]
 
 { #category : 'helpers' }
-GRPCSecureServerTest >> connectWith: aBlock [
-	"Answers the stream of a client whose GRPCTLSTestClientContext the block has changed."
-
-	| stream |
-	stream := GRPCHTTP2SecureStream
-		          on: self connectedSocket
-		          context: (GRPCTLSTestClientContext settings: self clientSettings with: aBlock)
-		          host: 'localhost'.
-	stream
-		timeout: 5;
-		connect.
-	^ stream
-]
-
-{ #category : 'helpers' }
-GRPCSecureServerTest >> connectedSocket [
-
-	| socket |
-	self ensureStarted.
-	socket := GRPCHTTP2Socket newTCP.
-	clients add: (GRPCHTTP2RawClient onSocket: socket).
-	socket connectTo: #[ 127 0 0 1 ] port: server port waitForConnectionFor: 5.
-	^ socket
-]
-
-{ #category : 'helpers' }
 GRPCSecureServerTest >> denyReachable: aString from: anObject [
 	"Follows the instance variables and elements of what belongs to this library."
 
@@ -101,15 +57,6 @@ GRPCSecureServerTest >> denyReachable: aString from: anObject [
 							(seen includes: value) ifFalse: [
 									seen add: value.
 									toVisit add: value ] ] ] ]
-]
-
-{ #category : 'running' }
-GRPCSecureServerTest >> setUp [
-
-	super setUp.
-	handshakeErrors := OrderedCollection new.
-	server onHandshakeError: [ :error :connection | handshakeErrors add: error messageText ].
-	server service: 'demo.Test' method: 'Say' unary: [ :message :call | message ]
 ]
 
 { #category : 'tests' }
