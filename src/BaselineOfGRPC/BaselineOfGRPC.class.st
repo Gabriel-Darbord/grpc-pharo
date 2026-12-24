@@ -1,10 +1,10 @@
 "
-I say how to load the library. The default group is what a program needs; the group all adds the tests.
+I say how to load the library. The default group is the client. The group server adds the server, and the group all adds the tests of both.
 
 	Metacello new
 		baseline: 'GRPC';
 		repository: 'github://Gabriel-Darbord/grpc-pharo/src';
-		load: 'all'
+		load: 'server'
 "
 Class {
 	#name : 'BaselineOfGRPC',
@@ -26,11 +26,14 @@ BaselineOfGRPC >> baselineCommon: spec [
 	spec
 		package: 'GRPC-Core';
 		package: 'GRPC-HTTP2' with: [ spec requires: #( 'GRPC-Core' ) ];
-		package: 'GRPC-Tests' with: [ spec requires: #( 'GRPC-Core' 'GRPC-HTTP2' ) ].
+		package: 'GRPC-Server' with: [ spec requires: #( 'GRPC-HTTP2' ) ];
+		package: 'GRPC-Tests' with: [ spec requires: #( 'GRPC-Core' 'GRPC-HTTP2' ) ];
+		package: 'GRPC-Server-Tests' with: [ spec requires: #( 'GRPC-Server' ) ].
 
 	spec
 		group: 'default' with: #( 'core' );
 		group: 'core' with: #( 'GRPC-Core' 'GRPC-HTTP2' );
-		group: 'tests' with: #( 'GRPC-Tests' );
-		group: 'all' with: #( 'default' 'tests' )
+		group: 'server' with: #( 'core' 'GRPC-Server' );
+		group: 'tests' with: #( 'GRPC-Tests' 'GRPC-Server-Tests' );
+		group: 'all' with: #( 'default' 'server' 'tests' )
 ]
