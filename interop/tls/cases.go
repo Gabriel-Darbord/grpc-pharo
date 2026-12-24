@@ -47,6 +47,10 @@ func newAuthority(directory, file string) *authority {
 	return &authority{certificate, key}
 }
 
+// valid is how long before and after the start the certificates are good. A
+// long run ends before that.
+const valid = 6 * time.Hour
+
 func writePEM(file string, blocks ...*pem.Block) {
 	f, err := os.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	check(err)
@@ -96,11 +100,22 @@ func writeClientCertificate(file string, certificate tls.Certificate) {
 	writePEM(file, block, key)
 }
 
-// writeServerCertificate writes the one of the Pharo server.
-func writeServerCertificate(directory string, certificate tls.Certificate) {
+// writeServerCertificate writes a new one for the Pharo server, and answers its
+// serial number. Each file replaces the one before at once, but the two do not
+// change together.
+func writeServerCertificate(directory string, ca *authority) string {
+	certificate := ca.issue(-valid, valid, "localhost", "127.0.0.1")
 	block, key := blocksOf(certificate)
-	writePEM(filepath.Join(directory, "server.pem"), block)
-	writePEM(filepath.Join(directory, "server.key"), key)
+	replace := func(name string, block *pem.Block) {
+		file := filepath.Join(directory, name)
+		writePEM(file+".new", block)
+		check(os.Rename(file+".new", file))
+	}
+	replace("server.pem", block)
+	replace("server.key", key)
+	parsed, err := x509.ParseCertificate(certificate.Certificate[0])
+	check(err)
+	return parsed.SerialNumber.String()
 }
 
 // makeCases starts the servers. Each case that has to be refused stands beside
@@ -108,15 +123,15 @@ func writeServerCertificate(directory string, certificate tls.Certificate) {
 func makeCases(directory string) ([]*clientCase, *pieces, *callers) {
 	const known, unknown = "authority.pem", "unknown-authority.pem"
 	ca, other := newAuthority(directory, known), newAuthority(directory, unknown)
-	now := func(names ...string) tls.Certificate { return ca.issue(-time.Hour, time.Hour, names...) }
+	now := func(names ...string) tls.Certificate { return ca.issue(-valid, valid, names...) }
 	with := func(certificate tls.Certificate) *tls.Config {
 		return &tls.Config{Certificates: []tls.Certificate{certificate}}
 	}
 	writeClientCertificate(filepath.Join(directory, "client.pem"), now("client"))
-	writeClientCertificate(filepath.Join(directory, "unknown-client.pem"), other.issue(-time.Hour, time.Hour, "client"))
+	writeClientCertificate(filepath.Join(directory, "unknown-client.pem"), other.issue(-valid, valid, "client"))
 
 	good := serveGRPC(with(now("localhost")))
-	unknownCA := serveGRPC(with(other.issue(-time.Hour, time.Hour, "localhost")))
+	unknownCA := serveGRPC(with(other.issue(-valid, valid, "localhost")))
 	otherName := serveGRPC(with(now("other.example.test")))
 	wildcard := serveGRPC(with(now("*.example.test")))
 	address := serveGRPC(with(now("127.0.0.1")))
@@ -141,7 +156,7 @@ func makeCases(directory string) ([]*clientCase, *pieces, *callers) {
 		{Name: "unknown authority", server: unknownCA, ServerName: "localhost", Authorities: known},
 		{Name: "the same authority, given to the client", server: unknownCA, ServerName: "localhost", Authorities: unknown, Passes: true},
 		{Name: "expired", server: serveGRPC(with(ca.issue(-2*time.Hour, -time.Hour, "localhost"))), ServerName: "localhost", Authorities: known},
-		{Name: "not valid yet", server: serveGRPC(with(ca.issue(time.Hour, 2*time.Hour, "localhost"))), ServerName: "localhost", Authorities: known},
+		{Name: "not valid yet", server: serveGRPC(with(ca.issue(valid, 2*valid, "localhost"))), ServerName: "localhost", Authorities: known},
 		{Name: "another name", server: otherName, ServerName: "localhost", Authorities: known},
 		{Name: "that name, given to the client", server: otherName, ServerName: "other.example.test", Authorities: known, Passes: true},
 		{Name: "wildcard", server: wildcard, ServerName: "a.example.test", Authorities: known, Passes: true},

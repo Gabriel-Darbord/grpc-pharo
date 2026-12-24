@@ -415,14 +415,17 @@ GRPCInteropReport >> writeServerLoad [
 	self
 		writeParagraph: '### Under load';
 		writeParagraph:
-			('`interop/load` makes calls one at a time, then {1} at once on 1 connection and on 20, for up to {2} each. Then it opens {3} connections and cuts each at a random moment, while other calls go on. Over TLS, half of them are cut during the handshake. Others then send one byte and wait, or send random bytes instead of a handshake or in the middle of a call. It compares every answer with what it sent, and asks the server what is left at the end.'
+			('`interop/load` makes calls one at a time, then {1} at once on 1 connection and on 20, for up to {2} each. Then it opens {3} connections and cuts each at a random moment, while other calls go on. Over TLS, half of them are cut during the handshake. Others then send one byte and wait, or send random bytes instead of a handshake or in the middle of a call. It compares every answer with what it sent, and asks the server what is left at the end. The last line is a run in which the server gets a new certificate every {4}, for {5}: the connections that are open go on calling, and each new certificate has to be seen by new connections.'
 				 format: {
 						 (variables at: 'INTEROP_LOAD_CALLS').
 						 (variables at: 'INTEROP_LOAD_FOR').
-						 (variables at: 'INTEROP_LOAD_CUTS') });
+						 (variables at: 'INTEROP_LOAD_CUTS').
+						 (variables at: 'INTEROP_RENEW_EVERY').
+						 (variables at: 'INTEROP_RENEW_FOR') });
 		writeList: {
 				('Without TLS: {1}' format: { (variables at: 'INTEROP_LOAD') }).
-				('Over TLS: {1}' format: { (variables at: 'INTEROP_LOAD_TLS') }) }.
+				('Over TLS: {1}' format: { (variables at: 'INTEROP_LOAD_TLS') }).
+				('With new certificates: {1}' format: { (variables at: 'INTEROP_RENEWALS') }) }.
 	stream lf
 ]
 

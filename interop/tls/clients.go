@@ -156,29 +156,30 @@ func get(url string) string {
 // refused stands beside one that passes and differs from it in this one point.
 type callers struct {
 	directory string
+	ca        *authority
 	cases     []*callerCase
 }
 
 func newCallers(directory string, ca, other *authority) *callers {
-	valid := func(a *authority) *tls.Certificate {
-		c := a.issue(-time.Hour, time.Hour, "client.example.test")
+	good := func(a *authority) *tls.Certificate {
+		c := a.issue(-valid, valid, "client.example.test")
 		return &c
 	}
 	at := func(from, to time.Duration) *tls.Certificate {
 		c := ca.issue(from, to, "client.example.test")
 		return &c
 	}
-	client := valid(ca)
-	forServers := ca.issueFor([]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, -time.Hour, time.Hour, "client.example.test")
+	client := good(ca)
+	forServers := ca.issueFor([]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, -valid, valid, "client.example.test")
 	only := func(version uint16) func(*tls.Config) {
 		return func(c *tls.Config) { c.MinVersion, c.MaxVersion = version, version }
 	}
 	offers := func(names ...string) func(*tls.Config) {
 		return func(c *tls.Config) { c.NextProtos = names }
 	}
-	writeServerCertificate(directory, ca.issue(-time.Hour, time.Hour, "localhost", "127.0.0.1"))
+	writeServerCertificate(directory, ca)
 
-	return &callers{directory, []*callerCase{
+	return &callers{directory, ca, []*callerCase{
 		{Name: "no certificate", Server: notAsked},
 		{Name: "a certificate that nobody asks for", Server: notAsked, certificate: client},
 		{Name: "TLS 1.2 only", Server: notAsked, change: only(tls.VersionTLS12)},
@@ -192,14 +193,14 @@ func newCallers(directory string, ca, other *authority) *callers {
 		{Name: "TLS that offers http/1.1 and h2", Server: notAsked, handshake: true, change: offers("http/1.1", "h2"), reason: ""},
 		{Name: "no certificate", Server: asked},
 		{Name: "a good certificate", Server: asked, certificate: client},
-		{Name: "a certificate of another authority", Server: asked, certificate: valid(other), reason: "unable to get local issuer certificate", alert: "unknown certificate authority"},
+		{Name: "a certificate of another authority", Server: asked, certificate: good(other), reason: "unable to get local issuer certificate", alert: "unknown certificate authority"},
 		{Name: "a good certificate", Server: required, certificate: client},
 		{Name: "a good certificate, TLS 1.2", Server: required, certificate: client, change: only(tls.VersionTLS12)},
 		{Name: "no certificate", Server: required, reason: "peer did not return a certificate", alert: "certificate required"},
 		{Name: "no certificate, TLS 1.2", Server: required, change: only(tls.VersionTLS12), reason: "peer did not return a certificate", alert: "handshake failure"},
-		{Name: "a certificate of another authority", Server: required, certificate: valid(other), reason: "unable to get local issuer certificate", alert: "unknown certificate authority"},
+		{Name: "a certificate of another authority", Server: required, certificate: good(other), reason: "unable to get local issuer certificate", alert: "unknown certificate authority"},
 		{Name: "an expired certificate", Server: required, certificate: at(-2*time.Hour, -time.Hour), reason: "certificate has expired", alert: "expired certificate"},
-		{Name: "a certificate that is not valid yet", Server: required, certificate: at(time.Hour, 2*time.Hour), reason: "certificate is not yet valid", alert: "bad certificate"},
+		{Name: "a certificate that is not valid yet", Server: required, certificate: at(valid, 2*valid), reason: "certificate is not yet valid", alert: "bad certificate"},
 		{Name: "a certificate made for servers only", Server: required, certificate: &forServers, reason: "purpose", alert: "unsupported certificate"},
 	}}
 }

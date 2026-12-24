@@ -21,6 +21,8 @@
 //	                     that it has to accept or refuse, and answers how that
 //	                     went. The certificate of that server is server.pem in the
 //	                     directory, with server.key.
+//	/renew               writes a new certificate and key into these two files,
+//	                     and answers its serial number
 package main
 
 import (
@@ -300,6 +302,9 @@ func main() {
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "\t")
 		check(encoder.Encode(callers.run(addresses, r.FormValue("driver"))))
+	})
+	http.HandleFunc("/renew", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, writeServerCertificate(callers.directory, callers.ca))
 	})
 	control := listen()
 	fmt.Printf("driven on %d\n", control.Addr().(*net.TCPAddr).Port)

@@ -10,6 +10,10 @@
 #
 #   INTEROP_LOAD_FOR=1m INTEROP_LOAD_CUTS=10000 interop/run.sh other-file.md
 #
+# At its end the server gets a few new certificates while calls go on. For an hour:
+#
+#   INTEROP_RENEW_FOR=1h INTEROP_RENEW_EVERY=1m interop/run.sh other-file.md
+#
 # Needs go, git, curl and unzip. What it downloads is kept in
 # ~/.cache/grpc-pharo-interop (or $GRPC_INTEROP_CACHE); everything else lives in
 # a temporary directory, removed with the servers and the images at the end.
@@ -24,6 +28,7 @@ PHARO_SHA256=131109614ec7b781a3176bd2e3664b8b4b51baf1419c7eb64bd08bbad1f799b4
 here=$(cd "$(dirname "$0")" && pwd)
 checkout=$(dirname "$here")
 load_calls=100 load_for=${INTEROP_LOAD_FOR:-3s} load_cuts=${INTEROP_LOAD_CUTS:-1000}
+renew_for=${INTEROP_RENEW_FOR:-15s} renew_every=${INTEROP_RENEW_EVERY:-5s}
 # The programs in interop are built with the version of grpc-go that go.mod names,
 # and the server and the client with the same one.
 GRPC_GO=$(sed -n 's/^[[:space:]]*google.golang.org\/grpc \(v[0-9.]*\)$/\1/p' "$here/go.mod")
@@ -308,6 +313,9 @@ run_load() {
 }
 run_load INTEROP_LOAD "Pharo server" "$pharo_port"
 run_load INTEROP_LOAD_TLS "Pharo server over TLS" "$pharo_tls_port" -ca "$work/certificates/authority.pem"
+run_load INTEROP_RENEWALS "Pharo server over TLS, with new certificates" "$pharo_tls_port" \
+	-ca "$work/certificates/authority.pem" -renew-only \
+	-renew "http://127.0.0.1:$tls_driver_port/renew" -every "$renew_every" -renew-for "$renew_for"
 
 # --- The client of this checkout, against both servers
 
@@ -340,6 +348,8 @@ env "${results[@]}" \
 	INTEROP_LOAD_CALLS="$load_calls" \
 	INTEROP_LOAD_FOR="$load_for" \
 	INTEROP_LOAD_CUTS="$load_cuts" \
+	INTEROP_RENEW_FOR="$renew_for" \
+	INTEROP_RENEW_EVERY="$renew_every" \
 	INTEROP_IMAGE="$PHARO_IMAGE" \
 	"$cache/vm/$vm" --headless interop.image st "$work/client.st" --quit \
 	>"$work/image.log" 2>&1 &

@@ -156,5 +156,8 @@ GRPCInteropServerTest >> variables [
 		  ('INTEROP_LOAD_FOR' -> '3s').
 		  ('INTEROP_LOAD_CUTS' -> '1000').
 		  ('INTEROP_LOAD' -> 'pass').
-		  ('INTEROP_LOAD_TLS' -> 'pass') } asDictionary
+		  ('INTEROP_LOAD_TLS' -> 'pass').
+		  ('INTEROP_RENEW_FOR' -> '15s').
+		  ('INTEROP_RENEW_EVERY' -> '5s').
+		  ('INTEROP_RENEWALS' -> 'pass') } asDictionary
 ]
