@@ -13,7 +13,7 @@ come before the error.
 
 | Class | Signalled when |
 |---|---|
-| `GRPCTransportError` | The connection failed: it was refused, closed, or silent for too long, or the server reset the call or sent a GOAWAY. |
+| `GRPCTransportError` | The connection failed: it was refused, closed, or silent for too long, or the server reset the call or sent a GOAWAY. With `https`, also when the [certificate of the server is refused](connections.md#what-is-checked), a file of the settings cannot be used, or OpenSSL is not found. |
 | `GRPCDeadlineExceeded` | The deadline of the request passed. It is a `GRPCTransportError`. |
 | `GRPCMessageTooLarge` | The response, or a message of a stream, is larger than the request accepts. |
 | `GRPCProtocolError` | The server broke the rules of HTTP/2 or gRPC, or the request asks for something they do not allow. |

@@ -289,7 +289,7 @@ has: a stream that depends on itself (h2spec `http2/5.3.1`). RFC 9113, 5.3.2, sa
 "This update to HTTP/2 deprecates the priority signaling defined in RFC 7540". It
 does not forbid the older rule, so the server still refuses such a stream.
 
-The program `interop/health/load` measured this, on an Apple laptop with
+The program `interop/load` measured this, on an Apple laptop with
 Pharo 14, in December 2026. The client was grpc-go, on the same computer, and each
 message had 100 bytes:
 

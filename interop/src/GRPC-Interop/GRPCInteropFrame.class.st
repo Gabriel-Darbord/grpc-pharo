@@ -80,6 +80,12 @@ GRPCInteropFrame >> isData [
 ]
 
 { #category : 'testing' }
+GRPCInteropFrame >> isHeaders [
+
+	^ type = 1
+]
+
+{ #category : 'testing' }
 GRPCInteropFrame >> isSent [
 
 	^ isSent

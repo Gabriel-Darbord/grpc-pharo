@@ -27,6 +27,21 @@ GRPCInteropTest >> dataOfSize: anInteger stream: anId [
 	^ self frameOfType: 0 stream: anId payload: (ByteArray new: anInteger)
 ]
 
+{ #category : 'helpers' }
+GRPCInteropTest >> end: aGRPCInteropHandshakeCase with: aBlock seen: aNumberOfBytes calls: aNumberOfCalls [
+	"The block is the call."
+
+	aGRPCInteropHandshakeCase
+		run: aBlock times: 1 within: 1 second;
+		noteSeen: (Dictionary newFromPairs: {
+						 'bytes'.
+						 aNumberOfBytes.
+						 'calls'.
+						 aNumberOfCalls.
+						 'open'.
+						 0 })
+]
+
 { #category : 'private' }
 GRPCInteropTest >> frameOfType: typeInteger stream: anId payload: aByteArray [
 
@@ -37,6 +52,28 @@ GRPCInteropTest >> frameOfType: typeInteger stream: anId payload: aByteArray [
 			  nextPut: 0;
 			  nextNumber: 4 put: anId;
 			  nextPutAll: aByteArray ]
+]
+
+{ #category : 'helpers' }
+GRPCInteropTest >> handshakeCaseThatPasses: aBoolean goClient: aString [
+
+	^ GRPCInteropHandshakeCase
+		  from: (Dictionary newFromPairs: {
+					   'name'.
+					   'a server'.
+					   'port'.
+					   443.
+					   'serverName'.
+					   'localhost'.
+					   'authorities'.
+					   'authority.pem'.
+					   'certificate'.
+					   ''.
+					   'passes'.
+					   aBoolean.
+					   'goClient'.
+					   aString })
+		  servers: (GRPCInteropTLSServers in: FileSystem memory root driverUrl: '')
 ]
 
 { #category : 'private' }
@@ -150,6 +187,20 @@ GRPCInteropTest >> testDownloadNeedsItsWholeBody [
 				equals: #( 'status `''OK''`, messages `1`, payload body bytes `''unreadable: Error: Truncated protobuf field''`' ) ]
 ]
 
+{ #category : 'tests - TLS' }
+GRPCInteropTest >> testGoClientHasToAgree [
+
+	| case |
+	case := self handshakeCaseThatPasses: true goClient: 'refuses'.
+	self
+		end: case
+		with: [ self okResponseWithMessages: #( #[  ] ) ]
+		seen: 100
+		calls: 1.
+	self assertEmpty: case happenedTexts.
+	self deny: case isPassed
+]
+
 { #category : 'tests' }
 GRPCInteropTest >> testHealthStatusOfResponse [
 
@@ -193,6 +244,53 @@ GRPCInteropTest >> testRunnerNamesTheStandardCasesThatDidNotRun [
 	(runner streamCases detect: [ :each | each name = 'ping_pong' ]) calls removeAll.
 	self assert: runner missingCaseNames asArray equals: #( 'ping_pong (stream)' ).
 	self deny: runner hasPassed
+]
+
+{ #category : 'tests - TLS' }
+GRPCInteropTest >> testServerMustBeRefusedBeforeItReadsAnything [
+
+	| case refusal |
+	refusal := [ GRPCTransportError signal: 'No' ].
+	case := self handshakeCaseThatPasses: false goClient: 'refuses'.
+	self
+		end: case
+		with: refusal
+		seen: 0
+		calls: 0.
+	self assert: case isPassed.
+	self
+		end: case
+		with: refusal
+		seen: 1
+		calls: 0.
+	self deny: case isPassed
+]
+
+{ #category : 'tests - TLS' }
+GRPCInteropTest >> testServerMustBeRefusedWithTheErrorOfTheTransport [
+
+	| case |
+	case := self handshakeCaseThatPasses: false goClient: 'refuses'.
+	self
+		end: case
+		with: [ Error signal: 'No' ]
+		seen: 0
+		calls: 0.
+	self deny: case isPassed
+]
+
+{ #category : 'tests - TLS' }
+GRPCInteropTest >> testServerThatIsAcceptedByMistakeFails [
+
+	| case |
+	case := self handshakeCaseThatPasses: false goClient: 'refuses'.
+	self
+		end: case
+		with: [ self okResponseWithMessages: #( #[  ] ) ]
+		seen: 100
+		calls: 1.
+	self deny: case isPassed.
+	self assert: (case happenedTexts includes: 'The server is accepted')
 ]
 
 { #category : 'tests' }

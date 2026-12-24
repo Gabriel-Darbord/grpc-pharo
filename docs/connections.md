@@ -53,16 +53,100 @@ comes back when the program receives, see [Memory](streaming.md#memory).
 
 ## TLS
 
-An `https` endpoint is reached with the TLS of the platform. Know its limits:
+An `https` endpoint is reached with TLS 1.2 or 1.3. The transport needs no setting
+for it:
 
-- **The certificate of the server is not checked.** The bytes are encrypted, but
-  another machine on the way can pretend to be the server. Do not rely on `https`
-  alone on a network you do not trust.
-- The client does not say in the handshake that it speaks HTTP/2 (ALPN), because
-  the streams of Pharo have no way to do it. Some servers then close the
-  connection, grpc-go among them. A proxy that accepts it can stand in front of
-  such a server.
-- There is no setting for a certificate of the client.
+```smalltalk
+channel := GRPCChannel
+	endpoint: (GRPCEndpoint fromString: 'https://example.com')
+	transport: GRPCHTTP2Transport new.
+```
+
+### What is checked
+
+Before anything of a call is sent, the client checks that:
+
+- an authority that the system trusts has signed the certificate of the server;
+- the certificate is valid today;
+- the certificate is for the host of the endpoint. A `*` stands for exactly one part
+  of a name: `*.example.com` is good for `a.example.com`, and not for
+  `a.b.example.com`. When the host is an IP address, the certificate must have this
+  address. Only the subject alternative names count, not the common name;
+- the server chooses HTTP/2 in the handshake (ALPN, `h2`).
+
+If one of them is not so, the call signals a `GRPCTransportError`, and its message
+says which one: "The certificate of the server is refused for example.com:
+certificate has expired". Nothing is ever sent without the check because a file or a
+library is missing: this is an error too.
+
+A certificate that was revoked is not noticed. Neither OCSP nor lists of revoked
+certificates are read.
+
+### Settings
+
+`tlsSettings` of the transport has them. All files are PEM.
+
+| Message | What it does |
+|---|---|
+| `certificateAuthoritiesFile: file` | trusts the certificates in this file, and no longer those of the system. It can also hold the certificate of the server itself |
+| `serverName: 'name'` | expects this name in the certificate, and tells it to the server, when the endpoint has another one, such as an address |
+| `clientCertificateFile: file keyFile: file` | shows the server a certificate of the client |
+| `clientCertificateFile: file keyFile: file password: 'secret'` | the same, with a key that is encrypted |
+| `acceptAnyServerCertificate` | turns the check of the certificate off |
+
+```smalltalk
+transport := GRPCHTTP2Transport new.
+transport tlsSettings
+	certificateAuthoritiesFile: '/etc/my-service/ca.pem';
+	clientCertificateFile: '/etc/my-service/client.pem'
+		keyFile: '/etc/my-service/client.key'.
+```
+
+The files are read when a connection first needs them, and again when one of them
+has changed. So a certificate can be renewed while the image runs. The password is
+never in an error, nor in what the settings print.
+
+With `acceptAnyServerCertificate` the bytes are still encrypted, but anybody on the
+way can pretend to be the server, read the calls and change them. A server with a
+certificate that it signed itself does not need it: give that certificate to
+`certificateAuthoritiesFile:`.
+
+A server can ask for a certificate that the client does not have. With TLS 1.3 it
+says so only after the handshake, so the error is "The connection to ... failed: TLS
+failed: ... certificate required". No headers of the call were sent then either.
+
+### Which OpenSSL
+
+The library calls OpenSSL through the FFI of Pharo. The virtual machine of Pharo
+brings it, so there is nothing to install:
+
+| Platform | Library | Authorities of the system |
+|---|---|---|
+| macOS | the one of the virtual machine: OpenSSL 1.1 with Pharo 12 and 13, OpenSSL 3 with Pharo 14 and 15. Without it, the one of Homebrew | `/etc/ssl/cert.pem` |
+| Linux | OpenSSL 3 of the system. Without it, OpenSSL 1.1, which is in the virtual machine for x86-64 of each Pharo version | the file of the distribution, such as `/etc/ssl/certs/ca-certificates.crt` |
+| Windows | OpenSSL 1.1, in the directory of the virtual machine | the `ROOT` store of Windows |
+
+`GRPCLibSSL uniqueInstance libraryName` answers the file that is used.
+
+- On Windows only the tests of the library have run, in Pharo 14, against servers in
+  the same image. OpenSSL is found and the authorities of Windows are read, and the
+  tests of TLS pass. The [interoperability cases](interoperability.md) were not run on
+  Windows, nor a call to a server of somebody else, nor another version of Pharo.
+- On Linux, a container can have no certificates at all. Install the package
+  `ca-certificates`, or give a file.
+- On macOS, a certificate that you added to the keychain is not in
+  `/etc/ssl/cert.pem`. Give it with `certificateAuthoritiesFile:`.
+- Windows fetches some authorities only when one of its own programs needs them.
+  Those that are not there yet are not trusted.
+- The environment variables `SSL_CERT_FILE` and `SSL_CERT_DIR` come before the places
+  of the system, as with OpenSSL and Go.
+- OpenSSL 1.1 gets no more fixes from its authors. On macOS, Pharo 14 or later has
+  OpenSSL 3.
+
+When no OpenSSL is found, the first `https` call signals an error with the files that
+were looked for. Calls to `http` endpoints need no OpenSSL.
+
+OpenSSL adds little time, see [the measurements](../interop/TIMINGS.md).
 
 ## A stream of your own
 
@@ -75,7 +159,8 @@ transport streamFactory: [ :endpoint |
 		yourself ].
 ```
 
-The transport closes the stream. The stream is binary, and understands:
+`tlsSettings` is not used then: a block that wants TLS does it itself, as below. The
+transport closes the stream. The stream is binary, and understands:
 
 | Message | What it does |
 |---|---|
@@ -92,7 +177,28 @@ In a streaming call one process reads the stream while another one writes it. A
 `Socket` of Pharo can then leave the one that writes waiting without end, because
 the virtual machine keeps only one wait for each socket. Use a `GRPCHTTP2Socket`,
 as above. For the same reason use `GRPCHTTP2SecureStream` for TLS:
-`ZdcSecureSocketStream` has one buffer for both directions.
+`ZdcSecureSocketStream` has one buffer for both directions. It also does not check
+the certificate, and does not offer `h2`, so that grpc-go closes the connection.
+
+```smalltalk
+transport streamFactory: [ :endpoint |
+	(GRPCHTTP2SecureStream
+		 on: GRPCHTTP2Socket newTCP
+		 settings: transport tlsSettings
+		 host: endpoint host)
+		connectTo: (NetNameResolver addressForName: 'proxy.local') port: 8443;
+		connect;
+		yourself ].
+```
+
+`GRPCHTTP2SecureStream on: socket` signals an error, for it does not say which server
+to accept.
+
+A library that uses this one can bring a factory of its own. Then its `https` is that of
+the factory, and the settings above change nothing. This is so for the OTLP exporters of
+[opentelemetry-pharo](https://github.com/Gabriel-Darbord/opentelemetry-pharo): they open
+a `ZdcSecureSocketStream`. As long as they do, they check no certificate, and an
+OpenTelemetry Collector whose receiver uses TLS closes their connection.
 
 A stream whose `socket` is `nil` works too, but `cancel` cannot wake it while it
 waits for the server. The connection is then closed.

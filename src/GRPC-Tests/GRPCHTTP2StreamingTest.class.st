@@ -68,7 +68,7 @@ GRPCHTTP2StreamingTest >> bytes: anInteger [
 { #category : 'tests - channel' }
 GRPCHTTP2StreamingTest >> channel [
 
-	^ GRPCChannel endpoint: peer endpoint transport: GRPCHTTP2Transport new
+	^ GRPCChannel endpoint: peer endpoint transport: peer transport
 ]
 
 { #category : 'helpers' }
@@ -87,7 +87,14 @@ GRPCHTTP2StreamingTest >> defaultTimeLimit [
 
 { #category : 'helpers' }
 GRPCHTTP2StreamingTest >> inBackground: aBlock [
-	"Runs the block in a process that waits for the server. Answers an association: its key is signalled at the end, and its value is a collection with what the block answered, or with the class of its error."
+	"Runs the block in a process that waits for the server, see inBackground:at:."
+
+	^ self inBackground: aBlock at: Processor activePriority + 1
+]
+
+{ #category : 'helpers' }
+GRPCHTTP2StreamingTest >> inBackground: aBlock at: anInteger [
+	"Runs the block in a process of that priority. Answers an association: its key is signalled at the end, and its value is a collection with what the block answered, or with the class of its error."
 
 	| result |
 	result := Semaphore new -> OrderedCollection new.
@@ -95,7 +102,7 @@ GRPCHTTP2StreamingTest >> inBackground: aBlock [
 		result value add: ([ aBlock value ]
 				 on: Error
 				 do: [ :error | error class ]).
-		result key signal ] forkAt: Processor activePriority + 1.
+		result key signal ] forkAt: anInteger.
 	^ result
 ]
 
@@ -103,6 +110,12 @@ GRPCHTTP2StreamingTest >> inBackground: aBlock [
 GRPCHTTP2StreamingTest >> messagesOf: aGRPCStreamingCall [
 
 	^ Array streamContents: [ :output | aGRPCStreamingCall messagesDo: [ :each | output nextPut: each ] ]
+]
+
+{ #category : 'private' }
+GRPCHTTP2StreamingTest >> newPeer [
+
+	^ GRPCHTTP2SocketPeer new
 ]
 
 { #category : 'helpers' }
@@ -144,7 +157,7 @@ GRPCHTTP2StreamingTest >> resultOf: anAssociation [
 GRPCHTTP2StreamingTest >> setUp [
 
 	super setUp.
-	peer := GRPCHTTP2SocketPeer new
+	peer := self newPeer
 ]
 
 { #category : 'running' }
@@ -354,6 +367,26 @@ GRPCHTTP2StreamingTest >> testChannelEndsTheCallWithItsBlock [
 ]
 
 { #category : 'tests - ending' }
+GRPCHTTP2StreamingTest >> testClosedConnectionEndsAUnaryCall [
+	"The program closes it from another process. The call runs before that process, in turns with it, and after it."
+
+	#( 1 0 -1 ) do: [ :difference |
+			| result |
+			connection := peer connect.
+			result := self
+				          inBackground: [
+						          connection
+							          executeUnaryRequest: (GRPCRequest service: 'test.Service' method: 'Call' payload: #[ 1 ])
+							          defaultMetadata: GRPCMetadata new
+							          userAgent: nil ]
+				          at: Processor activePriority + difference.
+			peer waitForEndOfRequest.
+			self wait: 20 milliSeconds.
+			connection close.
+			self assert: (self resultOf: result) equals: GRPCTransportError ]
+]
+
+{ #category : 'tests - ending' }
 GRPCHTTP2StreamingTest >> testClosedConnectionEndsItsCall [
 	"The program closes it while the call is open."
 
@@ -386,7 +419,7 @@ GRPCHTTP2StreamingTest >> testDeadlineCoversTheOpening [
 	"The server says nothing, not even its settings."
 
 	peer acceptInSilence.
-	connection := GRPCHTTP2Transport new connectTo: peer endpoint.
+	connection := peer transport connectTo: peer endpoint.
 	self should: [ self open: (self requestEndingAfter: 100) ] raise: GRPCDeadlineExceeded.
 	self assert: connection isClosed.
 	peer waitUntilDisconnected
@@ -520,11 +553,15 @@ GRPCHTTP2StreamingTest >> testGivesNoRoomForWhatNobodyReceives [
 	self assert: peer responseCreditOfStream equals: 0.
 	self assert: peer responseCreditOfConnection > 32767.
 	8 timesRepeat: [ call receive ].
-	peer readFor: 50.
+	peer
+		readUntil: [ peer responseCreditOfStream >= 32768 ];
+		readFor: 50.
 	self assert: peer responseCreditOfStream equals: 32768.
 	peer sendData: #[ 0 ].
 	8 timesRepeat: [ call receive ].
-	peer readFor: 50.
+	peer
+		readUntil: [ peer responseCreditOfStream >= 65535 ];
+		readFor: 50.
 	self assert: peer responseCreditOfStream equals: 65535
 ]
 
@@ -1063,11 +1100,15 @@ GRPCHTTP2StreamingTest >> testSendsWithinTheWindowOfTheStream [
 	peer initialWindowSize: 10.
 	self open.
 	result := self inBackground: [ call send: (self bytes: 20) ].
-	peer readFor: 50.
+	peer
+		readUntil: [ peer receivedSize = 10 ];
+		readFor: 50.
 	self assert: peer receivedSize equals: 10.
 	self assertWaits: result.
-	peer grant: 14 onStream: 1.
-	peer readFor: 50.
+	peer
+		grant: 14 onStream: 1;
+		readUntil: [ peer receivedSize = 24 ];
+		readFor: 50.
 	self assertWaits: result.
 	peer grant: 1 onStream: 1.
 	self assert: peer nextMessage equals: (self bytes: 20).

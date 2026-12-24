@@ -284,7 +284,7 @@ GRPCServer >> openConnectionOn: aSocket [
 
 	| connection |
 	self connectionCount >= limits maximumConnections ifTrue: [ ^ aSocket destroy ].
-	[ aSocket setOption: 'TCP_NODELAY' value: 1 ]
+	[ aSocket sendWithoutDelay ]
 		on: Error
 		do: [ ^ aSocket destroy ].
 	connection := GRPCHTTP2ServerConnection server: self stream: (ZdcSocketStream on: aSocket).

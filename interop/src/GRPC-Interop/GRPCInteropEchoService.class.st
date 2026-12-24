@@ -1,5 +1,5 @@
 "
-I send back what I get, so that the load program in interop/health/load can tell a wrong answer from a right one.
+I send back what I get, so that the load program in interop/load can tell a wrong answer from a right one.
 
 	server addService: GRPCInteropEchoService new
 

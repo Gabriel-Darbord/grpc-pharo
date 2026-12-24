@@ -1,39 +1,311 @@
 "
-I am a stream with TLS that one process can read while another one writes. My superclass uses the same buffers for both, and a write that waits for the network would lose what it holds as soon as something is read.
+I am a stream for HTTP/2 over TLS. I offer h2 to the server (ALPN), check its certificate as my GRPCTLSSettings ask, and accept no server that does not choose h2.
 
-	stream := GRPCHTTP2SecureStream on: aSocket.
-	stream connect
+	stream := GRPCHTTP2SecureStream on: GRPCHTTP2Socket newTCP settings: GRPCTLSSettings new host: 'example.com'.
+	stream
+		timeout: 10;
+		connectTo: (NetNameResolver addressForName: 'example.com') port: 443;
+		connect
+
+connect runs the handshake. Nothing can be written before it has succeeded, and I close when it fails.
+
+A GRPCTLSSession does the TLS and never waits. I move the bytes between it and the socket. This is how one process reads me while another one writes:
+
+- Each of the two only holds the session while it computes. Both wait for the network without it.
+- What the session has for the server leaves in the order in which it was made, so one process at a time sends it. The one that writes waits until all of it has left.
+- The one that reads can also have something to send, for TLS answers some messages of the server. It sends what the socket takes at once, and never waits. When another process is sending, that one looks again before it stops, and takes this with it.
+
+When the server says that it ends (close_notify), I close, and reading answers fewer bytes than asked, as other streams do. When the connection ends without that, it was cut, and I signal a GRPCTLSConnectionCut.
+
+Only GRPCTLSSession and GRPCTLSContext know OpenSSL.
 "
 Class {
 	#name : 'GRPCHTTP2SecureStream',
-	#superclass : 'ZdcSecureSocketStream',
+	#superclass : 'ZdcOptimizedSocketStream',
 	#instVars : [
-		'outgoing'
+		'context',
+		'host',
+		'session',
+		'sending',
+		'incoming',
+		'outgoing',
+		'outgoingStart',
+		'outgoingEnd'
 	],
 	#category : 'GRPC-HTTP2',
 	#package : 'GRPC-HTTP2'
 }
 
+{ #category : 'instance creation' }
+GRPCHTTP2SecureStream class >> on: aSocket [
+	"The messages of my superclass that open a connection also end here. None of them says which server to accept."
+
+	GRPCTLSError signal: self name , ' is opened with on:settings:host:, for it checks the certificate of the server'
+]
+
+{ #category : 'instance creation' }
+GRPCHTTP2SecureStream class >> on: aGRPCHTTP2Socket context: aGRPCTLSContext host: aString [
+	"The end of the handshake and the first request are small writes that follow each other, so the socket must not hold them back."
+
+	aGRPCHTTP2Socket sendWithoutDelay.
+	^ (super on: aGRPCHTTP2Socket)
+		  setContext: aGRPCTLSContext host: aString;
+		  yourself
+]
+
+{ #category : 'instance creation' }
+GRPCHTTP2SecureStream class >> on: aGRPCHTTP2Socket settings: aGRPCTLSSettings host: aString [
+	"The host is the one that the certificate of the server must name, unless the settings give another name. Signals a GRPCTLSError when the settings cannot be used."
+
+	^ self on: aGRPCHTTP2Socket context: aGRPCTLSSettings context host: (aGRPCTLSSettings serverNameFor: aString)
+]
+
+{ #category : 'private' }
+GRPCHTTP2SecureStream >> checkProtocol [
+
+	session applicationProtocol = 'h2' ifFalse: [
+		GRPCTLSError signal: 'The server did not choose HTTP/2 (h2) in the TLS handshake (ALPN), so it does not speak gRPC on this port' ]
+]
+
+{ #category : 'initialization' }
+GRPCHTTP2SecureStream >> close [
+	"Another process can be reading or writing. My superclass would take the socket and the buffers away from it, and then it fails anywhere. I leave them, so it finds a socket that is closed and signals ConnectionClosed."
+
+	[ self isOpen ifTrue: [ self flush ] ] ensure: [ [ self socketClose ] ensure: [ session ifNotNil: [ session free ] ] ]
+]
+
+{ #category : 'private' }
+GRPCHTTP2SecureStream >> closeSocket [
+
+	self isOpen ifTrue: [ socket close ]
+]
+
+{ #category : 'connecting' }
+GRPCHTTP2SecureStream >> connect [
+	"Runs the handshake, and closes when it fails."
+
+	[
+		session := context newSessionFor: host.
+		socket whenClosing: [ self sayEnd ].
+		self runHandshake.
+		self checkProtocol ] ifCurtailed: [ self close ]
+]
+
+{ #category : 'private - in' }
+GRPCHTTP2SecureStream >> fillBytes: bytes startingAt: offset count: count [
+	"Reads what is here, without waiting. Answers the number of bytes, at most those of one record. A failure can have a message for the server too, which says why."
+
+	| read |
+	[ [ (read := session decryptInto: bytes startingAt: offset count: count) = 0 and: [ self receive ] ] whileTrue ]
+		on: GRPCTLSError
+		do: [ :error |
+				self sendWithoutWaiting.
+				error pass ].
+	self sendWithoutWaiting.
+	(read = 0 and: [ session hasEnded ]) ifTrue: [ self closeSocket ].
+	^ read
+]
+
+{ #category : 'private - in' }
+GRPCHTTP2SecureStream >> fillReadBuffer [
+	"Waits until there is at least one byte, or until the server has said that it ends."
+
+	[ self fillReadBufferNoWait > 0 or: [ session hasEnded ] ] whileFalse: [ self waitForMore ]
+]
+
 { #category : 'private - out' }
 GRPCHTTP2SecureStream >> flushBytes: bytes startingAt: offset count: count [
-	"Encrypts and writes, as my superclass does, but with a buffer that only a write uses."
+	"Encrypts one record at a time, and waits until the socket has taken it."
 
-	self isConnected ifFalse: [ ConnectionClosed signal: 'Cannot write data' ].
-	offset to: offset + count - 1 by: 4096 do: [ :start |
-			| encryptedCount |
-			encryptedCount := self sslSession
-				                  encrypt: bytes
-				                  from: start
-				                  to: (start + 4095 min: offset + count - 1)
-				                  into: outgoing.
-			encryptedCount < 0 ifTrue: [ self sslException: 'encrypt failed' code: encryptedCount ].
-			self flushEncryptedBytes: outgoing startingAt: 1 count: encryptedCount ]
+	offset to: offset + count - 1 by: GRPCTLSSession maxRecordSize do: [ :start |
+			self isConnected ifFalse: [ ConnectionClosed signal: 'Cannot write data' ].
+			session encrypt: bytes from: start count: (offset + count - start min: GRPCTLSSession maxRecordSize).
+			self sendAll ]
+]
+
+{ #category : 'private' }
+GRPCHTTP2SecureStream >> handshakeStep [
+	"Answers whether the handshake is finished. A server that refuses the client closes the connection, and what it said before is still to be read."
+
+	| isFinished |
+	isFinished := [ session handshake ]
+		              on: GRPCTLSError
+		              do: [ :error |
+				              self sendWithoutWaiting.
+				              error pass ].
+	[ self sendAll ]
+		on: ConnectionClosed
+		do: [ :error | error return ].
+	^ isFinished
+]
+
+{ #category : 'private - out' }
+GRPCHTTP2SecureStream >> hasOutgoing [
+	"Whether there are encrypted bytes to send. Takes them from the session, when those taken before have left."
+
+	outgoingStart > outgoingEnd ifTrue: [
+			outgoingStart := 1.
+			outgoingEnd := session takeOutputInto: outgoing ].
+	^ outgoingStart <= outgoingEnd
+]
+
+{ #category : 'initialization' }
+GRPCHTTP2SecureStream >> initialize [
+
+	super initialize.
+	sending := Semaphore forMutualExclusion.
+	outgoingStart := 1.
+	outgoingEnd := 0
 ]
 
 { #category : 'initialization' }
 GRPCHTTP2SecureStream >> initializeBuffers [
-	"The margin is for what TLS adds to a record."
+	"The buffers of the superclass hold data, and as much as fits in one record. The two others hold what the network carries, and are larger, for TLS adds some bytes to a record."
 
-	super initializeBuffers.
-	outgoing := ByteArray new: 8192
+	| size |
+	size := GRPCTLSSession maxRecordSize.
+	readBuffer := ZdcIOBuffer onByteArrayOfSize: size.
+	writeBuffer := ZdcIOBuffer onByteArrayOfSize: size.
+	incoming := ByteArray new: size + 1024.
+	outgoing := ByteArray new: size + 1024
+]
+
+{ #category : 'testing' }
+GRPCHTTP2SecureStream >> isDataAvailable [
+	"Answers true also when reading would signal an error of TLS, for that is what there is to read."
+
+	readBuffer isEmpty ifFalse: [ ^ true ].
+	(self isOpen not or: [ session isNil or: [ session hasEnded ] ]) ifTrue: [ ^ false ].
+	^ [
+		  [ self fillReadBufferNoWait > 0 ]
+			  on: ConnectionClosed
+			  do: [ :error | error return: false ] ]
+		  on: GRPCTLSError
+		  do: [ :error | error return: true ]
+]
+
+{ #category : 'testing' }
+GRPCHTTP2SecureStream >> isOpen [
+	"Whether this side is open. Another process can close it at any time."
+
+	^ socket isNotNil and: [ socket isValid ]
+]
+
+{ #category : 'stream in' }
+GRPCHTTP2SecureStream >> readInto: collection startingAt: offset count: requestedCount [
+	"Also reads what came before the connection ended. Answers less than requestedCount when there is no more."
+
+	| total |
+	total := 0.
+	[ total < requestedCount ] whileTrue: [
+			readBuffer isEmpty ifTrue: [ self fillReadBuffer ].
+			readBuffer isEmpty ifTrue: [ ^ total ].
+			total := total + (readBuffer readInto: collection startingAt: offset + total count: requestedCount - total) ].
+	^ total
+]
+
+{ #category : 'private - in' }
+GRPCHTTP2SecureStream >> receive [
+	"Gives the session what the socket has. Answers whether there was something."
+
+	| count |
+	count := socket receiveNowInto: incoming.
+	count > 0 ifTrue: [ session receive: incoming count: count ].
+	^ count > 0
+]
+
+{ #category : 'private' }
+GRPCHTTP2SecureStream >> runHandshake [
+
+	[ self handshakeStep ] whileFalse: [
+			session hasEnded ifTrue: [ self signalCut ].
+			self receive ifFalse: [ self waitForMore ] ]
+]
+
+{ #category : 'private' }
+GRPCHTTP2SecureStream >> sayEnd [
+	"Tells the server that nothing more comes, if the socket takes it at once. A process that is sending stops in the middle of a record, and nothing can follow that."
+
+	session end.
+	self sendWithoutWaiting
+]
+
+{ #category : 'private - out' }
+GRPCHTTP2SecureStream >> sendAll [
+	"Waits until the socket has taken all that the session has for the server. A process that reads can add something at any time, and leaves it to me while I send. So I look again once I have stopped. When another process has closed me, what was still to be sent is lost."
+
+	[
+		sending critical: [
+				[ self hasOutgoing ] whileTrue: [
+						self sent: (socket
+								 sendSomeData: outgoing
+								 startIndex: outgoingStart
+								 count: outgoingEnd - outgoingStart + 1
+								 for: timeout) ] ].
+		session hasOutput ] whileTrue.
+	session isFree ifTrue: [ ConnectionClosed signal: 'The connection is closed' ]
+]
+
+{ #category : 'private - out' }
+GRPCHTTP2SecureStream >> sendWithoutWaiting [
+	"What the socket does not take stays for the next time."
+
+	(outgoingStart <= outgoingEnd or: [ session hasOutput ]) ifFalse: [ ^ self ].
+	sending
+		critical: [
+				| count |
+				[
+					self hasOutgoing and: [
+							count := socket sendNow: outgoing startIndex: outgoingStart count: outgoingEnd - outgoingStart + 1.
+							count > 0 ] ] whileTrue: [ self sent: count ] ]
+		ifLocked: [ ]
+]
+
+{ #category : 'private - out' }
+GRPCHTTP2SecureStream >> sent: count [
+
+	outgoingStart := outgoingStart + count
+]
+
+{ #category : 'accessing' }
+GRPCHTTP2SecureStream >> session [
+	"The state of OpenSSL for this connection. nil before connect"
+
+	^ session
+]
+
+{ #category : 'initialization' }
+GRPCHTTP2SecureStream >> setContext: aGRPCTLSContext host: aString [
+
+	context := aGRPCTLSContext.
+	host := aString
+]
+
+{ #category : 'private - in' }
+GRPCHTTP2SecureStream >> signalCut [
+
+	GRPCTLSConnectionCut signal: (session isEstablished
+			 ifTrue: [ 'the connection was cut, for the server did not say that it ends' ]
+			 ifFalse: [ 'the server closed the connection during the TLS handshake' ])
+]
+
+{ #category : 'private - socket' }
+GRPCHTTP2SecureStream >> socketClose [
+	"Does not wait for the server to close its side too."
+
+	self closeSocket.
+	socket destroy
+]
+
+{ #category : 'private - in' }
+GRPCHTTP2SecureStream >> waitForMore [
+	"Answers when there may be something new. What came before the end of a connection can still be read after it."
+
+	self isOpen ifFalse: [ ConnectionClosed signal: 'The connection is closed' ].
+	self socketIsConnected ifFalse: [
+			self receive ifFalse: [ self signalCut ].
+			^ self ].
+	[ self socketWaitForData ]
+		on: ConnectionClosed
+		do: [ :error | error return ]
 ]

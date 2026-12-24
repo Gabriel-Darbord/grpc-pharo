@@ -3,8 +3,9 @@
 ## Unreleased
 
 There is now a server, which clients in every language can call. The client now
-streams calls in both directions. Both work with the interoperability programs of
-grpc-go. `interop/REPORT.md` has the cases.
+streams calls in both directions, and checks the certificate of a server. Both work
+with the interoperability programs of grpc-go, the client also over TLS.
+`interop/REPORT.md` has the cases.
 
 ### Added
 
@@ -16,6 +17,12 @@ grpc-go. `interop/REPORT.md` has the cases.
   `docs/server.md`.
 - `GRPCHealthService` and `GRPCReflectionService`, the services that tools such as
   grpcurl ask.
+- `https` works with servers that ask for HTTP/2 in the TLS handshake (ALPN), such as
+  those of grpc-go. The TLS is that of OpenSSL, which the virtual machine brings. See
+  `docs/connections.md`.
+- `GRPCHTTP2Transport>>tlsSettings`, a `GRPCTLSSettings`: a file with certificate
+  authorities, the name to expect in the certificate, and a certificate of the client
+  with its key.
 - Streaming calls. `GRPCChannel>>openStream:during:` gives a `GRPCStreamingCall` to
   a block, and ends the call with the block. The client and the server send their
   messages when they have them, also at the same time. A slow program slows the
@@ -41,6 +48,29 @@ grpc-go. `interop/REPORT.md` has the cases.
 
 These can need a change in a program:
 
+- **`https` checks the certificate of the server**: its authority, its dates and its
+  name. Before, any certificate was accepted. When a server has an authority of its
+  own, or signed its certificate itself, give the file to
+  `transport tlsSettings certificateAuthoritiesFile:`. When the certificate has another
+  name than the endpoint, use `serverName:`. `acceptAnyServerCertificate` brings back
+  what was before, and is not safe.
+- `https` refuses a server that does not choose HTTP/2 in the handshake (ALPN), and one
+  that has only TLS 1.1 or older. Before, it tried to speak HTTP/2 anyway.
+- `https` needs OpenSSL 1.1 or 3. The virtual machines of Pharo 12 to 15 bring it for
+  macOS, for Linux on x86-64 and for Windows.
+- A `streamFactory:` decides about TLS itself, and one that was written for v0.1.0
+  stays as it was. This also means that it gets nothing of the above: one that opens a
+  `ZdcSecureSocketStream` still checks no certificate and still does not ask for
+  HTTP/2, so grpc-go closes the connection. The OTLP exporters of
+  [opentelemetry-pharo](https://github.com/Gabriel-Darbord/opentelemetry-pharo) have
+  such a factory. See
+  [A stream of your own](docs/connections.md#a-stream-of-your-own).
+- `GRPCHTTP2SecureStream` is in no release yet, but a `streamFactory:` that took it from
+  `main` needs a change. `GRPCHTTP2SecureStream on: socket` now signals an error: use
+  `on:settings:host:`, which says which server to accept. `sslSession` is gone, for the
+  stream no longer uses the TLS of Zodiac.
+- On Linux, `https` no longer waits 40 ms or more in each connection for the server to
+  confirm a small write.
 - A deadline covers the whole call, from the search of the address on. Before, it
   limited each wait of the socket, so a call could take much longer.
 - Errors of the network are signalled as `GRPCTransportError`. Before, the errors

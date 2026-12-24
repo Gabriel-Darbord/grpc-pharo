@@ -80,10 +80,10 @@ GRPCInteropServerTest >> testReportNamesWhatFailedAgainstThePharoServer [
 	pharoRunner health: (GRPCInteropHealth endpoint: self endpoint driverUrl: server urlOfDriver).
 	pharoRunner downloadCases first runAgainst: self endpoint times: 1 within: 5 seconds.
 	report := String streamContents: [ :stream |
-			          (GRPCInteropReport on: pharoRunner)
+			          GRPCInteropReport new
 				          pharoRunner: pharoRunner;
 				          variables: self variables;
-				          writeServerPartOn: stream ].
+				          writePharoServerOn: stream ].
 	self assert: (report includesSubstring: '| Download size | 1 of 8 | **FAIL** |').
 	self assert: (report includesSubstring: '| empty_unary | pass | hangs |').
 	self assert: (report includesSubstring: '| hpack | 8 of 8 |')

@@ -119,10 +119,10 @@ GRPCHTTP2FrameStream >> nextFrame [
 
 { #category : 'reading' }
 GRPCHTTP2FrameStream >> nextFrameAlreadyHere [
-	"Answers nil when nothing is here to read, or when the connection has failed."
+	"Answers nil when nothing is here to read, or when the connection has failed. An error of TLS passes, for it is the last word of the server: it can say why it refuses the client."
 
 	^ [ stream isDataAvailable ifTrue: [ self nextFrame ] ]
-		  on: Error
+		  on: Error - GRPCTLSError
 		  do: [ nil ]
 ]
 
