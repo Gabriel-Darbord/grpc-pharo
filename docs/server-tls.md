@@ -192,7 +192,41 @@ server onHandshakeError: [ :error :connection |
 There is one certificate for each server. It cannot choose another one by the name that
 the client asks for (SNI). A certificate can hold several names.
 
+## Speed
+
+Once a connection is open, TLS costs little. Opening one takes about four times as long
+as without TLS, or more, so keep connections open.
+
+This is an Apple laptop with Pharo 14 in December 2026. The client was grpc-go, on the
+same computer, which was also doing other work. The times are those that half of the
+calls or connections stayed within:
+
+| What | Per second, without TLS | with TLS | Time, without TLS | with TLS |
+|---|---:|---:|---:|---:|
+| calls with 100 bytes, one at a time | 8,500 | 7,800 | 0.11 ms | 0.12 ms |
+| calls with 100 bytes, 100 at once on 1 connection | 25,100 | 26,000 | 4.0 ms | 3.9 ms |
+| calls with 100 bytes, 100 at once on 20 connections | 20,300 | 18,800 | 4.9 ms | 5.2 ms |
+| calls with 1 MB, one at a time | 58 | 55 | 8.3 ms | 9.0 ms |
+| calls with 1 MB, 20 at once on 5 connections | 46 to 57 | 38 to 46 | 0.35 s | 0.47 s |
+| new connections, one at a time | 6,200 | 1,560 | 0.15 ms | 0.58 ms |
+| new connections, 20 at once | 17,900 | 2,950 | 1.1 ms | 5.9 ms |
+
+The kind of key in the certificate of the server decides what a new connection costs. A
+client that takes up its session again with a ticket saves the signature of that key:
+
+| Connections, one at a time | New | Taken up again |
+|---|---:|---:|
+| ECDSA with P-256, as in the table above | 0.58 ms | 0.53 ms |
+| RSA with 2048 bits | 1.3 ms | 0.77 ms |
+
+Now and then the image collects all its garbage, and everything waits for about 45 ms.
+That is so with and without TLS.
+
+To measure on your computer, see [Interoperability](interoperability.md#load).
+
 ## Platforms
 
-The [interoperability cases](interoperability.md) run over TLS on Linux and macOS. On
-Windows only the tests of the library run, and only those of TLS.
+The [interoperability cases](interoperability.md) run over TLS on Linux and macOS, and
+the tests of the library in Pharo 12 to 15. On Windows, only the tests about TLS run,
+in CI with Pharo 14, those of the server too. There the server was not called by a client
+of somebody else.

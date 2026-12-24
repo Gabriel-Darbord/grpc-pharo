@@ -286,6 +286,16 @@ other connections.
 
 A handler has no limit of its own when the caller gave no deadline.
 
+The system has limits of its own:
+
+- A process may open only so many files, and each connection is one. When there are too
+  many, the system refuses new connections. The server then gives an error to the block
+  of `onError:`, and listens again on the same port as soon as it can. Let the process
+  have more files than `maximumConnections` (`ulimit -n`).
+- Connections wait in a queue of the system until the server takes them. On macOS it has
+  128 places, unless `kern.ipc.somaxconn` says more. When very many clients connect in the
+  same moment, some can be refused there, and have to try again.
+
 ## Processes
 
 Each call runs in a process of its own, with the priority `handlerPriority`. It is
@@ -312,9 +322,11 @@ bytes:
 
 | Calls | Per second | Half of the calls within | 99% within |
 |---|---:|---:|---:|
-| one at a time | 6,989 | 0.13 ms | 0.31 ms |
-| 100 at once, on 1 connection, for one minute | 22,894 | 4.3 ms | 5.3 ms |
-| 100 at once, on 20 connections | 16,334 | 6.1 ms | 7.6 ms |
+| one at a time | 8,500 | 0.11 ms | 0.2 ms |
+| 100 at once, on 1 connection | 25,100 | 4.0 ms | 4.6 ms |
+| 100 at once, on 20 connections | 20,300 | 4.9 ms | 6.7 ms |
+
+[TLS in the server](server-tls.md#speed) has the same with TLS, and with large messages.
 
 It then opened 10,000 connections and cut each at a random moment, 100 at once.
 This took 25 seconds. In all of this, no answer was wrong and no call failed that

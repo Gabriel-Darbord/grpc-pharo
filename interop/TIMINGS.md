@@ -35,7 +35,18 @@ The system can hold a small write back until the other side has confirmed the on
 before, and Linux can take 40 ms to confirm. `GRPCHTTP2SecureStream` turns this off
 (`TCP_NODELAY`). In a Linux container, 500 connections one after the other, half of them refused,
 took 10.4 seconds before that and 1.1 seconds after.
-Plain connections turn it off too.
+Connections without TLS turn it off too, on both sides. That was measured in a Linux
+container, against a server in another image, with the option on and off. An x86-64
+machine was emulated, so only the comparison counts. Each number is the median of 5:
+
+| Without TLS | On, both sides | Off in the server | Off in the client |
+|---|---:|---:|---:|
+| a call with 100 kB | 2.2 ms | 131 ms | 127 ms |
+| a call with 1 MB | 63 ms | 1,185 ms | 978 ms |
+| the first call of a connection | 0.95 ms | | 44 ms |
+| a stream that sends 3 messages, then receives 3 | 0.16 ms | 43 ms | |
+
+So the option stays.
 
 ## Measure again
 
