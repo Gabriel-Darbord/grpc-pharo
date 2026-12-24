@@ -25,10 +25,11 @@ GRPCServerAllowance class >> size: anInteger perSecond: aNumber [
 
 { #category : 'private' }
 GRPCServerAllowance >> fillUp [
+	"The clock of the computer can be set back. That takes nothing away."
 
 	| elapsed now |
-	now := Time millisecondClockValue.
-	elapsed := now - countedAt.
+	now := GRPCServerTimer now.
+	elapsed := now - countedAt max: 0.
 	available := size min: elapsed * perSecond / 1000.0 + available.
 	countedAt := now
 ]
@@ -39,7 +40,7 @@ GRPCServerAllowance >> setSize: anInteger perSecond: aNumber [
 	size := anInteger.
 	perSecond := aNumber.
 	available := anInteger.
-	countedAt := Time millisecondClockValue
+	countedAt := GRPCServerTimer now
 ]
 
 { #category : 'accessing' }

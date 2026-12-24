@@ -38,7 +38,7 @@ GRPCInteropRunner class >> runFromEnvironment [
 	"The interface with run.sh. The report is written before a failure is signalled."
 
 	| goRunner pharoRunner variables |
-	variables := OSPlatform current environment.
+	variables := OSEnvironment current.
 	goRunner := self runnerFor: 'INTEROP_GO' in: variables.
 	goRunner
 		headerCases: (GRPCInteropHeaderCases on: (variables at: 'INTEROP_HPACK_CASES') asFileReference);

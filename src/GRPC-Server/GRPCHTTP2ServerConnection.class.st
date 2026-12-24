@@ -216,7 +216,7 @@ GRPCHTTP2ServerConnection >> initialize [
 	room := Semaphore new.
 	writerDone := Semaphore new.
 	isWriterIdle := isReaderWaiting := isStarted := isDraining := isClosing := isBroken := false.
-	openedAt := lastReadAt := lastCallAt := Time millisecondClockValue
+	openedAt := lastReadAt := lastCallAt := GRPCServerTimer now
 ]
 
 { #category : 'testing' }
@@ -287,7 +287,7 @@ GRPCHTTP2ServerConnection >> noteHandlerDone: aGRPCHTTP2ServerStream [
 GRPCHTTP2ServerConnection >> noteProgress [
 	"A call has ended, or is answered. When no other is left, the process that reads may have to close me."
 
-	lastCallAt := Time millisecondClockValue.
+	lastCallAt := GRPCServerTimer now.
 	self isOver ifTrue: [ frames stopWaiting ]
 ]
 
@@ -302,7 +302,7 @@ GRPCHTTP2ServerConnection >> open [
 	(frame isServerPreface and: [ frame isGoAway not ]) ifFalse: [
 		self signalProtocolError: 'The client did not start with SETTINGS' ].
 	self critical: [ frame receivedBy: self ].
-	lastReadAt := lastCallAt := Time millisecondClockValue.
+	lastReadAt := lastCallAt := GRPCServerTimer now.
 	isStarted := true
 ]
 
@@ -359,14 +359,14 @@ GRPCHTTP2ServerConnection >> readNextFrame [
 		waitForRoom;
 		waitForFrame.
 	self isOver ifTrue: [ ^ self ].
-	frameStartedAt := Time millisecondClockValue.
+	frameStartedAt := GRPCServerTimer now.
 	[
 		frame := frames nextFrame ifNil: [ ^ self noteBroken ].
 		self critical: [ frame receivedBy: self ] ]
 		on: GRPCHTTP2StreamError
 		do: [ :error | self critical: [ self rejectStream: error ] ].
 	frameStartedAt := pingedAt := nil.
-	lastReadAt := Time millisecondClockValue
+	lastReadAt := GRPCServerTimer now
 ]
 
 { #category : 'receiving' }
@@ -683,7 +683,7 @@ GRPCHTTP2ServerConnection >> startDraining [
 
 	isDraining ifTrue: [ ^ self ].
 	isDraining := true.
-	pingedAt := Time millisecondClockValue.
+	pingedAt := GRPCServerTimer now.
 	self
 		writeFrame:
 			(GRPCHTTP2GoAwayFrame lastStreamId: GRPCHTTP2FlowWindow maximumSize errorCode: GRPCHTTP2ErrorCode noError debugData: #[  ]);

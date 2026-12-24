@@ -244,7 +244,7 @@ GRPCServerCall >> receiveOnly [
 GRPCServerCall >> remainingMilliseconds [
 	"How long the caller still waits, or nil when it gave no deadline"
 
-	^ deadline ifNotNil: [ deadline - Time millisecondClockValue max: 0 ]
+	^ deadline ifNotNil: [ deadline - GRPCServerTimer now max: 0 ]
 ]
 
 { #category : 'private' }
@@ -327,7 +327,7 @@ GRPCServerCall >> startDeadline: aString [
 	digits := aString allButLast.
 	(digits allSatisfy: [ :each | each between: $0 and: $9 ]) ifFalse: [ self signalMalformedTimeout ].
 	milliseconds := digits asInteger * (self class timeoutUnits at: aString last ifAbsent: [ self signalMalformedTimeout ]).
-	deadline := Time millisecondClockValue + milliseconds ceiling.
+	deadline := GRPCServerTimer now + milliseconds ceiling.
 	stream deadlineEntry: (timer after: milliseconds ceiling do: [ self expire ])
 ]
 

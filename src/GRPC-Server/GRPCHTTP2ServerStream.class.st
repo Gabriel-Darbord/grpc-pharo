@@ -217,7 +217,7 @@ GRPCHTTP2ServerStream >> isUnreadFor: milliseconds at: now [
 GRPCHTTP2ServerStream >> noteEnded [
 
 	isEnded := true.
-	finishedAt := Time millisecondClockValue.
+	finishedAt := GRPCServerTimer now.
 	incoming removeAll.
 	deadlineEntry ifNotNil: [ deadlineEntry cancel ].
 	self

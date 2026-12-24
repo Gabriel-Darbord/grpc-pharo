@@ -27,7 +27,7 @@ GRPCInteropServer class >> runFromEnvironment [
 	"Runs until the process of the image is killed."
 
 	self new
-		port: (OSPlatform current environment at: 'INTEROP_PORT' ifAbsent: [ '0' ]) asInteger;
+		port: (OSEnvironment current at: 'INTEROP_PORT' ifAbsent: [ '0' ]) asInteger;
 		start;
 		showPorts.
 	Semaphore new wait

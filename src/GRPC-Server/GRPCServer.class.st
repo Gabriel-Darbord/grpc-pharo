@@ -93,10 +93,10 @@ GRPCServer >> addService: aGRPCServerService [
 
 { #category : 'private' }
 GRPCServer >> checkConnections [
-	"Looks for clients that take too long. After the image was saved and started again, ends what is left of the calls."
+	"Looks for clients that take too long. After the image was saved and started again, ends what is left of the calls, unless I was started meanwhile."
 
-	self isRunning ifFalse: [ ^ [ self stop ] forkAt: handlerPriority named: 'gRPC server end' ].
-	self currentConnections do: [ :each | each checkTimeAt: Time millisecondClockValue ].
+	self isRunning ifFalse: [ ^ [ self isRunning ifFalse: [ self stop ] ] forkAt: handlerPriority named: 'gRPC server end' ].
+	self currentConnections do: [ :each | each checkTimeAt: GRPCServerTimer now ].
 	timer after: 1000 do: [ self checkConnections ]
 ]
 
@@ -506,7 +506,7 @@ GRPCServer >> turnAway: aGRPCHTTP2ServerStream [
 GRPCServer >> waitUntil: aBlock within: aDuration [
 
 	| start |
-	start := Time millisecondClockValue.
-	[ aBlock value or: [ (Time millisecondsSince: start) >= aDuration asMilliSeconds ] ] whileFalse: [
+	start := GRPCServerTimer now.
+	[ aBlock value or: [ GRPCServerTimer now - start >= aDuration asMilliSeconds ] ] whileFalse: [
 		allDone waitTimeoutMilliseconds: 50 ]
 ]

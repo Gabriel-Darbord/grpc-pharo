@@ -3,7 +3,7 @@ I write what the cases of two runners gave, as Markdown, and what run.sh found o
 
 	(GRPCInteropReport on: goRunner)
 		pharoRunner: pharoRunner;
-		variables: OSPlatform current environment;
+		variables: OSEnvironment current;
 		writeTo: 'REPORT.md' asFileReference
 
 Two runs of the same code against the same servers give the same file, because I leave out times and ports.

@@ -60,6 +60,14 @@ GRPCServerTimerTest >> testErrorInOneBlock [
 ]
 
 { #category : 'tests' }
+GRPCServerTimerTest >> testNowCountsFromAnEpoch [
+	"And not from the start of the virtual machine, whose clock also starts again after some six days"
+
+	self assert: (GRPCServerTimer now - (Time microsecondClockValue // 1000)) abs < 1000.
+	self assert: GRPCServerTimer now > (2 raisedTo: 40)
+]
+
+{ #category : 'tests' }
 GRPCServerTimerTest >> testOrder [
 
 	| done order |

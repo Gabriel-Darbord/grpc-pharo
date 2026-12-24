@@ -53,15 +53,6 @@ GRPCHTTP2RawClient >> close [
 ]
 
 { #category : 'connecting' }
-GRPCHTTP2RawClient >> closeWithReset [
-	"As a program that crashes. The system then forgets what is still on its way."
-
-	stream socket
-		setOption: 'SO_LINGER' value: #[ 1 0 0 0 0 0 0 0 ];
-		destroy
-]
-
-{ #category : 'connecting' }
 GRPCHTTP2RawClient >> connectTo: portInteger [
 
 	| socket |
