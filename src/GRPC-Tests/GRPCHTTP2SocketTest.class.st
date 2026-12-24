@@ -113,6 +113,18 @@ GRPCHTTP2SocketTest >> testClosesTheSocketOfTheCallItStops [
 ]
 
 { #category : 'tests' }
+GRPCHTTP2SocketTest >> testDoesNotHoldSmallWritesBack [
+	"On Windows the virtual machine sets this option, but signals an error when it is asked for it."
+
+	| stream |
+	OSPlatform current isWindows ifTrue: [ ^ self skip ].
+	stream := transport
+		          openDefaultStreamTo: (GRPCEndpoint scheme: 'http' host: '127.0.0.1' port: listener localPort)
+		          timeoutSeconds: 5.
+	[ self deny: (stream socket getOption: 'TCP_NODELAY') second equals: 0 ] ensure: [ stream close ]
+]
+
+{ #category : 'tests' }
 GRPCHTTP2SocketTest >> testReadsAnEmptyFrameThatComesAlone [
 	"The acknowledgment of SETTINGS has no payload, and nothing follows it for a while."
 

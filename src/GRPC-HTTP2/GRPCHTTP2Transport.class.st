@@ -112,7 +112,9 @@ GRPCHTTP2Transport >> openDefaultStreamTo: aGRPCEndpoint timeoutSeconds: timeout
 	^ [
 		  socketStream := aGRPCEndpoint isSecure
 			                  ifTrue: [ GRPCHTTP2SecureStream on: socket settings: tlsSettings host: aGRPCEndpoint host ]
-			                  ifFalse: [ ZdcSocketStream on: socket ].
+			                  ifFalse: [
+					                  socket sendWithoutDelay.
+					                  ZdcSocketStream on: socket ].
 		  socketStream
 			  timeout: timeoutSeconds;
 			  connectTo: address port: (self effectivePortFor: aGRPCEndpoint).

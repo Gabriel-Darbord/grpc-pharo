@@ -69,7 +69,7 @@ These can need a change in a program:
   `main` needs a change. `GRPCHTTP2SecureStream on: socket` now signals an error: use
   `on:settings:host:`, which says which server to accept. `sslSession` is gone, for the
   stream no longer uses the TLS of Zodiac.
-- On Linux, `https` no longer waits 40 ms or more in each connection for the server to
+- On Linux, a call no longer waits 40 ms or more, often several times, for the server to
   confirm a small write.
 - A deadline covers the whole call, from the search of the address on. Before, it
   limited each wait of the socket, so a call could take much longer.
