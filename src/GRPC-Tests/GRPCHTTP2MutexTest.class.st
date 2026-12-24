@@ -43,10 +43,39 @@ GRPCHTTP2MutexTest >> testAnswersTheValueOfItsBlock [
 ]
 
 { #category : 'tests' }
+GRPCHTTP2MutexTest >> testIsFreeWhenTheOnlyOneItWokeIsStopped [
+	"The first one is awake, but has not run yet, and nobody waits behind it."
+
+	| leave first |
+	leave := Semaphore new.
+	[ mutex critical: [ leave wait ] ] forkAt: Processor activePriority + 1.
+	first := [ mutex critical: [ ] ] forkAt: Processor activePriority - 1.
+	5 milliSeconds wait.
+	leave signal.
+	first terminate.
+	self assertIsInOrder
+]
+
+{ #category : 'tests' }
 GRPCHTTP2MutexTest >> testLetsItsOwnerInAgain [
 
 	self assert: (mutex critical: [ mutex critical: [ 3 ] ]) equals: 3.
 	self assertIsInOrder
+]
+
+{ #category : 'tests' }
+GRPCHTTP2MutexTest >> testLetsNobodyInBeforeTheOneItWoke [
+	"The first one is awake, but has not run yet when this process asks too."
+
+	| leave order |
+	leave := Semaphore new.
+	order := OrderedCollection new.
+	[ mutex critical: [ leave wait ] ] forkAt: Processor activePriority + 1.
+	[ mutex critical: [ order add: #first ] ] forkAt: Processor activePriority - 1.
+	5 milliSeconds wait.
+	leave signal.
+	mutex critical: [ order add: #second ].
+	self assert: order asArray equals: #( first second )
 ]
 
 { #category : 'tests' }
