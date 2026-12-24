@@ -70,5 +70,5 @@ jobs:
         shell: pwsh
         working-directory: ${{ runner.temp }}/pharo
         run: |
-          & "$env:RUNNER_TEMP/vm/PharoConsole.exe" --headless ci.image eval "| suite result | suite := TestSuite named: 'TLS'. { GRPCOpenSSLLibraryTest. GRPCTLSSettingsTest. GRPCTLSSessionTest. GRPCHTTP2SecureStreamTest } do: [ :each | suite addTests: each suite tests ]. result := suite run. result hasPassed ifFalse: [ self error: result printString , (result failures asArray , result errors asArray) printString ]. result" | Out-Host
+          & "$env:RUNNER_TEMP/vm/PharoConsole.exe" --headless ci.image eval "| suite result | suite := TestSuite named: 'TLS'. { GRPCOpenSSLLibraryTest. GRPCTLSSettingsTest. GRPCTLSSessionTest. GRPCHTTP2SecureStreamTest. GRPCSecureServerTest. GRPCServerCertificatesTest. GRPCServerClientCertificateTest } do: [ :each | suite addTests: each suite tests ]. result := suite run. result hasPassed ifFalse: [ self error: result printString , (result failures asArray , result errors asArray) printString ]. result" | Out-Host
           exit $LASTEXITCODE
