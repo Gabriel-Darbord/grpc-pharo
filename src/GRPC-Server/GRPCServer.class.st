@@ -429,7 +429,7 @@ GRPCServer >> stop [
 
 { #category : 'stopping' }
 GRPCServer >> stopAfter: aBlock [
-	"The block waits for the calls, as long as it wants. A process of its own does the work, because the one that asks may belong to a call that ends."
+	"The block waits for the calls, as long as it wants. A process of its own does the work, because the one that asks may belong to a call that ends. Its priority is not under the one that asks, so that it is gone when I return."
 
 	| done |
 	done := Semaphore new.
@@ -437,7 +437,9 @@ GRPCServer >> stopAfter: aBlock [
 		[
 			self stopListening.
 			aBlock value.
-			self stopConnections ] ensure: [ done signal ] ] forkAt: handlerPriority + 1 named: 'gRPC server stopping'.
+			self stopConnections ] ensure: [ done signal ] ]
+		forkAt: (handlerPriority + 1 max: Processor activePriority)
+		named: 'gRPC server stopping'.
 	done wait
 ]
 

@@ -1,5 +1,5 @@
 "
-I hold the cases, run them against a server, and write the report. interop/run.sh starts the server and calls me from a fresh image:
+I hold the cases and run them against a server. interop/run.sh starts the servers and calls me from a fresh image. There I run once against the Go server and once against the Pharo server, and the report is written:
 
 	GRPCInteropRunner runFromEnvironment
 
@@ -37,19 +37,34 @@ GRPCInteropRunner class >> endpoint: aGRPCEndpoint [
 GRPCInteropRunner class >> runFromEnvironment [
 	"The interface with run.sh. The report is written before a failure is signalled."
 
-	| variables runner |
+	| goRunner pharoRunner variables |
 	variables := OSPlatform current environment.
-	runner := self endpoint: (GRPCEndpoint fromString: (variables at: 'INTEROP_SERVER')).
-	runner
+	goRunner := self runnerFor: 'INTEROP_GO' in: variables.
+	goRunner
 		headerCases: (GRPCInteropHeaderCases on: (variables at: 'INTEROP_HPACK_CASES') asFileReference);
-		health: (GRPCInteropHealth
-				 endpoint: (GRPCEndpoint fromString: (variables at: 'INTEROP_HEALTH'))
-				 driverUrl: (variables at: 'INTEROP_HEALTH_DRIVER'));
-		run.
-	(GRPCInteropReport on: runner)
+		run;
+		runHeaderCases.
+	pharoRunner := self runnerFor: 'INTEROP_PHARO' in: variables.
+	pharoRunner run.
+	(GRPCInteropReport on: goRunner)
+		pharoRunner: pharoRunner;
 		variables: variables;
 		writeTo: (variables at: 'INTEROP_REPORT') asFileReference.
-	runner hasPassed ifFalse: [ self error: 'Some cases fail, see the report' ]
+	(goRunner hasPassed and: [ pharoRunner hasPassed ]) ifFalse: [ self error: 'Some cases fail, see the report' ]
+]
+
+{ #category : 'private' }
+GRPCInteropRunner class >> runnerFor: aString in: aDictionary [
+	"The string starts the names of the variables that say where a server is."
+
+	| address |
+	address := [ :suffix | aDictionary at: aString , suffix ].
+	^ (self endpoint: (GRPCEndpoint fromString: (address value: '_SERVER')))
+		  health:
+			  (GRPCInteropHealth
+				   endpoint: (GRPCEndpoint fromString: (address value: '_HEALTH'))
+				   driverUrl: (address value: '_HEALTH_DRIVER'));
+		  yourself
 ]
 
 { #category : 'accessing' }
@@ -146,8 +161,10 @@ GRPCInteropRunner >> emptyUnary [
 
 { #category : 'testing' }
 GRPCInteropRunner >> hasPassed [
+	"The cases of header blocks count when there are any."
 
-	^ self missingCaseNames isEmpty and: [ headerCases hasPassed and: [ self allCases allSatisfy: [ :each | each isPassed ] ] ]
+	^ self missingCaseNames isEmpty and: [
+		  (headerCases isNil or: [ headerCases hasPassed ]) and: [ self allCases allSatisfy: [ :each | each isPassed ] ] ]
 ]
 
 { #category : 'accessing' }
@@ -272,15 +289,24 @@ GRPCInteropRunner >> requiredCaseNames [
 
 { #category : 'running' }
 GRPCInteropRunner >> run [
+	"The cases that need a server"
 
+	self showLine: ('Against {1}:{2}' format: {
+				 endpoint host.
+				 endpoint port }).
 	self serverCases do: [ :each |
 			each runAgainst: endpoint times: self callsPerCase within: self timeLimit.
 			self showCase: each ].
 	health runTimes: self callsPerCase within: self timeLimit.
 	self showCase: health watchCase.
-	headerCases run.
-	self show: 'header blocks' passed: headerCases hasPassed details: headerCases failures.
 	self missingCaseNames ifNotEmpty: [ :names | self show: 'standard cases that did not run' passed: false details: names ]
+]
+
+{ #category : 'running' }
+GRPCInteropRunner >> runHeaderCases [
+
+	headerCases run.
+	self show: 'header blocks' passed: headerCases hasPassed details: headerCases failures
 ]
 
 { #category : 'accessing' }
