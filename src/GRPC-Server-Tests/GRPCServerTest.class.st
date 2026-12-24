@@ -58,6 +58,25 @@ GRPCServerTest >> setUp [
 	cleaned := false
 ]
 
+{ #category : 'tests' }
+GRPCServerTest >> testDoesNotHoldSmallWritesBack [
+	"The server gets a connection from here, for it does not show the sockets that it accepts. On Windows the virtual machine sets this option, but signals an error when it is asked for it."
+
+	| client listener socket |
+	OSPlatform current isWindows ifTrue: [ ^ self skip ].
+	self ensureStarted.
+	listener := GRPCServerSocket newTCP.
+	client := Socket newTCP.
+	[
+		listener listenOn: 0 backlogSize: 8 interface: NetNameResolver loopBackAddress.
+		client connectTo: NetNameResolver loopBackAddress port: listener localPort.
+		socket := listener waitForAcceptFor: 5.
+		server openConnectionOn: socket.
+		self deny: (socket getOption: 'TCP_NODELAY') second equals: 0 ] ensure: [
+			client destroy.
+			listener destroy ]
+]
+
 { #category : 'tests - start' }
 GRPCServerTest >> testFreePort [
 

@@ -275,9 +275,11 @@ GRPCServer >> lookAtCertificatesSoon [
 
 { #category : 'private' }
 GRPCServer >> lookForConnections [
-	"The virtual machine hands over one connection each time it looks at its sockets, and while the image has work it looks only some fifty times a second. The next ones wait in a short queue of the system, which turns away what comes when it is full. To give up the processor for no time makes the virtual machine look now."
+	"The virtual machine hands over one connection each time it looks at its sockets, and while the image has work it looks only some fifty times a second. The next ones wait in a short queue of the system, which turns away what comes when it is full. To give up the processor for no time makes the virtual machine look now. One look can miss a connection when many other sockets have something new, so I ask a few times. The load of interop/load, with many connections cut at once, shows whether that is enough."
 
-	ProcessorScheduler relinquishProcessorForMicroseconds: 0
+	5 timesRepeat: [
+			ProcessorScheduler relinquishProcessorForMicroseconds: 0.
+			listener isConnected ifTrue: [ ^ self ] ]
 ]
 
 { #category : 'calls' }
