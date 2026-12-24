@@ -9,8 +9,8 @@ MAJOR grows for a change that can break a program. The
 
 The public messages are those that the pages of this documentation show: channels,
 endpoints, requests, responses, metadata, status, errors, the settings of the
-transport, and the server with its calls, services and limits. The classes for frames, HPACK and flow control can change in any
-release.
+transport, and the server with its calls, services and limits. The classes for frames,
+HPACK and flow control can change in any release.
 
 The badge of the README names the supported versions of Pharo.
 
