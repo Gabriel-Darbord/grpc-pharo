@@ -1,5 +1,5 @@
 "
-I am the client side of TLS on one connection. I only compute: I never touch the network. What comes from the server is given to me, and what goes to the server is taken from me.
+I am the client side of TLS on one connection, and GRPCTLSServerSession is the other side. I only compute: I never touch the network. What comes from the peer is given to me, and what goes to it is taken from me.
 
 	session := GRPCTLSSettings new context newSessionFor: 'example.com'.
 	session handshake. ""false: I need an answer of the server first""
@@ -71,6 +71,13 @@ GRPCTLSSession >> attempt: aBlock [
 			          self countOf: (aBlock value: address) ].
 	failure ifNotNil: [ self signalFailure ].
 	^ result
+]
+
+{ #category : 'private - opening' }
+GRPCTLSSession >> checkServerName [
+
+	(isVerifying and: [ serverName isEmpty ]) ifTrue: [
+		GRPCTLSError signal: 'The server has no name that its certificate could have' ]
 ]
 
 { #category : 'private' }
@@ -153,9 +160,9 @@ GRPCTLSSession >> free [
 
 { #category : 'handshake' }
 GRPCTLSSession >> handshake [
-	"Answers whether it is finished. If not, the server has to answer first."
+	"Answers whether it is finished. If not, the other side has to answer first."
 
-	isEstablished ifFalse: [ isEstablished := (self attempt: [ :address | self ssl connect: address ]) > 0 ].
+	isEstablished ifFalse: [ isEstablished := (self attempt: [ :address | self stepHandshakeOf: address ]) > 0 ].
 	^ isEstablished
 ]
 
@@ -176,7 +183,7 @@ GRPCTLSSession >> hasNoMore [
 { #category : 'network' }
 GRPCTLSSession >> hasOutput [
 
-	^ GRPCOpenSSLLibrary critical: [ handle isFree not and: [ (self crypto pendingCountOf: output) > 0 ] ]
+	^ self outputCount > 0
 ]
 
 { #category : 'initialization' }
@@ -247,16 +254,39 @@ GRPCTLSSession >> open: aGRPCTLSContext [
 	output := self crypto newMemory.
 	self ssl setInput: input output: output connection: handle address.
 	(input isNull or: [ output isNull ]) ifTrue: [ ^ 'OpenSSL has no memory left' ].
+	^ self prepare
+]
+
+{ #category : 'network' }
+GRPCTLSSession >> outputCount [
+	"How many bytes wait to be taken with takeOutputInto:"
+
+	^ GRPCOpenSSLLibrary critical: [
+			  handle isFree
+				  ifTrue: [ 0 ]
+				  ifFalse: [ self crypto pendingCountOf: output ] ]
+]
+
+{ #category : 'accessing' }
+GRPCTLSSession >> peerName [
+	"What to call the other side in the text of an error"
+
+	^ 'server'
+]
+
+{ #category : 'private - opening' }
+GRPCTLSSession >> prepare [
+	"What this side does before the handshake. Answers what is wrong, or nil."
+
 	(self ssl setProtocols: self offeredProtocols size: self offeredProtocols size connection: handle address) = 0 ifFalse: [
 		^ 'OpenSSL cannot offer HTTP/2 to the server' ].
 	^ self setServerName
 ]
 
-{ #category : 'constants' }
-GRPCTLSSession >> partialChain [
-	"X509_V_FLAG_PARTIAL_CHAIN. A certificate that the user trusts is trusted, also when it is not an authority. Go does the same."
+{ #category : 'accessing' }
+GRPCTLSSession >> protocolRefusalText [
 
-	^ 16r80000
+	^ 'The server did not choose HTTP/2 (h2) in the TLS handshake (ALPN), so it does not speak gRPC on this port'
 ]
 
 { #category : 'network' }
@@ -266,11 +296,17 @@ GRPCTLSSession >> receive: aByteArray count: count [
 ]
 
 { #category : 'private' }
+GRPCTLSSession >> refusalStart [
+
+	^ 'The certificate of the server is refused for ' , serverName
+]
+
+{ #category : 'private' }
 GRPCTLSSession >> refusalText: verifyResult [
 	"What OpenSSL says of an authority that is not trusted is hard to understand."
 
-	^ 'The certificate of the server is refused for {1}: {2}{3}' format: {
-			  serverName.
+	^ '{1}: {2}{3}' format: {
+			  self refusalStart.
 			  ((self unknownAuthorityResults includes: verifyResult)
 				   ifTrue: [ 'no trusted authority has signed it, ' ]
 				   ifFalse: [ '' ]).
@@ -282,8 +318,7 @@ GRPCTLSSession >> setContext: aGRPCTLSContext serverName: aString [
 
 	serverName := aString.
 	isVerifying := aGRPCTLSContext isVerifying.
-	(isVerifying and: [ serverName isEmpty ]) ifTrue: [
-		GRPCTLSError signal: 'The server has no name that its certificate could have' ].
+	self checkServerName.
 	GRPCOpenSSLLibrary critical: [ failure := self open: aGRPCTLSContext ].
 	failure ifNotNil: [
 			self free.
@@ -305,7 +340,7 @@ GRPCTLSSession >> setServerName [
 	serverName ifEmpty: [ ^ nil ].
 	parameters := self ssl verifyParametersOfConnection: handle address.
 	self crypto
-		setFlags: self partialChain verifyParameters: parameters;
+		trustEachGivenCertificate: parameters;
 		setHostFlags: self neverCheckSubject + self noPartialWildcards verifyParameters: parameters.
 	bytes := serverName utf8Encoded.
 	isSet := self isAddress
@@ -328,6 +363,12 @@ GRPCTLSSession >> signalFailure [
 GRPCTLSSession >> ssl [
 
 	^ GRPCLibSSL uniqueInstance
+]
+
+{ #category : 'private' }
+GRPCTLSSession >> stepHandshakeOf: address [
+
+	^ self ssl connect: address
 ]
 
 { #category : 'network' }

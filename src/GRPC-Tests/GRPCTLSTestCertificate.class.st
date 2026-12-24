@@ -5,7 +5,10 @@ I am a certificate and its key, made for one test in a directory of its own. Not
 	server := authority issueFor: 'DNS:localhost,IP:127.0.0.1'.
 	server file. ""PEM""
 	server keyFile.
-	expired := authority issueFor: 'DNS:localhost' from: -2 days to: -1 day
+	expired := authority issueFor: 'DNS:localhost' from: -2 days to: -1 day.
+	client := authority issueNamed: 'billing' extensions: { GRPCTLSTestCertificate clientOnlyExtension }.
+	intermediate := authority issueAuthority.
+	(intermediate issueFor: 'DNS:localhost') fileWith: { intermediate }
 "
 Class {
 	#name : 'GRPCTLSTestCertificate',
@@ -14,7 +17,8 @@ Class {
 		'certificate',
 		'key',
 		'directory',
-		'name'
+		'name',
+		'commonName'
 	],
 	#category : 'GRPC-Tests-TLS',
 	#package : 'GRPC-Tests',
@@ -34,10 +38,16 @@ GRPCTLSTestCertificate class >> authorityIn: aFileReference [
 	^ self new
 		  makeIn: aFileReference
 		  issuer: nil
-		  extension: self authorityExtension
+		  extensions: { self authorityExtension }
 		  from: -1 day
 		  to: 1 day;
 		  yourself
+]
+
+{ #category : 'instance creation' }
+GRPCTLSTestCertificate class >> clientOnlyExtension [
+
+	^ 126 -> 'clientAuth'
 ]
 
 { #category : 'instance creation' }
@@ -45,6 +55,13 @@ GRPCTLSTestCertificate class >> namesExtension: aString [
 	"The number of subjectAltName, and its value"
 
 	^ 85 -> aString
+]
+
+{ #category : 'instance creation' }
+GRPCTLSTestCertificate class >> serverOnlyExtension [
+	"The number of extendedKeyUsage, and its value"
+
+	^ 126 -> 'serverAuth'
 ]
 
 { #category : 'private' }
@@ -63,6 +80,12 @@ GRPCTLSTestCertificate >> certificateAddress [
 	^ certificate address
 ]
 
+{ #category : 'initialization' }
+GRPCTLSTestCertificate >> commonName: aString [
+
+	commonName := aString
+]
+
 { #category : 'private' }
 GRPCTLSTestCertificate >> crypto [
 
@@ -74,6 +97,25 @@ GRPCTLSTestCertificate >> file [
 	"The certificate"
 
 	^ directory / (name , '.pem')
+]
+
+{ #category : 'accessing' }
+GRPCTLSTestCertificate >> fileWith: aCollection [
+	"My certificate, then those of the collection, as a server shows them"
+
+	| chain |
+	chain := directory / (name , '-chain.pem').
+	chain writeStreamDo: [ :out |
+			out nextPutAll: self file contents.
+			aCollection do: [ :each | out nextPutAll: each file contents ] ].
+	^ chain
+]
+
+{ #category : 'issuing' }
+GRPCTLSTestCertificate >> issueAuthority [
+	"One between me and others"
+
+	^ self issueNamed: 'intermediate' extensions: { self class authorityExtension }
 ]
 
 { #category : 'issuing' }
@@ -90,9 +132,23 @@ GRPCTLSTestCertificate >> issueFor: aString from: aDuration to: anotherDuration 
 	^ self class new
 		  makeIn: directory
 		  issuer: self
-		  extension: (self class namesExtension: aString)
+		  extensions: { (self class namesExtension: aString) }
 		  from: aDuration
 		  to: anotherDuration;
+		  yourself
+]
+
+{ #category : 'issuing' }
+GRPCTLSTestCertificate >> issueNamed: aString extensions: associations [
+	"The name is the CN of the subject."
+
+	^ self class new
+		  commonName: aString;
+		  makeIn: directory
+		  issuer: self
+		  extensions: associations
+		  from: -1 day
+		  to: 1 day;
 		  yourself
 ]
 
@@ -125,12 +181,13 @@ GRPCTLSTestCertificate >> keyFileWithPassword: aString [
 ]
 
 { #category : 'private' }
-GRPCTLSTestCertificate >> makeIn: aFileReference issuer: aCertificateOrNil extension: anAssociation from: aDuration to: anotherDuration [
+GRPCTLSTestCertificate >> makeIn: aFileReference issuer: aCertificateOrNil extensions: associations from: aDuration to: anotherDuration [
 	"Without an issuer, I sign myself."
 
-	| address signer |
+	| address signer subject |
 	directory := aFileReference.
 	name := UUID new asString.
+	subject := (commonName ifNil: [ name ]) utf8Encoded.
 	key := self own: self crypto newKey freeSelector: #freeKey:.
 	address := self crypto newCertificate.
 	certificate := self own: address freeSelector: #freeCertificate:.
@@ -141,9 +198,9 @@ GRPCTLSTestCertificate >> makeIn: aFileReference issuer: aCertificateOrNil exten
 		setTime: (self crypto startOf: address) secondsFromNow: aDuration asSeconds;
 		setTime: (self crypto endOf: address) secondsFromNow: anotherDuration asSeconds;
 		setKey: key address certificate: address;
-		addCommonName: name utf8Encoded size: name size to: (self crypto subjectOf: address);
+		addCommonName: subject size: subject size to: (self crypto subjectOf: address);
 		setIssuer: (self crypto subjectOf: signer certificateAddress) certificate: address.
-	self addExtension: anAssociation.
+	associations do: [ :each | self addExtension: each ].
 	self crypto sign: address with: signer keyAddress.
 	self
 		writeOn: self file by: [ :bio | self crypto writeCertificate: address to: bio ];

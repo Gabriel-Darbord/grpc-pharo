@@ -9,7 +9,8 @@ I offer services that clients in any language can call with gRPC. A message is b
 	server stop
 
 - Without port:, or with port 0, I take a free port, and port tells which one.
-- I listen on this computer only. listenOnAllInterfaces opens me to the network. I do not speak TLS.
+- I listen on this computer only. listenOnAllInterfaces opens me to the network.
+- tlsSettings: gives me a certificate. Then I speak TLS only, and can ask my clients for a certificate too. Without it, nothing is encrypted.
 - stop ends all calls at once. stopAfterCalls lets them finish first.
 - limits holds what I allow my clients.
 - onError: takes a block for the errors of my handlers. The caller never sees them.
@@ -39,7 +40,10 @@ Class {
 		'allDone',
 		'fileDescriptors',
 		'openCallCount',
-		'stopCount'
+		'stopCount',
+		'tlsSettings',
+		'certificates',
+		'handshakeErrorHandler'
 	],
 	#category : 'GRPC-Server',
 	#package : 'GRPC-Server'
@@ -95,10 +99,12 @@ GRPCServer >> addService: aGRPCServerService [
 
 { #category : 'private' }
 GRPCServer >> checkConnections [
-	"Looks for clients that take too long. After the image was saved and started again, ends what is left of the calls, unless I was started meanwhile."
+	"Looks for clients that take too long, also while I stop and wait for calls. After the image was saved and started again, ends what is left of the calls, unless I was started meanwhile."
 
-	self isRunning ifFalse: [ ^ [ self isRunning ifFalse: [ self stop ] ] forkAt: handlerPriority named: 'gRPC server end' ].
+	self isOfThisSession ifFalse: [
+		^ [ self isOfThisSession ifFalse: [ self stop ] ] forkAt: handlerPriority named: 'gRPC server end' ].
 	self currentConnections do: [ :each | each checkTimeAt: GRPCServerTimer now ].
+	self lookAtCertificatesSoon.
 	timer after: 1000 do: [ self checkConnections ]
 ]
 
@@ -157,6 +163,15 @@ GRPCServer >> handleError: anError of: aCallOrConnection [
 		onFailure: [ :error | self traceError: error of: aCallOrConnection ]
 ]
 
+{ #category : 'errors' }
+GRPCServer >> handleHandshakeError: anError of: aGRPCHTTP2SecureServerConnection [
+
+	handshakeErrorHandler ifNil: [ ^ self ].
+	self
+		try: [ handshakeErrorHandler cull: anError cull: aGRPCHTTP2SecureServerConnection ]
+		onFailure: [ :error | self traceError: error of: aGRPCHTTP2SecureServerConnection ]
+]
+
 { #category : 'accessing' }
 GRPCServer >> handlerPriority [
 
@@ -207,10 +222,17 @@ GRPCServer >> interface: aSocketAddress [
 ]
 
 { #category : 'testing' }
+GRPCServer >> isOfThisSession [
+	"Whether the image was not started again since I was"
+
+	^ session == Smalltalk session
+]
+
+{ #category : 'testing' }
 GRPCServer >> isRunning [
 	"A server that was saved with its image is not running when the image starts again: its sockets belong to the session before."
 
-	^ isRunning and: [ session == Smalltalk session ]
+	^ isRunning and: [ self isOfThisSession ]
 ]
 
 { #category : 'private' }
@@ -228,9 +250,27 @@ GRPCServer >> limits [
 
 { #category : 'settings' }
 GRPCServer >> listenOnAllInterfaces [
-	"Other computers can then connect. Nothing is encrypted, and I do not ask who they are."
+	"Other computers can then connect. Without tlsSettings: nothing is encrypted, and I do not know who calls."
 
 	self interface: #[ 0 0 0 0 ]
+]
+
+{ #category : 'private' }
+GRPCServer >> lookAtCertificates [
+	"The block of the user runs when the certificates are free again, for it can take long."
+
+	| failure |
+	[ certificates look ]
+		on: Error
+		do: [ :error | failure := error freeze ].
+	failure ifNotNil: [ self handleError: failure of: self ]
+]
+
+{ #category : 'private' }
+GRPCServer >> lookAtCertificatesSoon [
+	"The process of the timer must not wait for a file, nor for the block of the user."
+
+	certificates ifNotNil: [ [ self lookAtCertificates ] forkAt: handlerPriority + 1 named: 'gRPC server certificate' ]
 ]
 
 { #category : 'private' }
@@ -258,6 +298,17 @@ GRPCServer >> methods [
 	"All that I offer"
 
 	^ methods values
+]
+
+{ #category : 'private' }
+GRPCServer >> newConnectionOn: aSocket [
+
+	^ certificates
+		  ifNil: [ GRPCHTTP2ServerConnection server: self stream: (ZdcSocketStream on: aSocket) ]
+		  ifNotNil: [
+		  GRPCHTTP2SecureServerConnection
+			  server: self
+			  stream: (GRPCHTTP2SecureStream on: aSocket context: certificates context host: '') ]
 ]
 
 { #category : 'calls' }
@@ -308,6 +359,13 @@ GRPCServer >> onError: aBlock [
 	errorHandler := aBlock
 ]
 
+{ #category : 'errors' }
+GRPCServer >> onHandshakeError: aBlock [
+	"The block gets the error that ended a TLS handshake, and the GRPCHTTP2SecureServerConnection, which knows its remoteAddress. Without it nobody is told, for anybody can cause such errors, and as many as they like."
+
+	handshakeErrorHandler := aBlock
+]
+
 { #category : 'accessing' }
 GRPCServer >> openCallCount [
 	"How many calls have a handler that runs, or an answer that the client has not taken yet"
@@ -321,10 +379,11 @@ GRPCServer >> openConnectionOn: aSocket [
 
 	| connection |
 	self connectionCount >= limits maximumConnections ifTrue: [ ^ aSocket destroy ].
-	[ aSocket sendWithoutDelay ]
+	[
+		aSocket sendWithoutDelay.
+		connection := self newConnectionOn: aSocket ]
 		on: Error
 		do: [ ^ aSocket destroy ].
-	connection := GRPCHTTP2ServerConnection server: self stream: (ZdcSocketStream on: aSocket).
 	mutex critical: [ connections add: connection ].
 	connection start
 ]
@@ -362,6 +421,14 @@ GRPCServer >> port: anInteger [
 
 	self checkIsStopped.
 	port := anInteger
+]
+
+{ #category : 'settings' }
+GRPCServer >> reloadCertificate [
+	"Takes the files and the settings of now for the next connections. Without me, I notice a change within a few seconds. Send me to know at once whether it can be used: if not, I signal a GRPCTLSError and keep the certificate that I have."
+
+	(certificates isNotNil and: [ self isRunning ]) ifFalse: [ self error: 'The server does not run with TLS' ].
+	certificates reload
 ]
 
 { #category : 'calls' }
@@ -424,12 +491,13 @@ GRPCServer >> services [
 
 { #category : 'starting' }
 GRPCServer >> start [
-	"Returns once I listen. Signals GRPCTransportError when the port is taken, and an Error while I run or stop."
+	"Returns once I listen. Signals GRPCTransportError when the port is taken, GRPCTLSError when the certificate or its key cannot be used, and an Error while I run or stop."
 
 	self checkIsStopped.
 	"What is left when the image was saved while I ran"
 	(isRunning or: [ self isStopping ]) ifTrue: [ self stop ].
 	self ensureSemaphores.
+	certificates := tlsSettings ifNotNil: [ GRPCServerCertificates settings: tlsSettings ].
 	listener := self openListener.
 	listeningPort := listener localPort.
 	session := Smalltalk session.
@@ -516,6 +584,21 @@ GRPCServer >> stopListening [
 	acceptor ifNotNil: [ acceptor terminate ].
 	listener ifNotNil: [ listener destroy ].
 	acceptor := listener := nil
+]
+
+{ #category : 'settings' }
+GRPCServer >> tlsSettings [
+	"nil when I do not encrypt"
+
+	^ tlsSettings
+]
+
+{ #category : 'settings' }
+GRPCServer >> tlsSettings: aGRPCTLSServerSettingsOrNil [
+	"With settings, I only speak TLS, and a client in the clear gets no answer. The settings themselves can change while I run."
+
+	self checkIsStopped.
+	tlsSettings := aGRPCTLSServerSettingsOrNil
 ]
 
 { #category : 'errors' }

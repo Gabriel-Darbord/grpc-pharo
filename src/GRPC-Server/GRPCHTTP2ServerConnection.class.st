@@ -124,6 +124,13 @@ GRPCHTTP2ServerConnection >> checkTimeAt: now [
 			(self hasCalls not and: [ now - lastCallAt > (limits idleSeconds * 1000) ]) ifTrue: [ self startDraining ] ]
 ]
 
+{ #category : 'accessing' }
+GRPCHTTP2ServerConnection >> clientCertificate [
+	"Without TLS nobody says who calls. See my subclass."
+
+	^ nil
+]
+
 { #category : 'locking' }
 GRPCHTTP2ServerConnection >> critical: aBlock [
 	"Nothing in the block may wait."
@@ -364,6 +371,13 @@ GRPCHTTP2ServerConnection >> pingQuietClientAt: now [
 	self writeFrame: (GRPCHTTP2PingFrame ack: false payload1: 0 payload2: 0)
 ]
 
+{ #category : 'private' }
+GRPCHTTP2ServerConnection >> prepare [
+	"What comes before HTTP/2. Answers whether to go on."
+
+	^ true
+]
+
 { #category : 'accessing' }
 GRPCHTTP2ServerConnection >> priority [
 	"Above the handlers, so that a long one does not hold up the connection"
@@ -583,10 +597,12 @@ GRPCHTTP2ServerConnection >> resetUnreadStreamsAt: now [
 GRPCHTTP2ServerConnection >> run [
 
 	[
-		self endingOnErrorDuring: [
-				self open.
-				[ self isOver ] whileFalse: [ self readNextFrame ] ].
-		self finishWriting ] ensure: [ self disconnect ]
+		self prepare ifTrue: [
+				writer resume.
+				self endingOnErrorDuring: [
+						self open.
+						[ self isOver ] whileFalse: [ self readNextFrame ] ].
+				self finishWriting ] ] ensure: [ self disconnect ]
 ]
 
 { #category : 'calls' }
@@ -686,6 +702,7 @@ GRPCHTTP2ServerConnection >> spendAllowance [
 
 { #category : 'starting' }
 GRPCHTTP2ServerConnection >> start [
+	"The process that reads starts the one that writes."
 
 	reader := [ self run ] newProcess.
 	reader
@@ -695,8 +712,7 @@ GRPCHTTP2ServerConnection >> start [
 	writer
 		priority: self priority;
 		name: 'gRPC server connection, writing'.
-	reader resume.
-	writer resume
+	reader resume
 ]
 
 { #category : 'stopping' }
@@ -729,9 +745,10 @@ GRPCHTTP2ServerConnection >> startStream: aGRPCHTTP2ServerStream ended: aBoolean
 
 { #category : 'stopping' }
 GRPCHTTP2ServerConnection >> stop [
-	"Ends all calls and closes. Returns once the processes of the connection are gone."
+	"Ends all calls and closes. Returns once the processes of the connection are gone. A process that has not begun yet when it is terminated runs no ensure: block."
 
-	reader terminate
+	reader terminate.
+	frames isClosed ifFalse: [ self disconnect ]
 ]
 
 { #category : 'stopping' }

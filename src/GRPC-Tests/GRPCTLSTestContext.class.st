@@ -1,5 +1,5 @@
 "
-I am the server side of my superclass, for a server that runs in the same image as the test.
+I am the context of a server that runs in the same image as the test.
 
 	context := GRPCTLSTestContext certificate: aGRPCTLSTestCertificate.
 	stream := GRPCHTTP2SecureStream on: aSocket context: context host: ''.
@@ -15,12 +15,12 @@ A test can make me strict, or strange:
 "
 Class {
 	#name : 'GRPCTLSTestContext',
-	#superclass : 'GRPCTLSContext',
+	#superclass : 'GRPCTLSServerContext',
 	#instVars : [
-		'protocolAnswer',
 		'newestVersion',
 		'clientAuthority',
-		'callback'
+		'callback',
+		'answerBlock'
 	],
 	#category : 'GRPC-Tests-TLS',
 	#package : 'GRPC-Tests',
@@ -37,12 +37,10 @@ GRPCTLSTestContext class >> certificate: aGRPCTLSTestCertificate [
 GRPCTLSTestContext class >> certificate: aGRPCTLSTestCertificate with: aBlock [
 
 	| settings new |
-	settings := GRPCTLSSettings new.
-	settings
-		acceptAnyServerCertificate;
-		clientCertificateFile: aGRPCTLSTestCertificate file keyFile: aGRPCTLSTestCertificate keyFile.
+	settings := GRPCTLSServerSettings certificateFile: aGRPCTLSTestCertificate file keyFile: aGRPCTLSTestCertificate keyFile.
 	new := self new.
 	aBlock value: new.
+	new clientAuthority ifNotNil: [ :authority | settings requireClientCertificatesOf: authority file ].
 	^ new
 		  setSettings: settings stamps: #(  );
 		  yourself
@@ -50,35 +48,36 @@ GRPCTLSTestContext class >> certificate: aGRPCTLSTestCertificate with: aBlock [
 
 { #category : 'configuring' }
 GRPCTLSTestContext >> answerProtocol: aSymbol [
-	"#h2 chooses it, #none says nothing about it, and #refused ends the handshake."
+	"#none says nothing about the protocol (SSL_TLSEXT_ERR_NOACK), and #refused ends the handshake (SSL_TLSEXT_ERR_ALERT_FATAL)."
 
-	protocolAnswer := aSymbol
+	self answerProtocolWith: [
+			aSymbol = #none
+				ifTrue: [ 3 ]
+				ifFalse: [ 2 ] ]
+]
+
+{ #category : 'configuring' }
+GRPCTLSTestContext >> answerProtocolWith: aBlock [
+	"OpenSSL runs the block in the middle of the handshake. It answers one of the numbers of answerProtocol:."
+
+	answerBlock := aBlock
 ]
 
 { #category : 'private' }
 GRPCTLSTestContext >> answerProtocols [
 
-	protocolAnswer = #none ifTrue: [ ^ self ].
+	answerBlock ifNil: [ ^ self ].
 	callback := FFICallback
 		            signature:
 		            #( int #( void #* ssl #, void #* chosen #, void #* chosenSize #, void #* offered #, uint offeredSize #, void #* argument ) )
-		            block: [ :connection :chosen :chosenSize :offered :offeredSize :argument |
-				            self
-					            choose: chosen
-					            size: chosenSize
-					            from: offered
-					            size: offeredSize ].
+		            block: [ :connection :chosen :chosenSize :offered :offeredSize :argument | answerBlock value ].
 	self ssl setProtocolCallback: callback argument: ExternalAddress null context: self address
 ]
 
-{ #category : 'private' }
-GRPCTLSTestContext >> choose: chosen size: chosenSize from: offered size: offeredSize [
-	"The client offers h2 only: its size, then its name. Answers SSL_TLSEXT_ERR_OK or SSL_TLSEXT_ERR_ALERT_FATAL."
+{ #category : 'configuring' }
+GRPCTLSTestContext >> clientAuthority [
 
-	(protocolAnswer = #h2 and: [ (offered copyFrom: 1 to: offeredSize) = #[ 2 104 50 ] ]) ifFalse: [ ^ 2 ].
-	chosen pointerAt: 1 put: offered + 1.
-	chosenSize unsignedByteAt: 1 put: 2.
-	^ 0
+	^ clientAuthority
 ]
 
 { #category : 'configuring' }
@@ -86,22 +85,6 @@ GRPCTLSTestContext >> clientAuthority: aGRPCTLSTestCertificate [
 	"A client then needs a certificate of this authority."
 
 	clientAuthority := aGRPCTLSTestCertificate
-]
-
-{ #category : 'initialization' }
-GRPCTLSTestContext >> initialize [
-
-	super initialize.
-	protocolAnswer := #h2
-]
-
-{ #category : 'private' }
-GRPCTLSTestContext >> loadAuthorities [
-
-	self answerProtocols.
-	clientAuthority ifNil: [ ^ super loadAuthorities ].
-	self ssl setVerifyMode: self verifyClient callback: ExternalAddress null context: self address.
-	^ self loadAuthoritiesFile: clientAuthority file directory: nil
 ]
 
 { #category : 'sessions' }
@@ -121,7 +104,10 @@ GRPCTLSTestContext >> newestVersion: anInteger [
 GRPCTLSTestContext >> restrictProtocols [
 	"1.1 is also asked for as the oldest, to make a server that is too old. OpenSSL 3 only speaks it with the lowest level of security."
 
-	newestVersion ifNil: [ ^ super restrictProtocols ].
+	| problem |
+	problem := super restrictProtocols.
+	self answerProtocols.
+	newestVersion ifNil: [ ^ problem ].
 	self ssl
 		setCipherList: (self asCString: 'DEFAULT:@SECLEVEL=0') context: self address;
 		controlContext: self address
@@ -139,11 +125,4 @@ GRPCTLSTestContext >> restrictProtocols [
 GRPCTLSTestContext >> ssl [
 
 	^ GRPCTestLibSSL uniqueInstance
-]
-
-{ #category : 'constants' }
-GRPCTLSTestContext >> verifyClient [
-	"SSL_VERIFY_PEER and SSL_VERIFY_FAIL_IF_NO_PEER_CERT"
-
-	^ 3
 ]

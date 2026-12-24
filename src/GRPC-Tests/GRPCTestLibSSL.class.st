@@ -1,7 +1,7 @@
 "
-I make OpenSSL play the server where my superclass plays the client. So the classes that use OpenSSL can serve as the other side in a test.
+I add the functions of libssl that only a test needs.
 
-	context := GRPCTestLibSSL uniqueInstance newContext
+	GRPCTestLibSSL uniqueInstance versionOf: ssl
 "
 Class {
 	#name : 'GRPCTestLibSSL',
@@ -11,19 +11,6 @@ Class {
 	#tag : 'TLS'
 }
 
-{ #category : 'context' }
-GRPCTestLibSSL >> clientMethod [
-	"I play the server."
-
-	^ self ffiCall: #( void * TLS_server_method #( ) )
-]
-
-{ #category : 'connection' }
-GRPCTestLibSSL >> connect: ssl [
-
-	^ self ffiCall: #( int SSL_accept #( void * ssl ) )
-]
-
 { #category : 'connection' }
 GRPCTestLibSSL >> serverNameOf: ssl type: type [
 	"What the client told. Can be null."
@@ -31,11 +18,11 @@ GRPCTestLibSSL >> serverNameOf: ssl type: type [
 	^ self ffiCall: #( void * SSL_get_servername #( void * ssl , int type ) )
 ]
 
-{ #category : 'context' }
-GRPCTestLibSSL >> setProtocolCallback: callback argument: argument context: context [
-	"The callback chooses one of the protocols that the client offers (ALPN)."
+{ #category : 'connection' }
+GRPCTestLibSSL >> shakeHands: ssl [
+	"Sends a change of the keys that is under way."
 
-	^ self ffiCall: #( void SSL_CTX_set_alpn_select_cb #( void * context , FFICallback callback , void * argument ) )
+	^ self ffiCall: #( int SSL_do_handshake #( void * ssl ) )
 ]
 
 { #category : 'connection' }

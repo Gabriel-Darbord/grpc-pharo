@@ -138,3 +138,28 @@ GRPCTLSSessionTest >> testTellsAnEndFromACut [
 	self carryFrom: server to: client then: [ client decryptInto: (ByteArray new: 10) startingAt: 1 count: 10 ].
 	self assert: client hasEnded
 ]
+
+{ #category : 'tests' }
+GRPCTLSSessionTest >> testTerminatedWhileOpenSSLAsks [
+	"OpenSSL is half way through a function when it asks for the protocol. The process that waits for the handshake goes, and frees the session. OpenSSL must finish first."
+
+	| accepting ended wasFreeInside |
+	ended := Semaphore new.
+	testServer certificate: testServer certificate with: [ :context |
+			context answerProtocolWith: [
+					[ accepting terminate ] forkAt: Processor activePriority + 1.
+					(Delay forMilliseconds: 50) wait.
+					wasFreeInside := server isFree.
+					2 ] ].
+	self freeSessions.
+	self newSessions.
+	client handshake.
+	accepting := [
+		             [ self carryFrom: client to: server then: [ server handshake ] ] ensure: [
+				             server free.
+				             ended signal ] ] newProcess.
+	accepting resume.
+	self deny: (ended waitTimeoutSeconds: 5).
+	self assert: server isFree.
+	self deny: wasFreeInside
+]

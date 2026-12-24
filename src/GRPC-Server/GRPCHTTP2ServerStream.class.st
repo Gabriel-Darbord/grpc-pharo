@@ -78,6 +78,12 @@ GRPCHTTP2ServerStream >> checkReceivedSize: isEnd [
 ]
 
 { #category : 'accessing' }
+GRPCHTTP2ServerStream >> clientCertificate [
+
+	^ connection clientCertificate
+]
+
+{ #category : 'accessing' }
 GRPCHTTP2ServerStream >> deadlineEntry: aGRPCServerTimerEntry [
 
 	deadlineEntry := aGRPCServerTimerEntry

@@ -1,5 +1,5 @@
 "
-I am a stream for HTTP/2 over TLS. I offer h2 to the server (ALPN), check its certificate as my GRPCTLSSettings ask, and accept no server that does not choose h2.
+I am a stream for HTTP/2 over TLS. For a client, I offer h2 to the server (ALPN), check its certificate as my GRPCTLSSettings ask, and accept no server that does not choose h2. A server gives me a GRPCTLSServerSession instead, which asks the same of the client.
 
 	stream := GRPCHTTP2SecureStream on: GRPCHTTP2Socket newTCP settings: GRPCTLSSettings new host: 'example.com'.
 	stream
@@ -36,6 +36,13 @@ Class {
 	#package : 'GRPC-HTTP2'
 }
 
+{ #category : 'constants' }
+GRPCHTTP2SecureStream class >> maximumWaitingAnswers [
+	"In bytes. More than the record that another process may be sending"
+
+	^ 65536
+]
+
 { #category : 'instance creation' }
 GRPCHTTP2SecureStream class >> on: aSocket [
 	"The messages of my superclass that open a connection also end here. None of them says which server to accept."
@@ -63,8 +70,7 @@ GRPCHTTP2SecureStream class >> on: aGRPCHTTP2Socket settings: aGRPCTLSSettings h
 { #category : 'private' }
 GRPCHTTP2SecureStream >> checkProtocol [
 
-	session applicationProtocol = 'h2' ifFalse: [
-		GRPCTLSError signal: 'The server did not choose HTTP/2 (h2) in the TLS handshake (ALPN), so it does not speak gRPC on this port' ]
+	session applicationProtocol = 'h2' ifFalse: [ GRPCTLSError signal: session protocolRefusalText ]
 ]
 
 { #category : 'initialization' }
@@ -84,24 +90,22 @@ GRPCHTTP2SecureStream >> closeSocket [
 GRPCHTTP2SecureStream >> connect [
 	"Runs the handshake, and closes when it fails."
 
-	[
-		session := context newSessionFor: host.
-		socket whenClosing: [ self sayEnd ].
-		self runHandshake.
-		self checkProtocol ] ifCurtailed: [ self close ]
+	[ self handshake ] ifCurtailed: [ self close ]
 ]
 
 { #category : 'private - in' }
 GRPCHTTP2SecureStream >> fillBytes: bytes startingAt: offset count: count [
-	"Reads what is here, without waiting. Answers the number of bytes, at most those of one record. A failure can have a message for the server too, which says why."
+	"Reads what is here, without waiting. Answers the number of bytes, at most those of one record. A failure can have a message for the other side too, which says why."
 
 	| read |
-	[ [ (read := session decryptInto: bytes startingAt: offset count: count) = 0 and: [ self receive ] ] whileTrue ]
+	[
+		[ (read := session decryptInto: bytes startingAt: offset count: count) = 0 and: [ self receive ] ] whileTrue: [
+			self sendAnswers ].
+		self sendAnswers ]
 		on: GRPCTLSError
 		do: [ :error |
 				self sendWithoutWaiting.
 				error pass ].
-	self sendWithoutWaiting.
 	(read = 0 and: [ session hasEnded ]) ifTrue: [ self closeSocket ].
 	^ read
 ]
@@ -121,6 +125,16 @@ GRPCHTTP2SecureStream >> flushBytes: bytes startingAt: offset count: count [
 			self isConnected ifFalse: [ ConnectionClosed signal: 'Cannot write data' ].
 			session encrypt: bytes from: start count: (offset + count - start min: GRPCTLSSession maxRecordSize).
 			self sendAll ]
+]
+
+{ #category : 'connecting' }
+GRPCHTTP2SecureStream >> handshake [
+	"When it fails, the other side may still have to read why, so closing is left to the one who asks."
+
+	session := context newSessionFor: host.
+	socket whenClosing: [ self sayEnd ].
+	self runHandshake.
+	self checkProtocol
 ]
 
 { #category : 'private' }
@@ -185,6 +199,13 @@ GRPCHTTP2SecureStream >> isDataAvailable [
 ]
 
 { #category : 'testing' }
+GRPCHTTP2SecureStream >> isEstablished [
+	"Whether the handshake has succeeded"
+
+	^ session isNotNil and: [ session isEstablished ]
+]
+
+{ #category : 'testing' }
 GRPCHTTP2SecureStream >> isOpen [
 	"Whether this side is open. Another process can close it at any time."
 
@@ -246,6 +267,15 @@ GRPCHTTP2SecureStream >> sendAll [
 	session isFree ifTrue: [ ConnectionClosed signal: 'The connection is closed' ]
 ]
 
+{ #category : 'private - in' }
+GRPCHTTP2SecureStream >> sendAnswers [
+	"TLS answers a change of keys by itself. A side that asks for one after the other, and does not read the answers, would fill the memory."
+
+	self sendWithoutWaiting.
+	session outputCount > self class maximumWaitingAnswers ifTrue: [
+		GRPCTLSError signal: ('The {1} does not read what TLS answers' format: { session peerName }) ]
+]
+
 { #category : 'private - out' }
 GRPCHTTP2SecureStream >> sendWithoutWaiting [
 	"What the socket does not take stays for the next time."
@@ -284,9 +314,9 @@ GRPCHTTP2SecureStream >> setContext: aGRPCTLSContext host: aString [
 { #category : 'private - in' }
 GRPCHTTP2SecureStream >> signalCut [
 
-	GRPCTLSConnectionCut signal: (session isEstablished
-			 ifTrue: [ 'the connection was cut, for the server did not say that it ends' ]
-			 ifFalse: [ 'the server closed the connection during the TLS handshake' ])
+	GRPCTLSConnectionCut signal: ((session isEstablished
+			  ifTrue: [ 'the connection was cut, for the {1} did not say that it ends' ]
+			  ifFalse: [ 'the {1} closed the connection during the TLS handshake' ]) format: { session peerName })
 ]
 
 { #category : 'private - socket' }

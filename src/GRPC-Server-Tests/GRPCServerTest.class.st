@@ -223,6 +223,24 @@ GRPCServerTest >> testStopAfterCallsRefusesNewOnes [
 	self waitUntil: [ cleaned ]
 ]
 
+{ #category : 'tests' }
+GRPCServerTest >> testStopAfterCallsThatTakeLongerThanASecond [
+	"The server looks at its connections every second. It must not take a server that lets its calls finish for one that was saved with its image."
+
+	| answer called started stopped |
+	started := Semaphore new.
+	self serve: 'Slow' unary: [ :message :call |
+			started signal.
+			(Delay forMilliseconds: 2500) wait.
+			message ].
+	called := self inBackground: [ answer := self call: 'Slow' with: #[ 1 ] ].
+	started wait.
+	stopped := self inBackground: [ server stopAfterCalls ].
+	self deny: (stopped waitTimeoutSeconds: 10).
+	self deny: (called waitTimeoutSeconds: 5).
+	self assert: answer payload equals: #[ 1 ]
+]
+
 { #category : 'tests - stop' }
 GRPCServerTest >> testStopAfterCallsThatTakeTooLong [
 

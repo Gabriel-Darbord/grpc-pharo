@@ -81,6 +81,13 @@ GRPCServerCall >> checkMessageEncoding: aString [
 	stream areHeadersSent ifTrue: [ self error: 'The encoding of the messages goes out before the first one' ]
 ]
 
+{ #category : 'accessing' }
+GRPCServerCall >> clientCertificate [
+	"Who calls: a GRPCTLSCertificate, checked in the handshake. nil when the client has shown none, or the server did not ask, or runs without TLS"
+
+	^ stream clientCertificate
+]
+
 { #category : 'private' }
 GRPCServerCall >> customAssociationsOf: aGRPCMetadata [
 	"gRPC and HTTP have their own headers, which a handler cannot replace."

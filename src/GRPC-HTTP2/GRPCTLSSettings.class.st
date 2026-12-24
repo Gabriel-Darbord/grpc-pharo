@@ -45,6 +45,13 @@ GRPCTLSSettings >> acceptsAnyServerCertificate [
 	^ acceptsAnyServerCertificate
 ]
 
+{ #category : 'client' }
+GRPCTLSSettings >> certificate [
+	"The one of the client, or nil"
+
+	^ clientCertificateFile ifNotNil: [ :file | GRPCTLSPem file: file ]
+]
+
 { #category : 'server' }
 GRPCTLSSettings >> certificateAuthoritiesFile [
 	"Answers nil when the authorities of the system count."
@@ -131,6 +138,19 @@ GRPCTLSSettings >> initialize [
 ]
 
 { #category : 'server' }
+GRPCTLSSettings >> isVerifying [
+
+	^ acceptsAnyServerCertificate not
+]
+
+{ #category : 'client' }
+GRPCTLSSettings >> key [
+	"The one of the client"
+
+	^ GRPCTLSKeyFile file: self clientKeyFile password: (clientKeyPassword ifNotNil: [ :password | GRPCTLSSecret from: password ])
+]
+
+{ #category : 'server' }
 GRPCTLSSettings >> serverName [
 
 	^ serverName
@@ -153,12 +173,5 @@ GRPCTLSSettings >> serverNameFor: hostString [
 { #category : 'private' }
 GRPCTLSSettings >> stampOf: aFileReferenceOrString [
 
-	| file |
-	aFileReferenceOrString ifNil: [ ^ nil ].
-	file := aFileReferenceOrString asFileReference.
-	file exists ifFalse: [ ^ nil ].
-	^ {
-		  file fullName.
-		  file size.
-		  file modificationTime }
+	^ aFileReferenceOrString ifNotNil: [ :file | (GRPCTLSPem file: file) stamp ]
 ]
