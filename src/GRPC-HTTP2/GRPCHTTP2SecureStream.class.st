@@ -127,6 +127,17 @@ GRPCHTTP2SecureStream >> flushBytes: bytes startingAt: offset count: count [
 			self sendAll ]
 ]
 
+{ #category : 'private' }
+GRPCHTTP2SecureStream >> grown: aByteArray [
+	"A buffer for a whole record. TLS adds some bytes to it."
+
+	| size |
+	size := GRPCTLSSession maxRecordSize + 1024.
+	^ aByteArray size < size
+		  ifTrue: [ ByteArray new: size ]
+		  ifFalse: [ aByteArray ]
+]
+
 { #category : 'connecting' }
 GRPCHTTP2SecureStream >> handshake [
 	"When it fails, the other side may still have to read why, so closing is left to the one who asks."
@@ -134,7 +145,8 @@ GRPCHTTP2SecureStream >> handshake [
 	session := context newSessionFor: host.
 	socket whenClosing: [ self sayEnd ].
 	self runHandshake.
-	self checkProtocol
+	self checkProtocol.
+	self initializeDataBuffers
 ]
 
 { #category : 'private' }
@@ -158,6 +170,7 @@ GRPCHTTP2SecureStream >> hasOutgoing [
 	"Whether there are encrypted bytes to send. Takes them from the session, when those taken before have left."
 
 	outgoingStart > outgoingEnd ifTrue: [
+			outgoingEnd = outgoing size ifTrue: [ outgoing := self grown: outgoing ].
 			outgoingStart := 1.
 			outgoingEnd := session takeOutputInto: outgoing ].
 	^ outgoingStart <= outgoingEnd
@@ -174,14 +187,20 @@ GRPCHTTP2SecureStream >> initialize [
 
 { #category : 'initialization' }
 GRPCHTTP2SecureStream >> initializeBuffers [
-	"The buffers of the superclass hold data, and as much as fits in one record. The two others hold what the network carries, and are larger, for TLS adds some bytes to a record."
+	"The two for data are empty until the handshake has succeeded. The two others hold what the network carries. A handshake is a few kilobytes, so they start small, and grow the first time they are full. Many clients that stop in the handshake then cost little, and the virtual machine does not collect all of its memory again and again because of them."
 
-	| size |
-	size := GRPCTLSSession maxRecordSize.
-	readBuffer := ZdcIOBuffer onByteArrayOfSize: size.
-	writeBuffer := ZdcIOBuffer onByteArrayOfSize: size.
-	incoming := ByteArray new: size + 1024.
-	outgoing := ByteArray new: size + 1024
+	readBuffer := ZdcIOBuffer on: ByteArray new.
+	writeBuffer := ZdcIOBuffer on: ByteArray new.
+	incoming := ByteArray new: 2048.
+	outgoing := ByteArray new: 4096
+]
+
+{ #category : 'initialization' }
+GRPCHTTP2SecureStream >> initializeDataBuffers [
+	"Each takes as much as fits in one record."
+
+	readBuffer := ZdcIOBuffer onByteArrayOfSize: GRPCTLSSession maxRecordSize.
+	writeBuffer := ZdcIOBuffer onByteArrayOfSize: GRPCTLSSession maxRecordSize
 ]
 
 { #category : 'testing' }
@@ -232,6 +251,7 @@ GRPCHTTP2SecureStream >> receive [
 	| count |
 	count := socket receiveNowInto: incoming.
 	count > 0 ifTrue: [ session receive: incoming count: count ].
+	count = incoming size ifTrue: [ incoming := self grown: incoming ].
 	^ count > 0
 ]
 

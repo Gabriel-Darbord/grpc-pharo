@@ -73,6 +73,13 @@ GRPCTLSSession >> attempt: aBlock [
 	^ result
 ]
 
+{ #category : 'private' }
+GRPCTLSSession >> buffer [
+	"For one record of data. The handshake does not need it. Whoever asks has OpenSSL for itself."
+
+	^ buffer ifNil: [ buffer := ByteArray new: self class maxRecordSize ]
+]
+
 { #category : 'private - opening' }
 GRPCTLSSession >> checkServerName [
 
@@ -105,7 +112,7 @@ GRPCTLSSession >> decryptInto: aByteArray startingAt: start count: count [
 
 	^ self attempt: [ :address |
 			  | read |
-			  read := self ssl read: address into: buffer count: (count min: buffer size).
+			  read := self ssl read: address into: self buffer count: (count min: buffer size).
 			  read > 0 ifTrue: [
 					  aByteArray
 						  replaceFrom: start
@@ -121,7 +128,7 @@ GRPCTLSSession >> encrypt: aByteArray from: start count: count [
 
 	| written |
 	written := self attempt: [ :address |
-			           buffer
+			           self buffer
 				           replaceFrom: 1
 				           to: count
 				           with: aByteArray
@@ -191,8 +198,7 @@ GRPCTLSSession >> initialize [
 
 	super initialize.
 	isEstablished := false.
-	hasEnded := false.
-	buffer := ByteArray new: self class maxRecordSize
+	hasEnded := false
 ]
 
 { #category : 'private - opening' }
