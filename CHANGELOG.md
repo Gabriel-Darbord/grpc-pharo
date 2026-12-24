@@ -2,11 +2,20 @@
 
 ## Unreleased
 
-The client now streams calls in both directions, and works against the
-interoperability server of grpc-go. `interop/REPORT.md` has the cases.
+There is now a server, which clients in every language can call. The client now
+streams calls in both directions. Both work with the interoperability programs of
+grpc-go. `interop/REPORT.md` has the cases.
 
 ### Added
 
+- `GRPCServer` offers services, with one message or a stream in each direction. A
+  method is a block. The handler reads the metadata of the caller, sends its own, and
+  ends with a status. The deadline and the cancel of the caller end it. Every size,
+  count and wait of a client has a limit. It is in the group `server` of the
+  baseline, so who loads the client does not get it. It has no TLS. See
+  `docs/server.md`.
+- `GRPCHealthService` and `GRPCReflectionService`, the services that tools such as
+  grpcurl ask.
 - Streaming calls. `GRPCChannel>>openStream:during:` gives a `GRPCStreamingCall` to
   a block, and ends the call with the block. The client and the server send their
   messages when they have them, also at the same time. A slow program slows the

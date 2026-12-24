@@ -31,7 +31,7 @@ jobs:
         id: changes
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          UNREAD: '^(.*\.md|docs/.*|LICENSE)$'
+          UNREAD: '^(.*\.md|docs/.*|licenses/.*|LICENSE)$'
         run: |
           code=true
           if git cat-file -e "$BASE^{commit}" 2>/dev/null; then

@@ -3,10 +3,11 @@
 [![Pharo](https://img.shields.io/badge/Pharo-12--15-%23aac9ff.svg)](https://github.com/pharo-project/Pharo)
 [![CI](https://github.com/Gabriel-Darbord/grpc-pharo/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/Gabriel-Darbord/grpc-pharo/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
 
-grpc-pharo is a [gRPC](https://grpc.io) client written in Pharo. It calls a
-method of a server with one message and gets one message back, or keeps the call
-open and streams messages in both directions. HTTP/2 and the compression of its
-headers are written in Pharo too, so there is no native library to install.
+grpc-pharo is a [gRPC](https://grpc.io) client and server written in Pharo. The
+client calls a method of a server with one message and gets one message back, or
+keeps the call open and streams messages in both directions. The server lets clients
+in any language call a Pharo image in the same ways. HTTP/2 and the compression of
+its headers are written in Pharo too, so there is no native library to install.
 
 The messages are bytes. A protobuf library makes them and reads them.
 
@@ -20,10 +21,54 @@ Metacello new
 ```
 
 This loads a release. The [changelog](CHANGELOG.md) says what each release
-changed, and what is on `main` but in no release yet. Streaming calls are not in a
-release yet: replace `v0.1.0` with `main` to have them.
+changed, and what is on `main` but in no release yet. Streaming calls and the server
+are not in a release yet: replace `v0.1.0` with `main` to have them.
 
-## Example
+This loads the client only. For the server, end with `load: 'server'`.
+
+## Example: offer a service
+
+Load the server from `main`, then start one that sends back what it gets:
+
+```smalltalk
+| server |
+server := GRPCServer new.
+server
+	service: 'demo.Echo' method: 'Say' unary: [ :message | message ];
+	port: 50051;
+	start.
+```
+
+Describe the service in a file `echo.proto`, for the clients:
+
+```proto
+syntax = "proto3";
+package demo;
+
+message Text { string text = 1; }
+
+service Echo { rpc Say(Text) returns (Text); }
+```
+
+Then call it, here with [grpcurl](https://github.com/fullstorydev/grpcurl):
+
+```sh
+grpcurl -plaintext -proto echo.proto -d '{"text": "Hello"}' 127.0.0.1:50051 demo.Echo/Say
+```
+
+It prints the message that came back:
+
+```json
+{
+  "text": "Hello"
+}
+```
+
+`server stop` ends it. The server listens on this computer only, unless you tell it
+otherwise. See [Server](docs/server.md) for streams, metadata, errors, health,
+reflection and limits.
+
+## Example: call a service
 
 Start a server. This one is an OpenTelemetry collector:
 
@@ -82,9 +127,10 @@ The end of the block cancels the watch, and the server learns it. See
 
 ## What it does not cover
 
-- A gRPC server.
+- TLS in the server. Put a proxy before it when others can reach it.
 - Code made from `.proto` files.
-- Several calls at the same time on one connection.
+- Several calls of the client at the same time on one connection. The server runs
+  them.
 - Checking the certificate of a server, see [TLS](docs/connections.md#tls).
 - Load balancing, retries, and service configuration.
 
@@ -96,12 +142,15 @@ The end of the block cancels the watch, and the server learns it. See
   and what it keeps in memory.
 - [Deadlines and errors](docs/errors.md): how a call ends when it does not
   succeed.
+- [Server](docs/server.md): offer services, end a call with a status, stop, health,
+  reflection, and the limits for clients.
 - [Compression and size limits](docs/compression.md): gzip, and how large a
   response may be.
 - [Connections](docs/connections.md): TLS, flow control, several calls on one
   connection, and streams of your own.
-- [Interoperability](docs/interoperability.md): the checks against the Go
-  server, with their [report](interop/REPORT.md).
+- [Interoperability](docs/interoperability.md): the checks against the client and
+  the server of Go, h2spec, and a load of calls, with their
+  [report](interop/REPORT.md).
 - [Development](docs/development.md): the packages, the tests and the CI.
 - [Versioning](docs/versioning.md): what a version number promises.
 
@@ -122,3 +171,6 @@ The end of the block cancels the watch, and the server learns it. See
 ## Licence
 
 [MIT](LICENSE)
+
+The descriptions of the health and reflection services inside `GRPC-Server` come from
+the gRPC authors, under the [Apache License 2.0](licenses/Apache-2.0.txt).
