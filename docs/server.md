@@ -171,8 +171,11 @@ the calls that are left.
 
 The server listens on this computer only, on the address `127.0.0.1`.
 `listenOnAllInterfaces` opens it to the network, and `interface:` takes one address
-of this computer. The server does not encrypt, and does not ask who calls. Put a
-proxy that does before it when others can reach the port.
+of this computer.
+
+Without a certificate, the server does not encrypt and does not ask who calls. Before
+others can reach the port, give it one with `tlsSettings:`, see
+[TLS in the server](server-tls.md), or put a proxy before it that does this.
 
 ### When the image is saved
 
@@ -232,8 +235,9 @@ grpcurl -plaintext -d '{"text": "Hello"}' 127.0.0.1:50051 demo.Echo/Say
 The library brings the descriptions of its own health and reflection services. A
 service that has none is in the list, and nothing more is known of it.
 
-The service is `grpc.reflection.v1.ServerReflection`. The older `v1alpha` is not
-there. Everybody who can call the server can read all of this, so leave reflection
+The service is `grpc.reflection.v1.ServerReflection`. Some tools, such as
+[Evans](https://github.com/ktr0731/evans) and `grpc_cli`, ask only for its older name,
+which has `v1alpha` in the place of `v1`. The server has both. Everybody who can call the server can read all of this, so leave reflection
 out when that is too much.
 
 ## Limits
@@ -259,13 +263,16 @@ Set them before the start.
 | `maximumWaitingFrames` | 1,000 | the server reads no more from a client that does not read its answers to PING and SETTINGS |
 | `resetAllowance` | 1,000 | streams that a client opened and wasted, by a reset or an error. The connection ends with `ENHANCE_YOUR_CALM` |
 | `resetsPerSecond` | 100 | how fast this allowance comes back |
-| `handshakeSeconds` | 10 | the client has not said hello in HTTP/2: the connection is closed |
+| `handshakeSeconds` | 10 | the client has not said hello in HTTP/2, which comes after the handshake of TLS: the connection is closed |
 | `transferSeconds` | 20 | a frame does not end, or the client does not read what the server writes: the connection is closed |
 | `clientWaitSeconds` | 600 | a call waits for its client, to send a message or to read one. It ends with `DEADLINE_EXCEEDED`, or a reset. `nil` sets no limit |
 | `idleSeconds` | 300 | a connection without a call is closed with a GOAWAY |
 | `keepAliveSeconds` | 60 | a client that says nothing gets a PING |
 | `keepAliveAnswerSeconds` | 20 | it has not answered the PING: the connection is closed |
 | `cleanupSeconds` | 10 | `stop` does not wait longer for the handlers |
+
+With TLS, the connection of a client that says nothing counts too, for at most
+`handshakeSeconds`.
 
 The server looks at these times once per second.
 

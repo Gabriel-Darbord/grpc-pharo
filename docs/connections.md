@@ -53,6 +53,8 @@ comes back when the program receives, see [Memory](streaming.md#memory).
 
 ## TLS
 
+This is about the client. For the other side, see [TLS in the server](server-tls.md).
+
 An `https` endpoint is reached with TLS 1.2 or 1.3. The transport needs no setting
 for it:
 

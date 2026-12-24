@@ -55,6 +55,14 @@ shows what comes back. Subclasses of `GRPCServerTestCase` start a server of thei
 for each test. A test fails when its server leaves a connection, a call or a process
 behind.
 
+The trait `TGRPCSecureServer` gives this server a certificate, and the client the authority
+to trust. A class that uses it runs the tests of its superclass again over TLS. A server over TLS must also leave no session of OpenSSL behind. The
+certificates are made in the image, by `GRPCTLSTestCertificate`. No certificate and no key
+is in the repository.
+
+`GRPCTestClock` takes the place of the clock of Pharo for the time of a block, for what
+happens only after days.
+
 A fix comes with a test that fails without it. When the fault was found with a
 real server, [the interoperability cases](interoperability.md) are the place to
 show that it is gone, and a fake server or client the place to keep it so.
@@ -67,9 +75,13 @@ services, as `protoc` writes them, for reflection to show. The comment of each m
 
 ## OpenSSL
 
-Only `GRPCTLSSession` and `GRPCTLSContext` use OpenSSL, through `GRPCLibSSL` and
-`GRPCLibCrypto`. `GRPCHTTP2SecureStream` moves the bytes and knows nothing of it. To
-use another TLS, replace these four, and keep the messages of the first two.
+The client and the server share one TLS. `GRPCTLSContext` holds what connections have in
+common, and `GRPCTLSSession` is one connection. Each has a subclass for the server.
+`GRPCTLSCertificate` and `GRPCTLSPrivateKey` read what is in a certificate and a key. They
+use OpenSSL through `GRPCLibSSL` and `GRPCLibCrypto`, and are all in the tag `TLS` of
+`GRPC-HTTP2`. `GRPCHTTP2SecureStream` moves the bytes and knows nothing of OpenSSL. To use
+another TLS, replace the classes of the tag, and keep the messages of the contexts and the
+sessions.
 
 A block given to `GRPCOpenSSLLibrary class>>critical:` has OpenSSL for itself. It never
 waits for the network and signals no error. The comments of these classes say why.
@@ -85,7 +97,7 @@ in the older one.
 `ci.yml` runs the tests on every version of Pharo that the badge of the README
 names, except the one in development. It also runs
 [the interoperability cases](interoperability.md): the Go client, h2spec and a short
-load against the server, and the client against both servers. The check
+load against the server, all with and without TLS, and the client against both servers. The check
 `All jobs passed` is the one a merge waits for.
 
 `optional.yml` runs the tests on the Pharo in development, which can break for

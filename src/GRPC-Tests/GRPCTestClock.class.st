@@ -15,8 +15,10 @@ Class {
 
 { #category : 'instance creation' }
 GRPCTestClock class >> during: aBlock [
+	"Before Pharo 14, Time takes no other clock, so the test is skipped there."
 
 	| before |
+	(Time class includesSelector: #clock:) ifFalse: [ TestSkipped signal: 'Time takes no other clock in this version of Pharo' ].
 	before := Time clock.
 	Time clock: self new.
 	^ aBlock ensure: [ Time clock: before ]

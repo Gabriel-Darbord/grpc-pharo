@@ -23,12 +23,18 @@ headers that several other encoders wrote.
 
 The server is called by:
 
-- the interoperability client of grpc-go, with every case that needs no TLS, no
-  account and no load balancer;
+- the interoperability client of grpc-go, with every case that needs no account and no
+  load balancer;
 - [h2spec](https://github.com/summerwind/h2spec), which sends what HTTP/2 allows and
   forbids;
 - a program that makes many calls at once, and cuts connections, see [Load](#load);
 - the client of this library.
+
+All of them run a second time over TLS. Then clients of grpc-go come that the server has
+to refuse: without a certificate, with one of another authority, with one that has expired
+or is not valid yet, or one that is made for servers only. Others refuse the server, for
+example because its name is another one. Beside each stands a client that has to pass. The
+server is asked which certificate it saw, and why it refused.
 
 It writes [the report](../interop/REPORT.md), which has every case, what was
 expected, what happened, and what is not covered. The
@@ -57,7 +63,8 @@ its socket.
 
 Three programs in Go belong to the harness. `interop/health` runs the health service
 and lets the harness change it. `interop/tls` makes the certificates, runs a server for
-each, and asks the Go client about them. `interop/load` is for the [load](#load).
+each, and asks the Go client about them. It also has the clients that the Pharo server
+accepts or refuses, and gives that server new certificates. `interop/load` is for the [load](#load).
 `interop/go.mod` names the version of grpc-go for these three and for the whole script.
 The certificates of the interoperability server over TLS are the ones that grpc-go
 publishes for its tests.
@@ -66,15 +73,21 @@ publishes for its tests.
 service, and the harness drives it as it does `interop/health`.
 
 `GRPCInteropTimings` measures how long calls take. It is not part of the script, and
-[its numbers](../interop/TIMINGS.md) compare the TLS of now with the one before.
+[its numbers](../interop/TIMINGS.md) compare the TLS of the client with the one before.
 
 ## Load
 
 `interop/load` calls the Pharo server with the client of grpc-go: one call at a
 time, then many at once on one connection and on twenty. Then it opens connections and
 cuts each at a random moment, some in the middle of a message, while other clients go
-on calling. It fails when an answer is wrong, when a call fails that was not cut, or
-when the server still has a connection or a call afterwards.
+on calling. Some send one byte and then nothing, or random bytes. Over TLS, half of the
+cuts come during the handshake, and it also measures handshakes, new and resumed.
+
+At last, the server gets new certificates while clients go on calling, on connections that
+stay open and on new ones. Each new certificate has to be seen.
+
+The program fails when an answer is wrong, when a call fails that was not cut, or when the
+server still has a connection, a call or a session of OpenSSL afterwards.
 
 The script runs it for a short time. For a longer run:
 
@@ -82,8 +95,15 @@ The script runs it for a short time. For a longer run:
 INTEROP_LOAD_FOR=1m INTEROP_LOAD_CUTS=10000 interop/run.sh other-file.md
 ```
 
+And for an hour with a new certificate every minute:
+
+```sh
+INTEROP_RENEW_FOR=1h INTEROP_RENEW_EVERY=1m interop/run.sh other-file.md
+```
+
 The output has the calls per second, and how long a call took.
-[Server](server.md#checks-and-speed) has the numbers of one such run.
+[Server](server.md#checks-and-speed) and [its TLS](server-tls.md#speed) have the numbers
+of such runs.
 
 ## The harness
 

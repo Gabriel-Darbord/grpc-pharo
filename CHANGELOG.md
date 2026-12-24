@@ -4,7 +4,7 @@
 
 There is now a server, which clients in every language can call. The client now
 streams calls in both directions, and checks the certificate of a server. Both work
-with the interoperability programs of grpc-go, the client also over TLS.
+with the interoperability programs of grpc-go, with and without TLS.
 `interop/REPORT.md` has the cases.
 
 ### Added
@@ -13,10 +13,15 @@ with the interoperability programs of grpc-go, the client also over TLS.
   method is a block. The handler reads the metadata of the caller, sends its own, and
   ends with a status. The deadline and the cancel of the caller end it. Every size,
   count and wait of a client has a limit. It is in the group `server` of the
-  baseline, so who loads the client does not get it. It has no TLS. See
-  `docs/server.md`.
+  baseline, so who loads the client does not get it. See `docs/server.md`.
+- The server speaks TLS with `GRPCServer>>tlsSettings:`, which takes a
+  `GRPCTLSServerSettings`: a certificate and its key, from files or from memory. It can
+  ask its clients for a certificate, or require one. `GRPCServerCall>>clientCertificate`
+  tells the handler who calls. New files are taken for new connections while the server
+  runs. See `docs/server-tls.md`.
 - `GRPCHealthService` and `GRPCReflectionService`, the services that tools such as
-  grpcurl ask.
+  grpcurl ask. Reflection also has its older name `v1alpha`, for tools that ask only for
+  that one.
 - `https` works with servers that ask for HTTP/2 in the TLS handshake (ALPN), such as
   those of grpc-go. The TLS is that of OpenSSL, which the virtual machine brings. See
   `docs/connections.md`.
@@ -95,6 +100,9 @@ These can need a change in a program:
   connection, reads while it sends, gives credit back while it reads, and follows a
   change of the initial window of the server.
 - A deadline also stops a call that waits to send, and closes its socket.
+- A deadline no longer goes wrong when the clock of the virtual machine starts at 0
+  again, which it does after about six days. A call that ran over this moment could wait
+  for days, or end at once.
 - A reset, a GOAWAY and a closed connection each give an error that says which it
   was, and the reason the server gave.
 - A response that is not gRPC, such as the web page of a proxy, gives the status
