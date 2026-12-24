@@ -253,7 +253,13 @@ GRPCServerCertificatesTest >> testReloadWithoutTLS [
 
 { #category : 'helpers' }
 GRPCServerCertificatesTest >> write: aString to: aFileReference [
+	"Windows does not number its files, and tells their time in seconds. A file that is replaced within a second by one of the same size cannot be told from it there, so I write it again. A renewal comes weeks later."
 
-	aFileReference ensureDelete.
-	aFileReference writeStreamDo: [ :out | out nextPutAll: aString ]
+	| pem before |
+	pem := GRPCTLSPem file: aFileReference.
+	before := pem stamp.
+	[
+		aFileReference ensureDelete.
+		aFileReference writeStreamDo: [ :out | out nextPutAll: aString ].
+		pem stamp = before ] whileTrue: [ (Delay forMilliseconds: 100) wait ]
 ]
