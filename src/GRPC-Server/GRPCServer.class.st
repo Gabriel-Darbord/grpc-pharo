@@ -103,7 +103,7 @@ GRPCServer >> checkConnections [
 
 	self isOfThisSession ifFalse: [
 		^ [ self isOfThisSession ifFalse: [ self stop ] ] forkAt: handlerPriority named: 'gRPC server end' ].
-	self currentConnections do: [ :each | each checkTimeAt: GRPCServerTimer now ].
+	self currentConnections do: [ :each | each checkTimeAt: GRPCClock now ].
 	self lookAtCertificatesSoon.
 	timer after: 1000 do: [ self checkConnections ]
 ]
@@ -197,7 +197,7 @@ GRPCServer >> hasRoomForCall [
 GRPCServer >> initialize [
 
 	super initialize.
-	mutex := Mutex new.
+	mutex := GRPCHTTP2Mutex new.
 	methods := Dictionary new.
 	services := OrderedCollection new.
 	fileDescriptors := GRPCFileDescriptors new.
@@ -645,7 +645,7 @@ GRPCServer >> turnAway: aGRPCHTTP2ServerStream [
 GRPCServer >> waitUntil: aBlock within: aDuration [
 
 	| start |
-	start := GRPCServerTimer now.
-	[ aBlock value or: [ GRPCServerTimer now - start >= aDuration asMilliSeconds ] ] whileFalse: [
+	start := GRPCClock now.
+	[ aBlock value or: [ GRPCClock now - start >= aDuration asMilliSeconds ] ] whileFalse: [
 		allDone waitTimeoutMilliseconds: 50 ]
 ]

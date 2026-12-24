@@ -20,8 +20,8 @@ GRPCHTTP2ServerFrameStream >> discardInputFor: milliseconds [
 	| buffer socket start |
 	socket := stream socket ifNil: [ ^ self ].
 	buffer := ByteArray new: 4096.
-	start := GRPCServerTimer now.
-	[ socket isConnected and: [ GRPCServerTimer now - start < milliseconds ] ] whileTrue: [
+	start := GRPCClock now.
+	[ socket isConnected and: [ GRPCClock now - start < milliseconds ] ] whileTrue: [
 			socket dataAvailable
 				ifTrue: [ socket receiveAvailableDataInto: buffer ]
 				ifFalse: [ socket readSemaphore waitTimeoutMilliseconds: 50 ] ]

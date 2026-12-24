@@ -153,7 +153,7 @@ GRPCServerCertificatesTest >> testNewContextAfterADay [
 	context := certificates context.
 	3 timesRepeat: [ certificates look ].
 	self assert: certificates context identicalTo: context.
-	certificates instVarNamed: #openedAt put: GRPCServerTimer now - GRPCServerCertificates maximumAge.
+	certificates instVarNamed: #openedAt put: GRPCClock now - GRPCServerCertificates maximumAge.
 	certificates look.
 	self deny: certificates context equals: context
 ]

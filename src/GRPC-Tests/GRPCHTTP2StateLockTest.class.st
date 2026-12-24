@@ -67,6 +67,41 @@ GRPCHTTP2StateLockTest >> testChangesDoNotStartItsTimeAgain [
 ]
 
 { #category : 'tests' }
+GRPCHTTP2StateLockTest >> testClockThatStartsAgain [
+	"See GRPCTestClock. A change that comes after that moment is still in time."
+
+	GRPCTestClock during: [
+			[
+				(Delay forMilliseconds: 100) wait.
+				lock critical: [ state := 1 ].
+				(Delay forMilliseconds: 100) wait.
+				lock critical: [ state := 2 ] ] forkAt: Processor activePriority + 1.
+			self
+				assert: (lock
+						 critical: [ 'changed' ]
+						 when: [ state = 2 ]
+						 within: 5000
+						 ifTimedOut: [ 'too late' ])
+				equals: 'changed' ]
+]
+
+{ #category : 'tests' }
+GRPCHTTP2StateLockTest >> testStaysInOrderWhenAProcessIsStoppedBeforeItIsIn [
+	"It waits for another one that is in, and a deadline stops it there. With a Mutex, two were in from then on."
+
+	| holder leave process |
+	leave := Semaphore new.
+	holder := [ lock critical: [ leave wait ] ] forkAt: Processor activePriority + 1.
+	process := [ lock critical: [ ] ] forkAt: Processor activePriority + 1.
+	[ lock critical: [ ] ] valueWithin: 5 milliSeconds onTimeout: [ ].
+	[ lock critical: [ ] when: [ true ] ] valueWithin: 5 milliSeconds onTimeout: [ ].
+	process terminate.
+	leave signal.
+	self assertIsInOrder.
+	self assert: holder isTerminated
+]
+
+{ #category : 'tests' }
 GRPCHTTP2StateLockTest >> testStaysInOrderWhenAWaitingProcessIsStopped [
 
 	| process |

@@ -188,6 +188,22 @@ GRPCReflectionServiceTest >> testFilesOfTheServer [
 ]
 
 { #category : 'tests' }
+GRPCReflectionServiceTest >> testOlderName [
+	"Some tools ask only for v1alpha."
+
+	| answer request |
+	request := GRPCWireWriter streamContents: [ :writer | writer string: 'grpc.reflection.v1alpha.ServerReflection' at: 4 ].
+	self channel
+		openStream: ((GRPCRequest service: 'grpc.reflection.v1alpha.ServerReflection' method: 'ServerReflectionInfo')
+				 timeoutNanos: 5 * 1000 * 1000 * 1000;
+				 yourself)
+		during: [ :call |
+				call send: request.
+				answer := GRPCWireReader on: call receive ].
+	self assert: (self fileNamesIn: answer) equals: #( 'grpc/reflection/v1alpha/reflection.proto' )
+]
+
+{ #category : 'tests' }
 GRPCReflectionServiceTest >> testServices [
 	"Those that can be called, described or not"
 
@@ -196,5 +212,6 @@ GRPCReflectionServiceTest >> testServices [
 	answer := self ask: [ :request | request string: '' at: 7 ].
 	self
 		assert: (((answer messageAt: 6) allMessagesAt: 1) collect: [ :each | each stringAt: 1 ])
-		equals: #( 'demo.Bare' 'grpc.health.v1.Health' 'grpc.reflection.v1.ServerReflection' )
+		equals:
+		#( 'demo.Bare' 'grpc.health.v1.Health' 'grpc.reflection.v1.ServerReflection' 'grpc.reflection.v1alpha.ServerReflection' )
 ]

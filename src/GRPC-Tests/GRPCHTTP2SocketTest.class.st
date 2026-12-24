@@ -90,6 +90,32 @@ GRPCHTTP2SocketTest >> tearDown [
 ]
 
 { #category : 'tests' }
+GRPCHTTP2SocketTest >> testClockThatStartsAgainWhileItWaitsToWrite [
+	"See GRPCTestClock. The server reads nothing for 200 ms, which is far less than the timeout."
+
+	| bytes sent stream |
+	bytes := ByteArray new: 32 * 1024 * 1024.
+	self serve: [ :socket |
+			| buffer |
+			(Delay forMilliseconds: 200) wait.
+			buffer := ByteArray new: 1024 * 1024.
+			[ (socket receiveDataTimeout: 5 into: buffer) = 0 ] whileFalse ].
+	stream := transport
+		          openDefaultStreamTo: (GRPCEndpoint scheme: 'http' host: '127.0.0.1' port: listener localPort)
+		          timeoutSeconds: 5.
+	[
+		GRPCTestClock during: [
+				sent := 0.
+				[ sent < bytes size ] whileTrue: [
+						sent := sent + (stream socket
+							         sendSomeData: bytes
+							         startIndex: sent + 1
+							         count: bytes size - sent
+							         for: 5) ] ] ] ensure: [ stream close ].
+	self assert: sent equals: bytes size
+]
+
+{ #category : 'tests' }
 GRPCHTTP2SocketTest >> testClosesTheSocketOfTheCallItStops [
 	"A frame may be cut in the middle, so nobody may use the connection again."
 

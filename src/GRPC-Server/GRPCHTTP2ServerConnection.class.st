@@ -219,7 +219,7 @@ GRPCHTTP2ServerConnection >> hasStalledAt: now [
 GRPCHTTP2ServerConnection >> initialize [
 
 	super initialize.
-	mutex := Mutex new.
+	mutex := GRPCHTTP2Mutex new.
 	streams := Dictionary new.
 	closedStreams := GRPCHTTP2ClosedStreams new.
 	runningCallCount := lastStreamId := 0.
@@ -233,7 +233,7 @@ GRPCHTTP2ServerConnection >> initialize [
 	room := Semaphore new.
 	writerDone := Semaphore new.
 	isWriterIdle := isReaderWaiting := isStarted := isDraining := isClosing := isBroken := false.
-	openedAt := lastReadAt := lastCallAt := GRPCServerTimer now
+	openedAt := lastReadAt := lastCallAt := GRPCClock now
 ]
 
 { #category : 'testing' }
@@ -314,7 +314,7 @@ GRPCHTTP2ServerConnection >> noteIfOver: aGRPCHTTP2ServerStream [
 GRPCHTTP2ServerConnection >> noteProgress [
 	"A call has ended, or is answered. When no other is left, the process that reads may have to close me."
 
-	lastCallAt := GRPCServerTimer now.
+	lastCallAt := GRPCClock now.
 	self isOver ifTrue: [ frames stopWaiting ]
 ]
 
@@ -329,7 +329,7 @@ GRPCHTTP2ServerConnection >> open [
 	(frame isServerPreface and: [ frame isGoAway not ]) ifFalse: [
 		self signalProtocolError: 'The client did not start with SETTINGS' ].
 	self critical: [ frame receivedBy: self ].
-	lastReadAt := lastCallAt := GRPCServerTimer now.
+	lastReadAt := lastCallAt := GRPCClock now.
 	isStarted := true
 ]
 
@@ -393,14 +393,14 @@ GRPCHTTP2ServerConnection >> readNextFrame [
 		waitForRoom;
 		waitForFrame.
 	self isOver ifTrue: [ ^ self ].
-	frameStartedAt := GRPCServerTimer now.
+	frameStartedAt := GRPCClock now.
 	[
 		frame := frames nextFrame ifNil: [ ^ self noteBroken ].
 		self critical: [ frame receivedBy: self ] ]
 		on: GRPCHTTP2StreamError
 		do: [ :error | self critical: [ self rejectStream: error ] ].
 	frameStartedAt := pingedAt := nil.
-	lastReadAt := GRPCServerTimer now
+	lastReadAt := GRPCClock now
 ]
 
 { #category : 'receiving' }
@@ -720,7 +720,7 @@ GRPCHTTP2ServerConnection >> startDraining [
 
 	isDraining ifTrue: [ ^ self ].
 	isDraining := true.
-	pingedAt := GRPCServerTimer now.
+	pingedAt := GRPCClock now.
 	self
 		writeFrame:
 			(GRPCHTTP2GoAwayFrame lastStreamId: GRPCHTTP2FlowWindow maximumSize errorCode: GRPCHTTP2ErrorCode noError debugData: #[  ]);

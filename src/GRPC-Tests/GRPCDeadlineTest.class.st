@@ -17,6 +17,17 @@ GRPCDeadlineTest >> deadlineOf: nanosOrNil [
 ]
 
 { #category : 'tests' }
+GRPCDeadlineTest >> testClockThatStartsAgain [
+	"The milliseconds of the virtual machine start at 0 again after about six days. A call that runs at that moment has the rest of its time."
+
+	GRPCTestClock during: [
+			| deadline |
+			deadline := self deadlineOf: 60000 * 1000000.
+			(Delay forMilliseconds: 100) wait.
+			self assert: (deadline remainingMilliseconds between: 30000 and: 59950) ]
+]
+
+{ #category : 'tests' }
 GRPCDeadlineTest >> testCountsDownToZero [
 
 	| deadline |

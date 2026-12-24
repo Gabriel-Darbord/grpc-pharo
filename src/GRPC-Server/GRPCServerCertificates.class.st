@@ -57,7 +57,7 @@ GRPCServerCertificates >> initialize [
 { #category : 'private' }
 GRPCServerCertificates >> isCurrent: stamps [
 
-	^ (context isUsableWith: stamps) and: [ GRPCServerTimer now - openedAt < self class maximumAge ]
+	^ (context isUsableWith: stamps) and: [ GRPCClock now - openedAt < self class maximumAge ]
 ]
 
 { #category : 'renewing' }
@@ -78,7 +78,7 @@ GRPCServerCertificates >> reload [
 
 	mutex critical: [
 			context := settings newContext.
-			openedAt := GRPCServerTimer now.
+			openedAt := GRPCClock now.
 			reportedStamps := nil ]
 ]
 
