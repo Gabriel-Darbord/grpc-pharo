@@ -2,15 +2,15 @@
 
 Written by `interop/run.sh`. Run it again instead of editing this file.
 
-- Library: the directory `src` with the Git tree `2b0e75d8a148`
+- Library: the directory `src` with the Git tree `bee62614cd95`
 - Go: `google.golang.org/grpc/interop/server` and `client` v1.86.0
 - Image: Pharo14.0-SNAPSHOT.build.830.sha.869e4afb96.arch.64bit. The Pharo client and the Pharo server each run in one of their own.
 - OpenSSL: 3.6.0
 - Each case of the Pharo client: 100 calls, one after the other, each stopped after 3 seconds, unless its section says otherwise. A case ends at its first call that hangs.
 
-**The Pharo client passes 48 of 48 cases against the Go server without TLS, and 69 of 69 over TLS. It passes 48 of 48 against the Pharo server.**
+**The Pharo client passes 48 of 48 cases against the Go server without TLS, and 69 of 69 over TLS. It passes 48 of 48 against the Pharo server without TLS, and 48 of 48 over TLS.**
 
-**The Go client passes 16 of 16 cases against the Pharo server.**
+**The Go client passes 16 of 16 cases against the Pharo server without TLS, and 16 of 16 over TLS.**
 
 A case of the Pharo client passes when all its calls give what is expected, and none sends more DATA than the server had allowed by then. The sections before "The Pharo server" are about this client and the Go server.
 
@@ -252,59 +252,94 @@ The [HPACK test cases](https://github.com/http2jp/hpack-test-case) at `8a1406e7d
 
 ## The Pharo server
 
-It is `GRPCInteropServer`, without TLS, for the server of this library has none.
+It is `GRPCInteropServer`. It has one port without TLS, and three over TLS with a certificate that `interop/tls` makes for the run. The three differ in what they want of a client: one asks for no certificate, one asks for one, and one requires one. Where a table says only "over TLS", it is the first of them.
 
 ### With the Go client
 
-The Go client runs each case once, against each of the two servers. The soak cases repeat a large call, `channel_soak` with a new connection each time.
+The Go client runs each case once, against each of the servers. The soak cases repeat a large call, `channel_soak` with a new connection each time.
 
-| Case | Pharo server | Go server |
-|---|---|---|
-| empty_unary | pass | pass |
-| large_unary | pass | pass |
-| custom_metadata | pass | pass |
-| status_code_and_message | pass | pass |
-| special_status_message | pass | pass |
-| unimplemented_method | pass | pass |
-| unimplemented_service | pass | pass |
-| client_streaming | pass | pass |
-| server_streaming | pass | pass |
-| ping_pong | pass | pass |
-| empty_stream | pass | pass |
-| cancel_after_begin | pass | pass |
-| cancel_after_first_response | pass | pass |
-| timeout_on_sleeping_server | pass | pass |
-| rpc_soak | pass | pass |
-| channel_soak | pass | pass |
+| Case | Pharo server | Pharo server over TLS | Go server | Go server over TLS |
+|---|---|---|---|---|
+| empty_unary | pass | pass | pass | pass |
+| large_unary | pass | pass | pass | pass |
+| custom_metadata | pass | pass | pass | pass |
+| status_code_and_message | pass | pass | pass | pass |
+| special_status_message | pass | pass | pass | pass |
+| unimplemented_method | pass | pass | pass | pass |
+| unimplemented_service | pass | pass | pass | pass |
+| client_streaming | pass | pass | pass | pass |
+| server_streaming | pass | pass | pass | pass |
+| ping_pong | pass | pass | pass | pass |
+| empty_stream | pass | pass | pass | pass |
+| cancel_after_begin | pass | pass | pass | pass |
+| cancel_after_first_response | pass | pass | pass | pass |
+| timeout_on_sleeping_server | pass | pass | pass | pass |
+| rpc_soak | pass | pass | pass | pass |
+| channel_soak | pass | pass | pass | pass |
 
 ### With the Pharo client
 
 The cases of "Without TLS", against the Pharo server in another image.
 
-| Cases | Passed | Result |
-|---|---:|---|
-| Standard cases, unary | 8 of 8 | pass |
-| Standard cases, streaming | 11 of 11 | pass |
-| Health service | 1 of 1 | pass |
-| Upload size | 13 of 13 | pass |
-| Download size | 8 of 8 | pass |
-| Calls that share a connection | 7 of 7 | pass |
+| Server | Cases | Passed | Result |
+|---|---|---:|---|
+| without TLS | Standard cases, unary | 8 of 8 | pass |
+| without TLS | Standard cases, streaming | 11 of 11 | pass |
+| without TLS | Health service | 1 of 1 | pass |
+| without TLS | Upload size | 13 of 13 | pass |
+| without TLS | Download size | 8 of 8 | pass |
+| without TLS | Calls that share a connection | 7 of 7 | pass |
+| over TLS | Standard cases, unary | 8 of 8 | pass |
+| over TLS | Standard cases, streaming | 11 of 11 | pass |
+| over TLS | Health service | 1 of 1 | pass |
+| over TLS | Upload size | 13 of 13 | pass |
+| over TLS | Download size | 8 of 8 | pass |
+| over TLS | Calls that share a connection | 7 of 7 | pass |
+
+### Certificates and handshakes
+
+Clients that `interop/tls` runs, with certificates made for the run. All are clients of grpc-go, but for the ones whose name starts with "TLS": those speak only the TLS of Go, because grpc-go always offers `h2`. A client that has to be refused stands beside one that differs in this point only, and passes. One that passes also asks the server who called, and compares the subject, the names and the fingerprint with its certificate.
+
+| Certificate of the client | Client | Expected | The client got | The server says | Result |
+|---|---|---|---|---|---|
+| not asked | no certificate | passes | passes, called by nobody |  | pass |
+| not asked | a certificate that nobody asks for | passes | passes, called by nobody |  | pass |
+| not asked | TLS 1.2 only | passes | passes, called by nobody |  | pass |
+| not asked | TLS 1.1 only | refused | remote error: tls: protocol version not supported | GRPCTLSError: The TLS handshake failed: unsupported protocol | pass |
+| not asked | a client that expects another server name | refused | tls: failed to verify certificate: x509: certificate is valid for localhost, not other.example.test | GRPCTLSError: The TLS handshake failed: ssl/tls alert bad certificate | pass |
+| not asked | a client that trusts another authority | refused | tls: failed to verify certificate: x509: certificate signed by unknown authority | GRPCTLSError: The TLS handshake failed: ssl/tls alert bad certificate | pass |
+| not asked | TLS without ALPN | refused | the server says that it ends, and sends nothing | GRPCTLSError: The client did not offer HTTP/2 (h2) in the TLS handshake (ALPN), so it does not speak gRPC | pass |
+| not asked | TLS that offers http/1.1 only | refused | remote error: tls: no application protocol | GRPCTLSError: The TLS handshake failed: no application protocol | pass |
+| not asked | TLS that offers http/1.1 and h2 | passes | passes, and speaks HTTP/2 |  | pass |
+| asked | no certificate | passes | passes, called by nobody |  | pass |
+| asked | a good certificate | passes | passes, called by CN=grpc-pharo test |  | pass |
+| asked | a certificate of another authority | refused | remote error: tls: unknown certificate authority | GRPCTLSError: The certificate of the client is refused: no trusted authority has signed it, unable to get local issuer certificate | pass |
+| required | a good certificate | passes | passes, called by CN=grpc-pharo test |  | pass |
+| required | a good certificate, TLS 1.2 | passes | passes, called by CN=grpc-pharo test |  | pass |
+| required | no certificate | refused | remote error: tls: certificate required | GRPCTLSError: The TLS handshake failed: peer did not return a certificate | pass |
+| required | no certificate, TLS 1.2 | refused | remote error: tls: handshake failure | GRPCTLSError: The TLS handshake failed: peer did not return a certificate | pass |
+| required | a certificate of another authority | refused | remote error: tls: unknown certificate authority | GRPCTLSError: The certificate of the client is refused: no trusted authority has signed it, unable to get local issuer certificate | pass |
+| required | an expired certificate | refused | remote error: tls: expired certificate | GRPCTLSError: The certificate of the client is refused: certificate has expired | pass |
+| required | a certificate that is not valid yet | refused | remote error: tls: bad certificate | GRPCTLSError: The certificate of the client is refused: certificate is not yet valid or the system clock is incorrect | pass |
+| required | a certificate made for servers only | refused | remote error: tls: unsupported certificate | GRPCTLSError: The certificate of the client is refused: unsuitable certificate purpose | pass |
 
 ### With h2spec
 
 [h2spec](https://github.com/summerwind/h2spec) v2.6.0 sends what RFC 7540 and RFC 7541 allow and forbid, and looks at the answer. It runs with `--strict`, which adds what the RFC only recommends.
 
-| Part | Result |
-|---|---|
-| generic | 44 tests, 44 passed, 0 skipped, 0 failed |
-| http2 | 95 tests, 95 passed, 0 skipped, 0 failed |
-| hpack | 8 tests, 8 passed, 0 skipped, 0 failed |
+| Part | Without TLS | Over TLS |
+|---|---|---|
+| generic | 44 tests, 44 passed, 0 skipped, 0 failed | 44 tests, 44 passed, 0 skipped, 0 failed |
+| http2 | 95 tests, 95 passed, 0 skipped, 0 failed | 95 tests, 95 passed, 0 skipped, 0 failed |
+| hpack | 8 tests, 8 passed, 0 skipped, 0 failed | 8 tests, 8 passed, 0 skipped, 0 failed |
 
 ### Under load
 
-`interop/load` makes calls one at a time, then 100 at once on 1 connection and on 20, for up to 3s each. Then it opens 1000 connections and cuts each at a random moment, while other calls go on. It compares every answer with what it sent, and asks the server what is left at the end.
+`interop/load` makes calls one at a time, then 100 at once on 1 connection and on 20, for up to 3s each. Then it opens 1000 connections and cuts each at a random moment, while other calls go on. Over TLS, half of them are cut during the handshake. Others then send one byte and wait, or send random bytes instead of a handshake or in the middle of a call. It compares every answer with what it sent, and asks the server what is left at the end. The last line is a run in which the server gets a new certificate every 5s, for 15s: the connections that are open go on calling, and each new certificate has to be seen by new connections.
 
-Result: pass. No wrong answer, no failed call, and no connection or call is left.
+- Without TLS: pass. No wrong answer, no failed call, and no connection, call or session of OpenSSL is left.
+- Over TLS: pass. No wrong answer, no failed call, and no connection, call or session of OpenSSL is left.
+- With new certificates: pass. No wrong answer, no failed call, and no connection, call or session of OpenSSL is left.
 
 ## Not covered
 
