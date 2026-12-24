@@ -2,12 +2,21 @@
 
 ## Unreleased
 
-The client now streams calls in both directions, checks the certificate of a server,
-and works against the interoperability server of grpc-go, with and without TLS.
+There is now a server, which clients in every language can call. The client now
+streams calls in both directions, and checks the certificate of a server. Both work
+with the interoperability programs of grpc-go, the client also over TLS.
 `interop/REPORT.md` has the cases.
 
 ### Added
 
+- `GRPCServer` offers services, with one message or a stream in each direction. A
+  method is a block. The handler reads the metadata of the caller, sends its own, and
+  ends with a status. The deadline and the cancel of the caller end it. Every size,
+  count and wait of a client has a limit. It is in the group `server` of the
+  baseline, so who loads the client does not get it. It has no TLS. See
+  `docs/server.md`.
+- `GRPCHealthService` and `GRPCReflectionService`, the services that tools such as
+  grpcurl ask.
 - `https` works with servers that ask for HTTP/2 in the TLS handshake (ALPN), such as
   those of grpc-go. The TLS is that of OpenSSL, which the virtual machine brings. See
   `docs/connections.md`.
@@ -60,7 +69,7 @@ These can need a change in a program:
   `main` needs a change. `GRPCHTTP2SecureStream on: socket` now signals an error: use
   `on:settings:host:`, which says which server to accept. `sslSession` is gone, for the
   stream no longer uses the TLS of Zodiac.
-- On Linux, `https` no longer waits 40 ms or more in each connection for the server to
+- On Linux, a call no longer waits 40 ms or more, often several times, for the server to
   confirm a small write.
 - A deadline covers the whole call, from the search of the address on. Before, it
   limited each wait of the socket, so a call could take much longer.

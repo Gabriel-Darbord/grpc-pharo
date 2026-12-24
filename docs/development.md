@@ -6,10 +6,16 @@
 |---|---|
 | `GRPC-Core` | requests, responses, metadata, status, errors, and the envelope of messages |
 | `GRPC-HTTP2` | the transport: connections, frames, flow control, and HPACK |
-| `GRPC-Tests` | the tests |
+| `GRPC-Server` | the server: its side of HTTP/2, calls and handlers, health and reflection |
+| `GRPC-Tests` | the tests of the first two |
+| `GRPC-Server-Tests` | the tests of the server |
 
-The baseline has the groups `default`, which is also named `core`, `tests`, and
-`all`, which is both.
+The baseline has these groups:
+
+- `default`, which is also named `core`: the client;
+- `server`: the server, with what it needs of the client's packages;
+- `tests`: the tests, with what they test;
+- `all`: everything.
 
 ```smalltalk
 Metacello new
@@ -20,10 +26,10 @@ Metacello new
 
 ## Tests
 
-Run the package `GRPC-Tests`. The tests need no network, only sockets of the same
-machine.
+Run the packages `GRPC-Tests` and `GRPC-Server-Tests`. The tests need no network,
+only sockets of the same machine.
 
-Three classes stand for a server without TLS:
+Three classes stand for a server without TLS, in the tests of the client:
 
 - `GRPCHTTP2FakeServer` answers in memory what the client does. Its `stream` is
   the one to give to the client. It counts the windows of flow control, and fails
@@ -43,9 +49,21 @@ carries the bytes between the two sides itself.
 `GRPCHTTP2SocketTest` uses real sockets, for what only a socket shows, such as a
 wait that a deadline stops.
 
+The tests of the server have two clients. One is the client of this library. The
+other one, `GRPCHTTP2RawClient`, sends HTTP/2 frame by frame, also wrong ones, and
+shows what comes back. Subclasses of `GRPCServerTestCase` start a server of their own
+for each test. A test fails when its server leaves a connection, a call or a process
+behind.
+
 A fix comes with a test that fails without it. When the fault was found with a
 real server, [the interoperability cases](interoperability.md) are the place to
-show that it is gone, and a fake server the place to keep it so.
+show that it is gone, and a fake server or client the place to keep it so.
+
+## Descriptions inside the server
+
+`GRPCHealthService` and `GRPCReflectionService` hold the descriptions of their own
+services, as `protoc` writes them, for reflection to show. The comment of each method
+`fileDescriptorSet` names the file it was made from and its version.
 
 ## OpenSSL
 
@@ -65,7 +83,9 @@ in the older one.
 ## CI
 
 `ci.yml` runs the tests on every version of Pharo that the badge of the README
-names, except the one in development, and the interoperability cases. The check
+names, except the one in development. It also runs
+[the interoperability cases](interoperability.md): the Go client, h2spec and a short
+load against the server, and the client against both servers. The check
 `All jobs passed` is the one a merge waits for.
 
 `optional.yml` runs the tests on the Pharo in development, which can break for

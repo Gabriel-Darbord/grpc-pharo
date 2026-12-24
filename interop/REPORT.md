@@ -1,14 +1,18 @@
-# grpc-pharo against the Go interoperability server
+# grpc-pharo and grpc-go
 
 Written by `interop/run.sh`. Run it again instead of editing this file.
 
-- Library: the directory `src` with the Git tree `a62c5e55d90c`
-- Server: `google.golang.org/grpc/interop/server` v1.86.0
-- Image: Pharo14.0-SNAPSHOT.build.830.sha.869e4afb96.arch.64bit
+- Library: the directory `src` with the Git tree `2b0e75d8a148`
+- Go: `google.golang.org/grpc/interop/server` and `client` v1.86.0
+- Image: Pharo14.0-SNAPSHOT.build.830.sha.869e4afb96.arch.64bit. The Pharo client and the Pharo server each run in one of their own.
 - OpenSSL: 3.6.0
-- Each case: 100 calls, one after the other, each stopped after 3 seconds, unless its section says otherwise. A case ends at its first call that hangs.
+- Each case of the Pharo client: 100 calls, one after the other, each stopped after 3 seconds, unless its section says otherwise. A case ends at its first call that hangs.
 
-**48 of 48 cases pass without TLS, and 69 of 69 cases pass over TLS.** A case passes when all its calls give what is expected, and none sends more DATA than the server had allowed by then.
+**The Pharo client passes 48 of 48 cases against the Go server without TLS, and 69 of 69 over TLS. It passes 48 of 48 against the Pharo server.**
+
+**The Go client passes 16 of 16 cases against the Pharo server.**
+
+A case of the Pharo client passes when all its calls give what is expected, and none sends more DATA than the server had allowed by then. The sections before "The Pharo server" are about this client and the Go server.
 
 ## Without TLS
 
@@ -246,7 +250,69 @@ The [HPACK test cases](https://github.com/http2jp/hpack-test-case) at `8a1406e7d
 | swift-nio-hpack-huffman | 3,384 | pass |
 | swift-nio-hpack-plain-text | 3,384 | pass |
 
+## The Pharo server
+
+It is `GRPCInteropServer`, without TLS, for the server of this library has none.
+
+### With the Go client
+
+The Go client runs each case once, against each of the two servers. The soak cases repeat a large call, `channel_soak` with a new connection each time.
+
+| Case | Pharo server | Go server |
+|---|---|---|
+| empty_unary | pass | pass |
+| large_unary | pass | pass |
+| custom_metadata | pass | pass |
+| status_code_and_message | pass | pass |
+| special_status_message | pass | pass |
+| unimplemented_method | pass | pass |
+| unimplemented_service | pass | pass |
+| client_streaming | pass | pass |
+| server_streaming | pass | pass |
+| ping_pong | pass | pass |
+| empty_stream | pass | pass |
+| cancel_after_begin | pass | pass |
+| cancel_after_first_response | pass | pass |
+| timeout_on_sleeping_server | pass | pass |
+| rpc_soak | pass | pass |
+| channel_soak | pass | pass |
+
+### With the Pharo client
+
+The cases of "Without TLS", against the Pharo server in another image.
+
+| Cases | Passed | Result |
+|---|---:|---|
+| Standard cases, unary | 8 of 8 | pass |
+| Standard cases, streaming | 11 of 11 | pass |
+| Health service | 1 of 1 | pass |
+| Upload size | 13 of 13 | pass |
+| Download size | 8 of 8 | pass |
+| Calls that share a connection | 7 of 7 | pass |
+
+### With h2spec
+
+[h2spec](https://github.com/summerwind/h2spec) v2.6.0 sends what RFC 7540 and RFC 7541 allow and forbid, and looks at the answer. It runs with `--strict`, which adds what the RFC only recommends.
+
+| Part | Result |
+|---|---|
+| generic | 44 tests, 44 passed, 0 skipped, 0 failed |
+| http2 | 95 tests, 95 passed, 0 skipped, 0 failed |
+| hpack | 8 tests, 8 passed, 0 skipped, 0 failed |
+
+### Under load
+
+`interop/load` makes calls one at a time, then 100 at once on 1 connection and on 20, for up to 3s each. Then it opens 1000 connections and cuts each at a random moment, while other calls go on. It compares every answer with what it sent, and asks the server what is left at the end.
+
+Result: pass. No wrong answer, no failed call, and no connection or call is left.
+
 ## Not covered
 
-- The cases with compression, such as `server_compressed_streaming`: this server does not support it. The tests of the library cover it.
-- The cases for credentials of a user and for load balancers.
+These cases of the descriptions do not run, neither against the Go server nor against the Pharo server:
+
+- `client_compressed_unary`, `server_compressed_unary`, `client_compressed_streaming`, `server_compressed_streaming`: the Go client does not have them, and the Go server does not support them. The tests of the library cover compression on both sides.
+- `cacheable_unary`: it needs a proxy that caches, and the Go client does not have it.
+- `compute_engine_creds`, `jwt_token_creds`, `oauth2_auth_token`, `per_rpc_creds`, `google_default_credentials`, `compute_engine_channel_credentials`: they need TLS and an account.
+- `orca_per_rpc`, `orca_oob`: they are about the reports that a load balancer reads.
+- `max_concurrent_streams_connection_scaling`: it is about a client that opens more connections, and the Go client does not have it.
+- The cases that the descriptions only plan, such as `long_lived_channel` and `concurrent_large_unary`: no client has them.

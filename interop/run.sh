@@ -1,35 +1,42 @@
 #!/usr/bin/env bash
-# Runs the client of this checkout against the Go interoperability server, with
-# TLS and without, against the servers of interop/health and interop/tls, and the
-# HPACK test cases. Writes interop/REPORT.md, or the file given as the only
-# argument. Fails when a case does, and when the Go client does, after it has
-# written the report.
+# Runs the client and the server of this checkout against grpc-go and against
+# each other, the client also over TLS and against the HPACK test cases, and the
+# server against h2spec and a load of calls. Writes interop/REPORT.md, or the file
+# given as the only argument. Fails when a case does, and when the Go client does,
+# after it has written the report.
+#
+# The load is short. For a longer one, with its numbers on the output:
+#
+#   INTEROP_LOAD_FOR=1m INTEROP_LOAD_CUTS=10000 interop/run.sh other-file.md
 #
 # Needs go, git, curl and unzip. What it downloads is kept in
 # ~/.cache/grpc-pharo-interop (or $GRPC_INTEROP_CACHE); everything else lives in
-# a temporary directory, removed with the server and the image at the end.
+# a temporary directory, removed with the servers and the images at the end.
 set -euo pipefail
 
 HPACK_CASES=8a1406e7d14bfcb6c046021f13cc15cfb162726d
+H2SPEC=v2.6.0
+H2SPEC_COMMIT=70ac2294010887f48b18e2d64f5cccd48421fad1
 PHARO_IMAGE=Pharo14.0-SNAPSHOT.build.830.sha.869e4afb96.arch.64bit
 PHARO_SHA256=131109614ec7b781a3176bd2e3664b8b4b51baf1419c7eb64bd08bbad1f799b4
 
 here=$(cd "$(dirname "$0")" && pwd)
 checkout=$(dirname "$here")
-# interop/health and interop/tls are built with the version of grpc-go that go.mod
-# names, and the server and the client with the same one.
+load_calls=100 load_for=${INTEROP_LOAD_FOR:-3s} load_cuts=${INTEROP_LOAD_CUTS:-1000}
+# The programs in interop are built with the version of grpc-go that go.mod names,
+# and the server and the client with the same one.
 GRPC_GO=$(sed -n 's/^[[:space:]]*google.golang.org\/grpc \(v[0-9.]*\)$/\1/p' "$here/go.mod")
 [ -n "$GRPC_GO" ] || { echo "No version of grpc-go in $here/go.mod" >&2; exit 1; }
 report=${1:-$here/REPORT.md}
 case $report in /*) ;; *) report=$PWD/$report ;; esac
 cache=${GRPC_INTEROP_CACHE:-$HOME/.cache/grpc-pharo-interop}
 work=$(mktemp -d "${TMPDIR:-/tmp}/grpc-pharo-interop.XXXXXX")
-server_pid= tls_server_pid= health_pid= tls_pid= client_pid= image_pid=
+server_pid= tls_server_pid= health_pid= tls_pid= pharo_pid= client_pid= image_pid=
 
 stop() {
 	status=$?
 	trap - EXIT
-	for pid in $image_pid $client_pid $tls_pid $health_pid $tls_server_pid $server_pid; do end "$pid"; done
+	for pid in $image_pid $client_pid $pharo_pid $tls_pid $health_pid $tls_server_pid $server_pid; do end "$pid"; done
 	if [ $status -eq 0 ]; then
 		rm -rf "$work"
 	else
@@ -119,11 +126,54 @@ if [ ! -d "$hpack" ]; then
 	mv "$work/hpack" "$hpack"
 fi
 
-echo "Building the health service and the servers for TLS"
-(cd "$here" && go build -o "$work/health" ./health && go build -o "$work/tls" ./tls)
+# "go install" does not take it, for the path of the module lacks its /v2.
+h2spec=$cache/h2spec-$H2SPEC_COMMIT
+if [ ! -x "$h2spec" ]; then
+	echo "Building h2spec $H2SPEC"
+	git init -q "$work/h2spec"
+	git -C "$work/h2spec" fetch -q --depth 1 https://github.com/summerwind/h2spec "$H2SPEC_COMMIT"
+	git -C "$work/h2spec" checkout -q FETCH_HEAD
+	(cd "$work/h2spec" && go build -o "$work/h2spec.bin" ./cmd/h2spec)
+	mv "$work/h2spec.bin" "$h2spec"
+fi
+
+echo "Building the health service, the servers for TLS and the load program"
+(cd "$here" && go build -o "$work/health" ./health && go build -o "$work/tls" ./tls && go build -o "$work/load" ./load)
 # The certificates that grpc-go publishes for its tests.
 testdata=$(cd "$here" && go list -m -f '{{.Dir}}' google.golang.org/grpc)/testdata
 tls_name=foo.test.google.fr
+
+# --- The image, with this checkout and the harness. Two copies of it run: one is
+# --- the server, the other one the client.
+
+unzip -q "$image_zip" -d "$work/client"
+mv "$work"/client/*.image "$work/client/interop.image"
+mv "$work"/client/*.changes "$work/client/interop.changes"
+
+cat >"$work/load.st" <<SMALLTALK
+Metacello new baseline: 'GRPC'; repository: 'tonel://$checkout/src'; load: 'server'.
+Metacello new baseline: 'GRPCInterop'; repository: 'tonel://$here/src'; load.
+#( #GRPCInteropTest #GRPCInteropServerTest ) do: [ :name |
+	| result |
+	result := (Smalltalk globals at: name) suite run.
+	Transcript show: 'Tests of the harness: ', result printString; cr.
+	result hasPassed ifFalse: [ Error signal: 'The harness fails its own tests: ', result printString ] ].
+SMALLTALK
+echo 'GRPCInteropServer runFromEnvironment.' >"$work/server.st"
+echo 'GRPCInteropRunner runFromEnvironment.' >"$work/client.st"
+
+echo "Loading this checkout into an image"
+(cd "$work/client" && exec "$cache/vm/$vm" --headless interop.image st "$work/load.st" --save --quit) \
+	>"$work/load.log" 2>&1 &
+image_pid=$!
+if ! ends_within $image_pid 300 || ! wait $image_pid; then
+	tail -40 "$work/load.log" >&2
+	echo "The checkout does not load" >&2
+	exit 1
+fi
+image_pid=
+grep '^Tests of the harness' "$work/load.log"
+cp -R "$work/client" "$work/server"
 
 # --- The servers, on free ports of their choosing
 
@@ -142,67 +192,102 @@ port=$(listening $server_pid "$work/server.log" "$listens")
 tls_port=$(listening $tls_server_pid "$work/tls-server.log" "$listens")
 ports=$(listening $health_pid "$work/health.log" 's/^listening on \([0-9]*\), driven on \([0-9]*\)$/\1 \2/p')
 health_port=${ports% *} driver_port=${ports#* }
+(cd "$work/server" && exec "$cache/vm/$vm" --headless interop.image st "$work/server.st") \
+	>"$work/pharo.log" 2>&1 &
+pharo_pid=$!
+ports=$(listening $pharo_pid "$work/pharo.log" 's/^listening on \([0-9]*\), driven on \([0-9]*\)$/\1 \2/p')
+pharo_port=${ports% *} pharo_driver_port=${ports#* }
 tls_driver_port=$(listening $tls_pid "$work/tls.log" 's/^driven on \([0-9]*\)$/\1/p')
-echo "The server listens on port $port, and on port $tls_port over TLS"
+echo "The Go server listens on port $port, and on port $tls_port over TLS, its health service on port $health_port, the Pharo server on port $pharo_port"
 
-# --- The Go client, to know that the server gives what a case expects. It puts
-# --- no deadline on most of its calls, so the time limit is here.
+# --- The Go client, against each server. Against its own, it shows that the
+# --- server gives what a case expects. It puts no deadline on most of its calls,
+# --- so the time limit is here.
 
-reference=() reference_failed=
-# Takes the start of the variables for the report, then what tells the Go client
-# where the server is.
+go_client_cases="empty_unary large_unary custom_metadata status_code_and_message \
+special_status_message unimplemented_method unimplemented_service \
+client_streaming server_streaming ping_pong empty_stream \
+cancel_after_begin cancel_after_first_response timeout_on_sleeping_server \
+rpc_soak channel_soak"
+
+# What the image of the client reads, as NAME=VALUE
+results=("INTEROP_GO_CLIENT_CASES=$go_client_cases")
+failed_before=
+
+# Runs all cases against a server. The first two arguments start the names of the
+# results, and say who the server is. The others tell the client where it is.
 run_go_client() {
-	variables=$1
-	shift
-	for name in empty_unary large_unary custom_metadata status_code_and_message \
-		special_status_message unimplemented_method unimplemented_service \
-		client_streaming server_streaming ping_pong empty_stream \
-		cancel_after_begin cancel_after_first_response timeout_on_sleeping_server; do
-		"$go_bin/client" -server_host 127.0.0.1 "$@" -test_case $name \
-			>>"$work/client.log" 2>&1 &
+	local name result variables=$1 server=$2
+	shift 2
+	for name in $go_client_cases; do
+		"$go_bin/client" -server_host 127.0.0.1 "$@" -test_case "$name" \
+			>>"$work/go-client.log" 2>&1 &
 		client_pid=$!
-		if ! ends_within $client_pid 5; then
+		if ! ends_within $client_pid 10; then
 			end $client_pid
-			result="hangs, stopped after 5 seconds"
+			result="hangs, stopped after 10 seconds"
 		elif wait $client_pid; then
 			result=pass
 		else
 			result=FAIL
 		fi
 		client_pid=
-		[ "$result" = pass ] || reference_failed=yes
-		echo "Go client, $name: $result"
-		reference+=("${variables}_$name=$result")
+		[ "$result" = pass ] || failed_before=yes
+		echo "Go client, $server, $name: $result"
+		results+=("${variables}_$name=$result")
 	done
 }
-run_go_client INTEROP_REFERENCE -server_port "$port"
-echo "The Go client over TLS"
-run_go_client INTEROP_TLS_REFERENCE -server_port "$tls_port" \
+run_go_client INTEROP_REFERENCE "Go server" -server_port "$port"
+run_go_client INTEROP_TLS_REFERENCE "Go server over TLS" -server_port "$tls_port" \
 	-use_tls -use_test_ca -ca_file "$testdata/ca.pem" -server_host_override $tls_name
+run_go_client INTEROP_GO_CLIENT "Pharo server" -server_port "$pharo_port"
 
-# --- The client of this checkout, in a fresh image
+# --- The Pharo server against h2spec
 
-unzip -q "$image_zip" -d "$work/image"
-mv "$work"/image/*.image "$work/image/interop.image"
-mv "$work"/image/*.changes "$work/image/interop.changes"
+for part in generic http2 hpack; do
+	"$h2spec" "$part" --strict -h 127.0.0.1 -p "$pharo_port" >"$work/h2spec-$part.log" 2>&1 &
+	client_pid=$!
+	passed=
+	if ! ends_within $client_pid 120; then
+		end $client_pid
+	elif wait $client_pid; then
+		passed=yes
+	fi
+	client_pid=
+	result=$(sed -n 's/^\([0-9]* tests, .* failed\).*/\1/p' "$work/h2spec-$part.log")
+	if [ -z "$passed" ] || [ -z "$result" ]; then
+		cat "$work/h2spec-$part.log"
+		failed_before=yes
+	fi
+	result=${result:-does not end}
+	echo "h2spec, $part: $result"
+	results+=("INTEROP_H2SPEC_$part=$result")
+done
+
+# --- The Pharo server under load. Its limits of time are those of the program.
+
+if "$work/load" -address "127.0.0.1:$pharo_port" -driver "http://127.0.0.1:$pharo_driver_port" \
+	-calls "$load_calls" -for "$load_for" -cuts "$load_cuts"; then
+	result="pass. No wrong answer, no failed call, and no connection or call is left."
+else
+	result="**FAIL**"
+	failed_before=yes
+fi
+results+=("INTEROP_LOAD=$result")
+
+# --- The client of this checkout, against both servers
 
 tree=$(git -C "$checkout" rev-parse --short=12 HEAD:src)
 [ -z "$(git -C "$checkout" status --porcelain -- src)" ] || tree="$tree, with uncommitted changes"
 
-cat >"$work/run.st" <<SMALLTALK
-Metacello new baseline: 'GRPC'; repository: 'tonel://$checkout/src'; load.
-Metacello new baseline: 'GRPCInterop'; repository: 'tonel://$here/src'; load.
-((Smalltalk globals at: #GRPCInteropTest) suite run) in: [ :result |
-	Transcript show: 'Tests of the harness: ', result printString; cr.
-	result hasPassed ifFalse: [ Error signal: 'The harness fails its own tests: ', result printString ] ].
-(Smalltalk globals at: #GRPCInteropRunner) runFromEnvironment.
-SMALLTALK
-
-cd "$work/image"
-env "${reference[@]}" \
-	INTEROP_SERVER="http://127.0.0.1:$port" \
-	INTEROP_HEALTH="http://127.0.0.1:$health_port" \
-	INTEROP_HEALTH_DRIVER="http://127.0.0.1:$driver_port" \
+cd "$work/client"
+env "${results[@]}" \
+	INTEROP_GO_SERVER="http://127.0.0.1:$port" \
+	INTEROP_GO_HEALTH="http://127.0.0.1:$health_port" \
+	INTEROP_GO_HEALTH_DRIVER="http://127.0.0.1:$driver_port" \
+	INTEROP_PHARO_SERVER="http://127.0.0.1:$pharo_port" \
+	INTEROP_PHARO_HEALTH="http://127.0.0.1:$pharo_port" \
+	INTEROP_PHARO_HEALTH_DRIVER="http://127.0.0.1:$pharo_driver_port" \
 	INTEROP_TLS_SERVER="https://127.0.0.1:$tls_port" \
 	INTEROP_TLS_SERVER_NAME="$tls_name" \
 	INTEROP_TLS_AUTHORITIES="$testdata/ca.pem" \
@@ -213,8 +298,12 @@ env "${reference[@]}" \
 	INTEROP_HPACK_CASES="$hpack" \
 	INTEROP_HPACK_COMMIT="$HPACK_CASES" \
 	INTEROP_GRPC_GO="$GRPC_GO" \
-	INTEROP_PHARO="$PHARO_IMAGE" \
-	"$cache/vm/$vm" --headless interop.image st "$work/run.st" --quit \
+	INTEROP_H2SPEC_VERSION="$H2SPEC" \
+	INTEROP_LOAD_CALLS="$load_calls" \
+	INTEROP_LOAD_FOR="$load_for" \
+	INTEROP_LOAD_CUTS="$load_cuts" \
+	INTEROP_IMAGE="$PHARO_IMAGE" \
+	"$cache/vm/$vm" --headless interop.image st "$work/client.st" --quit \
 	>"$work/image.log" 2>&1 &
 image_pid=$!
 # Each call has its own limit in the image. This one is for the image itself.
@@ -227,15 +316,19 @@ elif ! wait $image_pid; then
 	failed=yes
 fi
 image_pid=
-grep -E '^(pass |FAIL |Tests of the harness|      )' "$work/image.log" || true
+grep -E '^(pass |FAIL |Against |      )' "$work/image.log" || true
 
 kill -0 $server_pid || { echo "The server stopped on its own" >&2; exit 1; }
 kill -0 $tls_server_pid || { echo "The server over TLS stopped on its own" >&2; exit 1; }
 kill -0 $health_pid || { echo "The health service stopped on its own" >&2; exit 1; }
 kill -0 $tls_pid || { echo "The servers of interop/tls stopped on their own" >&2; exit 1; }
+kill -0 $pharo_pid || { echo "The Pharo server stopped on its own" >&2; exit 1; }
+left=$(curl -fsS --max-time 30 "http://127.0.0.1:$pharo_driver_port/stop")
+echo "The Pharo server has stopped, with this left: $left"
+[ "$left" = "0 connections, 0 calls, 0 processes" ] || failed_before=yes
 if [ -n "$failed" ]; then
 	grep -q '^FAIL ' "$work/image.log" || tail -40 "$work/image.log" >&2
 	exit 1
 fi
-[ -z "$reference_failed" ] || { echo "The Go client fails against its own server" >&2; exit 1; }
+[ -z "$failed_before" ] || { echo "The Go client, h2spec, the load or the stop of the server failed, see above" >&2; exit 1; }
 echo "Wrote $report"

@@ -1,10 +1,10 @@
 "
-I load the interoperability harness. The grpc-pharo of the same checkout must be loaded before me:
+I load the interoperability harness. The grpc-pharo of the same checkout must be loaded before me, with its server:
 
 	Metacello new
 		baseline: 'GRPC';
 		repository: 'tonel://grpc-pharo/src';
-		load.
+		load: 'server'.
 	Metacello new
 		baseline: 'GRPCInterop';
 		repository: 'tonel://grpc-pharo/interop/src';

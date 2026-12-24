@@ -1,5 +1,5 @@
 "
-I watch the health service of grpc-go, which interop/health runs, and drive it: a status only changes once the client has seen the one before.
+I watch a health service and drive it: the one of grpc-go, which interop/health runs, or the one of GRPCInteropServer: a status only changes once the client has seen the one before.
 
 	health := GRPCInteropHealth endpoint: aGRPCEndpoint driverUrl: 'http://127.0.0.1:8080'.
 	health runTimes: 10 within: 3 seconds.
