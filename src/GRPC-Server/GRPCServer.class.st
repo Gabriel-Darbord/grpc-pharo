@@ -51,13 +51,13 @@ Class {
 
 { #category : 'private' }
 GRPCServer >> acceptConnection [
-	"Waits for a while. The system may have no socket left, and to ask again at once would take all the time of the image."
+	"Answers nil when none came for a while, or after an error."
 
-	^ [ listener waitForAcceptFor: 1 ]
+	^ [ listener waitForAcceptFor: 1 ifClosed: [ self signalListenerClosed ] ifTimedOut: nil ]
 		  on: Error
 		  do: [ :error |
 				  self handleError: error of: self.
-				  (Delay forMilliseconds: 100) wait.
+				  self ensureListener.
 				  nil ]
 ]
 
@@ -136,6 +136,20 @@ GRPCServer >> countStopDuring: aBlock [
 GRPCServer >> currentConnections [
 
 	^ mutex critical: [ connections asArray ]
+]
+
+{ #category : 'private' }
+GRPCServer >> ensureListener [
+	"After an error. The virtual machine closes the socket I listen on when the system could not accept a connection, for example because it has no file left for one. Without a new socket, I would refuse everybody from then on. To try again at once would take all the time of the image."
+
+	(Delay forMilliseconds: 100) wait.
+	[ listener isWaitingForConnection or: [ listener isConnected ] ] whileFalse: [
+			listener destroy.
+			listener := [ self openListenerOn: listeningPort ]
+				            on: GRPCTransportError
+				            do: [
+						            (Delay forMilliseconds: 100) wait.
+						            listener ] ]
 ]
 
 { #category : 'private' }
@@ -275,11 +289,16 @@ GRPCServer >> lookAtCertificatesSoon [
 
 { #category : 'private' }
 GRPCServer >> lookForConnections [
-	"The virtual machine hands over one connection each time it looks at its sockets, and while the image has work it looks only some fifty times a second. The next ones wait in a short queue of the system, which turns away what comes when it is full. To give up the processor for no time makes the virtual machine look now. One look can miss a connection when many other sockets have something new, so I ask a few times. The load of interop/load, with many connections cut at once, shows whether that is enough."
+	"The virtual machine hands over one connection each time it looks at its sockets, and while the image has work it looks only some fifty times a second. The next ones wait in a queue of the system, which turns away what comes when it is full: on macOS there are 128 places, whatever I ask for. Clients that connect and leave at once fill it between two looks.
 
-	5 timesRepeat: [
-			ProcessorScheduler relinquishProcessorForMicroseconds: 0.
-			listener isConnected ifTrue: [ ^ self ] ]
+	So I make the virtual machine look now, and again each millisecond until no connection has come for a while. To give up the processor for no time does that."
+
+	| end |
+	end := GRPCClock now + 20.
+	[
+		ProcessorScheduler relinquishProcessorForMicroseconds: 0.
+		listener isConnected or: [ GRPCClock now >= end ] ] whileFalse: [
+		listener waitForConnectionFor: 0.001 ifClosed: [ ^ self ] ifTimedOut: [ ] ]
 ]
 
 { #category : 'calls' }
@@ -391,19 +410,19 @@ GRPCServer >> openConnectionOn: aSocket [
 ]
 
 { #category : 'private' }
-GRPCServer >> openListener [
+GRPCServer >> openListenerOn: aPortNumber [
 
 	| socket |
 	socket := GRPCServerSocket newTCP.
 	[
 		socket
 			setOption: 'SO_REUSEADDR' value: 1;
-			listenOn: port backlogSize: 1024 interface: interface ]
+			listenOn: aPortNumber backlogSize: 1024 interface: interface ]
 		on: Error
 		do: [ :error |
 				socket destroy.
 				GRPCTransportError signal: ('The server cannot listen on port {1}: {2}' format: {
-							 port.
+							 aPortNumber.
 							 error messageText }) ].
 	^ socket
 ]
@@ -491,6 +510,15 @@ GRPCServer >> services [
 	^ services
 ]
 
+{ #category : 'private' }
+GRPCServer >> signalListenerClosed [
+	"The virtual machine no longer knows the reason."
+
+	GRPCTransportError signal:
+		('The system could not accept a connection, maybe because too many files are open. The server listens on port {1} again as soon as it can'
+			 format: { listeningPort })
+]
+
 { #category : 'starting' }
 GRPCServer >> start [
 	"Returns once I listen. Signals GRPCTransportError when the port is taken, GRPCTLSError when the certificate or its key cannot be used, and an Error while I run or stop."
@@ -500,7 +528,7 @@ GRPCServer >> start [
 	(isRunning or: [ self isStopping ]) ifTrue: [ self stop ].
 	self ensureSemaphores.
 	certificates := tlsSettings ifNotNil: [ GRPCServerCertificates settings: tlsSettings ].
-	listener := self openListener.
+	listener := self openListenerOn: port.
 	listeningPort := listener localPort.
 	session := Smalltalk session.
 	isRunning := true.

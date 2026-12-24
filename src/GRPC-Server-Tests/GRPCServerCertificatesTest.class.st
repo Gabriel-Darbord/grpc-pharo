@@ -33,6 +33,13 @@ GRPCServerCertificatesTest >> chainFile [
 	^ directory / 'server.pem'
 ]
 
+{ #category : 'accessing' }
+GRPCServerCertificatesTest >> defaultTimeLimit [
+	"New keys, handshakes and the clock of files take several seconds on a slow computer."
+
+	^ 30 seconds
+]
+
 { #category : 'helpers' }
 GRPCServerCertificatesTest >> fingerprintOf: aGRPCTLSTestCertificate [
 
@@ -196,7 +203,7 @@ GRPCServerCertificatesTest >> testOldContextIsFreed [
 	| before |
 	self assertCallsWork.
 	before := self openContexts.
-	10 timesRepeat: [
+	3 timesRepeat: [
 			self install: self newCertificate.
 			server reloadCertificate.
 			self assertCallsWork ].

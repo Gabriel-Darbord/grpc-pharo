@@ -101,6 +101,21 @@ GRPCServerTest >> testHandlerThatComputesDoesNotStopTheConnection [
 ]
 
 { #category : 'tests - start' }
+GRPCServerTest >> testListensAgainOnTheSamePort [
+	"The virtual machine closes the listener when the system cannot accept a connection. Here the test closes it."
+
+	| port |
+	self serve: 'Echo' unary: [ :message :call | message ].
+	port := server port.
+	(server instVarNamed: #listener) close.
+	self waitUntil: [ errors isNotEmpty and: [ (server instVarNamed: #listener) isWaitingForConnection ] ].
+	self assert: server port equals: port.
+	self assert: (self call: 'Echo' with: #[ 1 2 ]) payload equals: #[ 1 2 ].
+	self assert: errors size equals: 1.
+	self assert: errors first class equals: GRPCTransportError
+]
+
+{ #category : 'tests - start' }
 GRPCServerTest >> testListensOnThisComputerOnly [
 
 	server start.
@@ -373,6 +388,30 @@ GRPCServerTest >> testStopWithHandlerThatDoesNotEnd [
 		stop.
 	go signal.
 	self waitUntil: [ server runningCallCount = 0 and: [ server connectionCount = 0 ] ]
+]
+
+{ #category : 'tests - start' }
+GRPCServerTest >> testStopsWhileItCannotListen [
+	"Somebody else has the port meanwhile, so the server tries again and again."
+
+	| other port |
+	server start.
+	port := server port.
+	other := GRPCServer new port: port.
+	(server instVarNamed: #listener) close.
+	[
+		self waitUntil: [
+				[
+					other start.
+					true ]
+					on: GRPCTransportError
+					do: [ false ] ].
+		self waitUntil: [ errors isNotEmpty ].
+		(Delay forMilliseconds: 300) wait.
+		self assert: errors size equals: 1.
+		self assert: server isRunning.
+		server stop.
+		self deny: server isRunning ] ensure: [ other stop ]
 ]
 
 { #category : 'tests - limits' }
