@@ -16,10 +16,10 @@ Class {
 
 { #category : 'helpers' }
 GRPCHTTP2DuplexTest >> assertReadsWhileAWriteWaits [
-	"The writer has more than the system takes at once, so it waits with a part of its bytes in a buffer. What is read meanwhile must neither change them nor hold them up."
+	"The writer has more than the system takes at once, which is up to 10 MB on Linux, so it waits with a part of its bytes in a buffer. What is read meanwhile must neither change them nor hold them up."
 
 	| written done start received |
-	written := (1 to: 4 * 1024 * 1024) collect: [ :each | each \\ 251 ] as: ByteArray.
+	written := (1 to: 16 * 1024 * 1024) collect: [ :each | each \\ 251 ] as: ByteArray.
 	done := Semaphore new.
 	[
 		[
