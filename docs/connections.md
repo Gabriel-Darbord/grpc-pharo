@@ -106,7 +106,8 @@ transport tlsSettings
 
 The files are read when a connection first needs them, and again when one of them
 has changed. So a certificate can be renewed while the image runs. The password is
-never in an error, nor in what the settings print.
+in no error, no inspector, no log and no image that you save. After such an image is
+started again, give the password again.
 
 With `acceptAnyServerCertificate` the bytes are still encrypted, but anybody on the
 way can pretend to be the server, read the calls and change them. A server with a

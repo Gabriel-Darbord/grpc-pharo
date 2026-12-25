@@ -178,6 +178,22 @@ GRPCServerCertificatesTest >> testNewFiles [
 ]
 
 { #category : 'tests' }
+GRPCServerCertificatesTest >> testNewKeyFromMemoryThatIsWrong [
+	"The server says so, once, and keeps the certificate that it has."
+
+	| renewed |
+	renewed := self newCertificate.
+	server tlsSettings
+		certificatePem: renewed file contents
+		keyPem: (renewed keyFileWithPassword: 'open sesame') contents
+		password: 'open'.
+	self should: [ server reloadCertificate ] raise: GRPCTLSError.
+	self waitUntil: [ errors isNotEmpty ].
+	self assert: (errors first messageText includesSubstring: 'its password is wrong').
+	self assertShows: certificate
+]
+
+{ #category : 'tests' }
 GRPCServerCertificatesTest >> testNewSettings [
 	"The settings of a server that runs can change too."
 

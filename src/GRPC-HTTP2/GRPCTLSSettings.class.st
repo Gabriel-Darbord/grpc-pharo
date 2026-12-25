@@ -12,7 +12,7 @@ acceptAnyServerCertificate turns the whole check off. Then anybody on the way to
 
 I read the files when they are first needed, and again when one of them has changed. So a certificate can be renewed while the image runs.
 
-I never show the password of a key.
+I never show the password of a key, and keep it in a GRPCTLSSecret. An image that was saved and started again has lost it.
 "
 Class {
 	#name : 'GRPCTLSSettings',
@@ -82,11 +82,11 @@ GRPCTLSSettings >> clientCertificateFile: aFileReferenceOrString keyFile: anothe
 
 { #category : 'client' }
 GRPCTLSSettings >> clientCertificateFile: aFileReferenceOrString keyFile: anotherFileReferenceOrString password: aStringOrNil [
-	"For a key that is encrypted"
+	"For a key that is encrypted. An image that is saved does not hold the password, so give it again when the image has started."
 
 	clientCertificateFile := aFileReferenceOrString.
 	clientKeyFile := anotherFileReferenceOrString.
-	clientKeyPassword := aStringOrNil.
+	clientKeyPassword := aStringOrNil ifNotNil: [ GRPCTLSSecret from: aStringOrNil ].
 	self forgetContext
 ]
 
@@ -95,12 +95,6 @@ GRPCTLSSettings >> clientKeyFile [
 	"Without a file of its own, the key is looked for in the file of the certificate."
 
 	^ clientKeyFile ifNil: [ clientCertificateFile ]
-]
-
-{ #category : 'client' }
-GRPCTLSSettings >> clientKeyPassword [
-
-	^ clientKeyPassword
 ]
 
 { #category : 'context' }
@@ -147,7 +141,7 @@ GRPCTLSSettings >> isVerifying [
 GRPCTLSSettings >> key [
 	"The one of the client"
 
-	^ GRPCTLSKeyFile file: self clientKeyFile password: (clientKeyPassword ifNotNil: [ :password | GRPCTLSSecret from: password ])
+	^ GRPCTLSKeyFile file: self clientKeyFile password: clientKeyPassword
 ]
 
 { #category : 'server' }

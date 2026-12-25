@@ -59,6 +59,18 @@ GRPCSecureServerTest >> denyReachable: aString from: anObject [
 									toVisit add: value ] ] ] ]
 ]
 
+{ #category : 'helpers' }
+GRPCSecureServerTest >> logOf: aBlock [
+	"What Pharo writes to PharoDebug.log when nobody handles the error of the block"
+
+	| log |
+	self
+		should: aBlock
+		raise: GRPCTLSError
+		withExceptionDo: [ :error | log := String streamContents: [ :out | error signalerContext errorReportOn: out ] ].
+	^ log
+]
+
 { #category : 'tests' }
 GRPCSecureServerTest >> testCall [
 
@@ -75,6 +87,23 @@ GRPCSecureServerTest >> testCallInEachVersion [
 			stream := self connectWith: [ :context | context onlyVersion: version ].
 			self assert: stream session version equals: version.
 			self assert: stream session applicationProtocol equals: 'h2' ]
+]
+
+{ #category : 'tests - certificate' }
+GRPCSecureServerTest >> testCertificateAndKeyInOneText [
+	"The settings keep the certificates of the text, and not the key."
+
+	| both settings |
+	both := certificate keyFile contents , certificate file contents , certificate keyFile contents , authority file contents.
+	settings := GRPCTLSServerSettings certificatePem: both keyPem: both.
+	settings requireClientCertificatesOfPem: both.
+	self denyReachable: 'PRIVATE KEY' from: settings.
+	self denyReachable: certificate keyFile contents lines second from: settings.
+	settings askForNoClientCertificate.
+	server tlsSettings: settings.
+	server start.
+	self denyReachable: 'PRIVATE KEY' from: server.
+	self assertCallsWork
 ]
 
 { #category : 'tests - certificate' }
@@ -128,6 +157,24 @@ GRPCSecureServerTest >> testChangesOfKeysThatNobodyReads [
 	self assertCallsWork
 ]
 
+{ #category : 'tests - attacks' }
+GRPCSecureServerTest >> testChangesOfKeysWithoutEnd [
+	"The client reads the answers, so nothing fills up. Each change costs the server some work and carries no data."
+
+	| buffer stream |
+	buffer := ByteArray new: 65536.
+	stream := self connectWith: [ :context | context onlyVersion: 16r0304 ].
+	self
+		should: [
+				100000 timesRepeat: [
+						stream session updateKeys.
+						stream sendAll.
+						stream socket receiveNowInto: buffer ] ]
+		raise: NetworkError.
+	self waitUntil: [ server connectionCount = 0 ].
+	self assertCallsWork
+]
+
 { #category : 'tests' }
 GRPCSecureServerTest >> testChoosesAmongProtocols [
 
@@ -168,6 +215,20 @@ GRPCSecureServerTest >> testClientWithoutProtocol [
 	self should: [ self connectWith: [ :context | context offeredProtocols: #(  ) ] ] raise: GRPCTLSError.
 	self assertHandshakeErrorIncludes: 'did not offer HTTP/2'.
 	self assertCallsWork
+]
+
+{ #category : 'tests - certificate' }
+GRPCSecureServerTest >> testDamagedCertificateFromMemory [
+	"The key that follows a certificate without an end is not kept with it."
+
+	| damaged settings |
+	damaged := (certificate file contents lines allButLast copyWith: '') joinUsing: String lf.
+	settings := GRPCTLSServerSettings certificatePem: damaged , certificate keyFile contents keyPem: certificate keyFile contents.
+	self denyReachable: 'PRIVATE KEY' from: settings.
+	self assertStartFailsWith: settings because: 'The certificate of the server cannot be read from memory'.
+	self
+		assertStartFailsWith: (GRPCTLSServerSettings certificatePem: certificate keyFile contents keyPem: certificate keyFile contents)
+		because: 'The certificate of the server cannot be read from memory'
 ]
 
 { #category : 'tests - attacks' }
@@ -230,6 +291,24 @@ GRPCSecureServerTest >> testLargeMessages [
 	message := ByteArray new: 3 * 1024 * 1024 withAll: 7.
 	server start.
 	self assert: (self call: 'Say' with: message) payload equals: message
+]
+
+{ #category : 'tests - certificate' }
+GRPCSecureServerTest >> testLogHasNoSecret [
+	"The log has the variables of each method on the stack."
+
+	| keyFile log |
+	keyFile := certificate keyFileWithPassword: 'open sesame'.
+	log := self logOf: [
+			       server tlsSettings:
+				       (GRPCTLSServerSettings certificatePem: certificate file contents keyPem: keyFile contents password: 'abracadabra').
+			       server start ].
+	self deny: (log includesSubstring: 'abracadabra').
+	self deny: (log includesSubstring: 'PRIVATE KEY').
+	log := self logOf: [
+			       server tlsSettings: (GRPCTLSServerSettings certificateFile: certificate file keyFile: keyFile password: 'abracadabra').
+			       server start ].
+	self deny: (log includesSubstring: 'abracadabra')
 ]
 
 { #category : 'tests - refused' }
@@ -344,11 +423,10 @@ GRPCSecureServerTest >> testWrongPassword [
 		assertStartFailsWith: (GRPCTLSServerSettings certificateFile: certificate file keyFile: keyFile password: 'open')
 		because: 'The key of the server cannot be read from'.
 	self
-		assertStartFailsWith: (GRPCTLSServerSettings certificateFile: certificate file keyFile: keyFile)
-		because: 'The key of the server cannot be read from'.
+		assertStartFailsWith:
+		(GRPCTLSServerSettings certificatePem: certificate file contents keyPem: keyFile contents password: 'open')
+		because: 'this is no key in PEM, or its password is wrong'.
 	self
-		should: [ GRPCTLSServerSettings certificatePem: certificate file contents keyPem: keyFile contents password: 'open' ]
-		raise: GRPCTLSError
-		whoseDescriptionIncludes: 'The key cannot be read from memory'
-		description: 'A key is read when it is given'
+		assertStartFailsWith: (GRPCTLSServerSettings certificateFile: certificate file keyFile: keyFile password: 1234)
+		because: 'its password is not a text'
 ]

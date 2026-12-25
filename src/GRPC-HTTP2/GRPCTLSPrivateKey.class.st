@@ -3,7 +3,7 @@ I am the key of a certificate, given from memory. OpenSSL reads it at once and k
 
 	GRPCTLSPrivateKey fromPem: aStringOrByteArray password: nil
 
-I signal a GRPCTLSError when this is no key, or when the password is wrong. An image that was saved and started again has lost me, and obstacle says so.
+I signal no error when this is no key, or when the password is wrong. obstacle says so, and the context that needs me signals it. The key and the password are then no longer on the stack, which Pharo writes to PharoDebug.log. An image that was saved and started again has lost me, and obstacle says that too.
 
 GRPCTLSKeyFile has the same messages, for a key in a file.
 "
@@ -21,7 +21,7 @@ Class {
 { #category : 'instance creation' }
 GRPCTLSPrivateKey class >> fromPem: aStringOrByteArray password: aStringOrNil [
 
-	^ self new setPem: (GRPCTLSPem bytes: aStringOrByteArray) password: (aStringOrNil ifNil: [ '' ])
+	^ self new setPem: aStringOrByteArray password: (GRPCTLSSecret from: (aStringOrNil ifNil: [ '' ]))
 ]
 
 { #category : 'private' }
@@ -34,7 +34,25 @@ GRPCTLSPrivateKey >> crypto [
 GRPCTLSPrivateKey >> obstacle [
 	"Why I cannot be used, or nil"
 
+	handle ifNil: [ ^ 'this is no key in PEM, or its password is wrong' ].
 	^ handle isFree ifTrue: [ 'the image was started again, and the key has to be given again' ]
+]
+
+{ #category : 'private' }
+GRPCTLSPrivateKey >> open: aByteArray password: aGRPCTLSSecret [
+
+	| address bio |
+	self crypto clearErrors.
+	bio := self crypto newMemoryWith: aByteArray.
+	bio isNull ifTrue: [ ^ self ].
+	address := [ self crypto readKeyOf: bio password: aGRPCTLSSecret data ] ensure: [ self crypto freeBIO: bio ].
+	self crypto clearErrors.
+	address isNull ifTrue: [ ^ self ].
+	handle := GRPCOpenSSLHandle
+		          on: address
+		          library: self crypto
+		          freeSelector: #freeKey:
+		          owner: self
 ]
 
 { #category : 'accessing' }
@@ -44,21 +62,17 @@ GRPCTLSPrivateKey >> origin [
 ]
 
 { #category : 'initialization' }
-GRPCTLSPrivateKey >> setPem: aGRPCTLSPem password: aString [
+GRPCTLSPrivateKey >> setPem: aStringOrByteArray password: aGRPCTLSSecret [
+	"Signals nothing, see the comment of the class. The memory of an object that is gone is not empty, and a saved image can still have it. So I overwrite a copy that I made."
 
-	| secret |
-	secret := GRPCTLSSecret from: aString.
-	GRPCOpenSSLLibrary critical: [
-			self crypto clearErrors.
-			handle := GRPCOpenSSLHandle
-				          on: (self crypto readKeyFrom: aGRPCTLSPem password: secret data)
-				          library: self crypto
-				          freeSelector: #freeKey:
-				          owner: self.
-			secret free.
-			self crypto clearErrors ].
-	handle isFree ifTrue: [
-		GRPCTLSError signal: 'The key cannot be read from memory: this is no key in PEM, or its password is wrong' ]
+	| bytes |
+	[
+		bytes := aStringOrByteArray asByteArray.
+		aGRPCTLSSecret obstacle ifNil: [ GRPCOpenSSLLibrary critical: [ self open: bytes password: aGRPCTLSSecret ] ].
+		bytes == aStringOrByteArray ifFalse: [ bytes atAllPut: 0 ] ]
+		on: Error
+		do: [ :error | error return ].
+	aGRPCTLSSecret free
 ]
 
 { #category : 'accessing' }

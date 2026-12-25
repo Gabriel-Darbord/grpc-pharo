@@ -19,7 +19,7 @@ Class {
 { #category : 'instance creation' }
 GRPCTLSPem class >> bytes: aStringOrByteArray [
 
-	^ GRPCTLSPemBytes new setBytes: aStringOrByteArray asByteArray
+	^ GRPCTLSPemBytes new setText: aStringOrByteArray asString
 ]
 
 { #category : 'instance creation' }

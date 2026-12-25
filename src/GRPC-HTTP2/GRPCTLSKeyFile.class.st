@@ -40,9 +40,7 @@ GRPCTLSKeyFile >> crypto [
 GRPCTLSKeyFile >> obstacle [
 	"Why I cannot be read at all, or nil"
 
-	^ (password isNotNil and: [ password isLost ])
-		  ifTrue: [ 'the image was started again, and its password has to be given again' ]
-		  ifFalse: [ pem obstacle ]
+	^ (password ifNotNil: [ password obstacle ]) ifNil: [ pem obstacle ]
 ]
 
 { #category : 'accessing' }

@@ -71,7 +71,13 @@ an authority that the clients trust, and keep the key where only the image can r
 | `certificatePem: text keyPem: text password: 'secret'` | the same, with a key that is encrypted |
 
 All of them are PEM. The certificate of the server comes first, and then the ones between
-it and the authority. Most clients need these.
+it and the authority. Most clients need these. The same text can also be given twice, when
+it has both the certificates and the key. The server keeps only the certificates of it.
+
+These messages signal no error when a file, a key or a password is wrong. `start` does, and
+so does `reloadCertificate`. The reason is `PharoDebug.log`: when nobody handles an error,
+Pharo writes the variables of the methods on the stack there, and the key and the password
+would be among them.
 
 ## Certificates of clients
 
@@ -156,12 +162,17 @@ does not warn before that day.
 - A client can take up a session again with a ticket, which saves time. The server makes
   a new key for the tickets each day, and with each new certificate. A server that asks
   for certificates gives no tickets, so the certificate is checked on every connection.
-- A key and a password are in no error and no inspector. They are not in the file of the
-  image either. After such a file is started again, the server reads its key file again,
-  but a key from memory and a password have to be given again before `start`.
+- The library keeps no key and no password in an object of the image. So they are in no
+  error, no inspector, no log and no image that you save. After such an image is started
+  again, the server reads its key file again, but a key from memory and a password have to
+  be given again before `start`. What your own program holds is yours to protect: a text
+  with a key in one of your variables can be in all of these.
 - A handshake has the time `handshakeSeconds` of the [limits](server.md#limits), together
   with the first frames of HTTP/2. One that takes longer, or that sends something else
   than TLS, costs its own connection and no other.
+- A client can send messages of TLS that carry no data, for example to change its keys
+  again and again. The server ends the connection after about a hundred of them. A
+  connection that carries much data may have more.
 
 Errors of a handshake are silent, because anybody can cause as many as they like. To see
 them, for example while you set up a client:
@@ -185,6 +196,9 @@ server onHandshakeError: [ :error :connection |
   `maximumConnections` for `handshakeSeconds`. While they take all of them, others are
   turned away. When the server is open to the internet, limit the connections of each
   address in a firewall.
+- **A client that sends small frames without a pause.** PING of HTTP/2 is an example. The
+  server answers each, and this can hold up the calls of the others. It is so without TLS
+  too. A certificate that each client must have keeps strangers from doing it.
 - **What a caller may do.** The library tells the handler who calls. What this caller may
   do is for your program to decide.
 - **The names of services.** With reflection, everybody who can connect can read them.

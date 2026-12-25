@@ -68,10 +68,44 @@ GRPCTLSSettingsTest >> testDoesNotAskForAMissingPassword [
 ]
 
 { #category : 'tests' }
+GRPCTLSSettingsTest >> testForgetsThePasswordWithTheImage [
+	"Then the memory of OpenSSL is gone, and its addresses are null."
+
+	| certificate |
+	certificate := authority issueFor: 'DNS:client'.
+	settings
+		clientCertificateFile: certificate file
+		keyFile: (certificate keyFileWithPassword: 'open sesame')
+		password: 'open sesame'.
+	self assert: settings context isVerifying.
+	(settings instVarNamed: #clientKeyPassword) free.
+	settings certificateAuthoritiesFile: authority file.
+	self assertRefusedBecause: 'its password has to be given again'
+]
+
+{ #category : 'tests' }
 GRPCTLSSettingsTest >> testKeepsWhatItHasRead [
 
 	settings certificateAuthoritiesFile: authority file.
 	self assert: settings context identicalTo: settings context
+]
+
+{ #category : 'tests' }
+GRPCTLSSettingsTest >> testLogHasNoPassword [
+	"Pharo writes the stack of an error that nobody handles to PharoDebug.log, with the variables of each receiver and method."
+
+	| certificate log |
+	certificate := authority issueFor: 'DNS:client'.
+	settings
+		clientCertificateFile: certificate file
+		keyFile: (certificate keyFileWithPassword: 'the right one')
+		password: 'open sesame'.
+	self
+		should: [ settings context ]
+		raise: GRPCTLSError
+		withExceptionDo: [ :error | log := String streamContents: [ :out | error signalerContext errorReportOn: out ] ].
+	self assert: (log includesSubstring: 'GRPCTLSSettings>>context').
+	self deny: (log includesSubstring: 'sesame')
 ]
 
 { #category : 'tests' }
@@ -87,6 +121,22 @@ GRPCTLSSettingsTest >> testNeverShowsThePassword [
 	self deny: ((GRPCHTTP2Transport new
 			  tlsSettings: settings;
 			  yourself) printString includesSubstring: 'sesame')
+]
+
+{ #category : 'tests' }
+GRPCTLSSettingsTest >> testOverwritesItsCopyOfASecret [
+
+	| bytes crypto secret |
+	crypto := GRPCLibCrypto uniqueInstance.
+	bytes := 'sésame' utf8Encoded.
+	secret := GRPCTLSSecret new.
+	secret setBytes: bytes.
+	self assert: bytes equals: (ByteArray new: 7).
+	self assert: secret obstacle isNil.
+	self
+		assert: (GRPCOpenSSLLibrary critical: [ (crypto dataOf: (secret instVarNamed: #handle) address) copyFrom: 1 to: 8 ])
+		equals: 'sésame' utf8Encoded , #[ 0 ].
+	secret free
 ]
 
 { #category : 'tests' }

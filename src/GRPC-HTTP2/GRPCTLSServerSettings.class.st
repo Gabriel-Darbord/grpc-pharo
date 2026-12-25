@@ -14,7 +14,7 @@ Both refuse a certificate of another authority, one that has expired, and one th
 
 A server that runs looks at me every second. It takes a new file, and also a change that you make in me, for its next connections. See GRPCServer>>#reloadCertificate.
 
-I keep no key and no password in the image: see GRPCTLSPrivateKey and GRPCTLSSecret.
+I keep no key and no password in the image: see GRPCTLSPrivateKey and GRPCTLSSecret. I signal no error about them either. The server does when it starts, or takes a change of me.
 "
 Class {
 	#name : 'GRPCTLSServerSettings',

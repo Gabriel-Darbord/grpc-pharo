@@ -2,7 +2,10 @@
 I hold a password in the memory of OpenSSL and not in the image. An inspector, an error or a saved image shows no more of it than an address, and OpenSSL overwrites it when I am freed.
 
 	secret := GRPCTLSSecret from: 'the password of the key'.
-	secret isLost. ""true when the image was saved and started again: then it has to be given again""
+	secret obstacle. ""nil, or why it cannot be used: after the image was saved and started again, it has to be given again""
+	secret data
+
+I signal no error when I am made. The password would be on the stack, which Pharo writes to PharoDebug.log.
 "
 Class {
 	#name : 'GRPCTLSSecret',
@@ -37,23 +40,38 @@ GRPCTLSSecret >> data [
 { #category : 'freeing' }
 GRPCTLSSecret >> free [
 
-	handle free
+	handle ifNotNil: [ handle free ]
 ]
 
 { #category : 'testing' }
-GRPCTLSSecret >> isLost [
+GRPCTLSSecret >> obstacle [
+	"Why I cannot be used, or nil"
 
-	^ handle isFree
+	handle ifNil: [ ^ 'its password is not a text' ].
+	^ handle isFree ifTrue: [ 'the image was started again, and its password has to be given again' ]
+]
+
+{ #category : 'initialization' }
+GRPCTLSSecret >> setBytes: aByteArray [
+	"Overwrites them, for the memory of an object that is gone is not empty. C wants a zero at the end."
+
+	GRPCOpenSSLLibrary critical: [
+			handle := GRPCOpenSSLHandle
+				          on: (self crypto newMemoryWith: aByteArray)
+				          library: self crypto
+				          freeSelector: #freeBIO:
+				          owner: self.
+			self crypto write: handle address from: #[ 0 ] count: 1 ].
+	aByteArray atAllPut: 0
 ]
 
 { #category : 'initialization' }
 GRPCTLSSecret >> setText: aString [
+	"Signals nothing, see the comment of the class. Without OpenSSL, the context that needs me says so."
 
-	GRPCOpenSSLLibrary version. "signals when there is none"
-	GRPCOpenSSLLibrary critical: [
-			handle := GRPCOpenSSLHandle
-				          on: (self crypto newMemoryWith: aString utf8Encoded , #[ 0 ])
-				          library: self crypto
-				          freeSelector: #freeBIO:
-				          owner: self ]
+	[
+		GRPCOpenSSLLibrary version.
+		self setBytes: aString utf8Encoded ]
+		on: Error
+		do: [ :error | error return ]
 ]

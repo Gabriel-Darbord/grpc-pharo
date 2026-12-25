@@ -77,11 +77,15 @@ services, as `protoc` writes them, for reflection to show. The comment of each m
 
 The client and the server share one TLS. `GRPCTLSContext` holds what connections have in
 common, and `GRPCTLSSession` is one connection. Each has a subclass for the server.
-`GRPCTLSCertificate` and `GRPCTLSPrivateKey` read what is in a certificate and a key. They
-use OpenSSL through `GRPCLibSSL` and `GRPCLibCrypto`, and are all in the tag `TLS` of
-`GRPC-HTTP2`. `GRPCHTTP2SecureStream` moves the bytes and knows nothing of OpenSSL. To use
-another TLS, replace the classes of the tag, and keep the messages of the contexts and the
-sessions.
+`GRPCTLSCertificate` and `GRPCTLSPrivateKey` read what is in a certificate and a key.
+These classes use OpenSSL through `GRPCLibSSL` and `GRPCLibCrypto`, and are all in the
+tag `TLS` of `GRPC-HTTP2`. `GRPCHTTP2SecureStream` moves the bytes and knows nothing of
+OpenSSL. To use another TLS, replace the classes of the tag, and keep the messages of
+the contexts and the sessions.
+
+A method that has a key or a password among its arguments signals no error: Pharo writes
+the stack of an error to `PharoDebug.log`, with the arguments. Such a method keeps what
+went wrong, and `obstacle` tells it later.
 
 A block given to `GRPCOpenSSLLibrary class>>critical:` has OpenSSL for itself. It never
 waits for the network and signals no error. The comments of these classes say why.
