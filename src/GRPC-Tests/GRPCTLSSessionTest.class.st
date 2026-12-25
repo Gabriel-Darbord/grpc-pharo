@@ -130,6 +130,31 @@ GRPCTLSSessionTest >> testRefusesBytesThatWereChanged [
 ]
 
 { #category : 'tests' }
+GRPCTLSSessionTest >> testRefusesChangesOfKeysWithoutEnd [
+	"Data between them does not help. The error stays the same from then on."
+
+	self finishHandshake.
+	self
+		should: [
+				200 timesRepeat: [
+						server updateKeys.
+						self send: #[ 1 ] from: server to: client ] ]
+		raise: GRPCTLSError
+		whoseDescriptionIncludes: 'too many messages'
+		description: 'Each change of keys costs time'.
+	self should: [ client decryptInto: (ByteArray new: 10) startingAt: 1 count: 10 ] raise: GRPCTLSError
+]
+
+{ #category : 'tests' }
+GRPCTLSSessionTest >> testTakesChangesOfKeysNowAndThen [
+
+	self finishHandshake.
+	50 timesRepeat: [
+			server updateKeys.
+			self assert: (self send: #[ 1 2 3 ] from: server to: client) equals: #[ 1 2 3 ] ]
+]
+
+{ #category : 'tests' }
 GRPCTLSSessionTest >> testTellsAnEndFromACut [
 
 	self finishHandshake.

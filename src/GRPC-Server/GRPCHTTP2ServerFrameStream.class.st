@@ -15,7 +15,7 @@ Class {
 
 { #category : 'reading' }
 GRPCHTTP2ServerFrameStream >> discardInputFor: milliseconds [
-	"Reads what still comes, of any kind, until the client closes or the time is over."
+	"Reads what still comes, of any kind, until the client closes or the time is over. A client that never stops sending must not keep me busy, so I pause each time."
 
 	| buffer socket start |
 	socket := stream socket ifNil: [ ^ self ].
@@ -23,7 +23,9 @@ GRPCHTTP2ServerFrameStream >> discardInputFor: milliseconds [
 	start := GRPCClock now.
 	[ socket isConnected and: [ GRPCClock now - start < milliseconds ] ] whileTrue: [
 			socket dataAvailable
-				ifTrue: [ socket receiveAvailableDataInto: buffer ]
+				ifTrue: [
+						socket receiveAvailableDataInto: buffer.
+						(Delay forMilliseconds: 1) wait ]
 				ifFalse: [ socket readSemaphore waitTimeoutMilliseconds: 50 ] ]
 ]
 

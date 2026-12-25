@@ -36,13 +36,6 @@ Class {
 	#package : 'GRPC-HTTP2'
 }
 
-{ #category : 'constants' }
-GRPCHTTP2SecureStream class >> maximumWaitingAnswers [
-	"In bytes. More than the record that another process may be sending"
-
-	^ 65536
-]
-
 { #category : 'instance creation' }
 GRPCHTTP2SecureStream class >> on: aSocket [
 	"The messages of my superclass that open a connection also end here. None of them says which server to accept."
@@ -95,13 +88,13 @@ GRPCHTTP2SecureStream >> connect [
 
 { #category : 'private - in' }
 GRPCHTTP2SecureStream >> fillBytes: bytes startingAt: offset count: count [
-	"Reads what is here, without waiting. Answers the number of bytes, at most those of one record. A failure can have a message for the other side too, which says why."
+	"Reads what is here, without waiting. Answers the number of bytes, at most those of one record. TLS answers some messages by itself, and a failure can have a message for the other side too, which says why."
 
 	| read |
 	[
 		[ (read := session decryptInto: bytes startingAt: offset count: count) = 0 and: [ self receive ] ] whileTrue: [
-			self sendAnswers ].
-		self sendAnswers ]
+			self sendWithoutWaiting ].
+		self sendWithoutWaiting ]
 		on: GRPCTLSError
 		do: [ :error |
 				self sendWithoutWaiting.
@@ -285,15 +278,6 @@ GRPCHTTP2SecureStream >> sendAll [
 								 for: timeout) ] ].
 		session hasOutput ] whileTrue.
 	session isFree ifTrue: [ ConnectionClosed signal: 'The connection is closed' ]
-]
-
-{ #category : 'private - in' }
-GRPCHTTP2SecureStream >> sendAnswers [
-	"TLS answers a change of keys by itself. A side that asks for one after the other, and does not read the answers, would fill the memory."
-
-	self sendWithoutWaiting.
-	session outputCount > self class maximumWaitingAnswers ifTrue: [
-		GRPCTLSError signal: ('The {1} does not read what TLS answers' format: { session peerName }) ]
 ]
 
 { #category : 'private - out' }

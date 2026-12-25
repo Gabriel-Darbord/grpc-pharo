@@ -8,7 +8,7 @@ I am the client side of TLS on one connection, and GRPCTLSServerSession is the o
 
 Once handshake answers true, the server is checked, and applicationProtocol tells what it speaks. Then encrypt:from:count: and decryptInto:startingAt:count: do the work, with takeOutputInto: and receive:count: on the side of the network.
 
-OpenSSL works for me, with two buffers in memory (BIO) in the place of a socket. Reading can also make output: TLS answers some messages of the server by itself, for example when it changes its keys.
+OpenSSL works for me, with two buffers in memory (BIO) in the place of a socket. Reading can also make output: TLS answers some messages of the server by itself, for example when it changes its keys. I fail when the peer sends many messages without data: see GRPCTLSRecordCount.
 
 A process can encrypt while another one decrypts. An SSL of OpenSSL is not made for two processes at once, so each of my messages has OpenSSL for itself while it computes, and never waits meanwhile. After a failure I signal the same GRPCTLSError each time. Once I am freed, I signal ConnectionClosed.
 "
@@ -24,7 +24,8 @@ Class {
 		'isVerifying',
 		'isEstablished',
 		'hasEnded',
-		'failure'
+		'failure',
+		'received'
 	],
 	#category : 'GRPC-HTTP2-TLS',
 	#package : 'GRPC-HTTP2',
@@ -89,11 +90,14 @@ GRPCTLSSession >> checkServerName [
 
 { #category : 'private' }
 GRPCTLSSession >> countOf: result [
+	"When OpenSSL wants to read, it has worked through all that came."
 
 	| error |
 	result > 0 ifTrue: [ ^ result ].
 	error := self ssl errorOfConnection: handle address result: result.
-	error = self wantsRead ifTrue: [ ^ 0 ].
+	error = self wantsRead ifTrue: [
+			received isExcessive ifTrue: [ failure := self excessText ].
+			^ 0 ].
 	error = self hasNoMore
 		ifTrue: [ hasEnded := true ]
 		ifFalse: [ failure := self failureText ].
@@ -114,6 +118,7 @@ GRPCTLSSession >> decryptInto: aByteArray startingAt: start count: count [
 			  | read |
 			  read := self ssl read: address into: self buffer count: (count min: buffer size).
 			  read > 0 ifTrue: [
+					  (read < count or: [ read = buffer size ]) ifTrue: [ received noteData ].
 					  aByteArray
 						  replaceFrom: start
 						  to: start + read - 1
@@ -143,6 +148,12 @@ GRPCTLSSession >> end [
 
 	(isEstablished and: [ failure isNil ]) ifFalse: [ ^ self ].
 	GRPCOpenSSLLibrary critical: [ handle isFree ifFalse: [ self ssl shutdown: handle address ] ]
+]
+
+{ #category : 'private' }
+GRPCTLSSession >> excessText [
+
+	^ 'The {1} sends too many messages of TLS without data' format: { self peerName }
 ]
 
 { #category : 'private' }
@@ -198,7 +209,8 @@ GRPCTLSSession >> initialize [
 
 	super initialize.
 	isEstablished := false.
-	hasEnded := false
+	hasEnded := false.
+	received := GRPCTLSRecordCount new
 ]
 
 { #category : 'private - opening' }
@@ -298,6 +310,7 @@ GRPCTLSSession >> protocolRefusalText [
 { #category : 'network' }
 GRPCTLSSession >> receive: aByteArray count: count [
 
+	received add: aByteArray size: count.
 	self whileOpen: [ :address | self crypto write: input from: aByteArray count: count ]
 ]
 
