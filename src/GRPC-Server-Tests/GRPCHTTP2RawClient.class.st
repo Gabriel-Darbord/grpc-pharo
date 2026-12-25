@@ -38,6 +38,20 @@ GRPCHTTP2RawClient class >> connectTo: portInteger [
 	^ self new connectTo: portInteger
 ]
 
+{ #category : 'instance creation' }
+GRPCHTTP2RawClient class >> connectTo: portInteger settings: aGRPCTLSSettings [
+	"Over TLS"
+
+	^ self new connectTo: portInteger settings: aGRPCTLSSettings
+]
+
+{ #category : 'instance creation' }
+GRPCHTTP2RawClient class >> onSocket: aSocket [
+	"For a test that uses the socket itself"
+
+	^ self new setStream: (ZdcSocketStream on: aSocket)
+]
+
 { #category : 'reading' }
 GRPCHTTP2RawClient >> answerNextPing [
 
@@ -52,15 +66,31 @@ GRPCHTTP2RawClient >> close [
 	stream socket destroy
 ]
 
+{ #category : 'private' }
+GRPCHTTP2RawClient >> connect: aSocket to: portInteger [
+
+	^ aSocket
+		  connectTo: #[ 127 0 0 1 ] port: portInteger waitForConnectionFor: 5;
+		  yourself
+]
+
 { #category : 'connecting' }
 GRPCHTTP2RawClient >> connectTo: portInteger [
 
-	| socket |
-	socket := Socket newTCP.
-	socket connectTo: #[ 127 0 0 1 ] port: portInteger waitForConnectionFor: 5.
-	stream := (ZdcSocketStream on: socket)
-		          timeout: 5;
-		          yourself
+	stream := ZdcSocketStream on: (self connect: Socket newTCP to: portInteger).
+	stream timeout: 5
+]
+
+{ #category : 'connecting' }
+GRPCHTTP2RawClient >> connectTo: portInteger settings: aGRPCTLSSettings [
+
+	stream := GRPCHTTP2SecureStream
+		          on: (self connect: GRPCHTTP2Socket newTCP to: portInteger)
+		          settings: aGRPCTLSSettings
+		          host: '127.0.0.1'.
+	stream
+		timeout: 5;
+		connect
 ]
 
 { #category : 'accessing' }
@@ -207,4 +237,10 @@ GRPCHTTP2RawClient >> sendMessage: aByteArray onStream: streamInteger endStream:
 			 streamId: streamInteger
 			 payload: (GRPCMessageFramer frameMessage: aByteArray compressed: false)
 			 endStream: aBoolean)
+]
+
+{ #category : 'initialization' }
+GRPCHTTP2RawClient >> setStream: aStream [
+
+	stream := aStream
 ]

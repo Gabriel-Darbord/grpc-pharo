@@ -60,14 +60,6 @@ GRPCServerTimerTest >> testErrorInOneBlock [
 ]
 
 { #category : 'tests' }
-GRPCServerTimerTest >> testNowCountsFromAnEpoch [
-	"And not from the start of the virtual machine, whose clock also starts again after some six days"
-
-	self assert: (GRPCServerTimer now - (Time microsecondClockValue // 1000)) abs < 1000.
-	self assert: GRPCServerTimer now > (2 raisedTo: 40)
-]
-
-{ #category : 'tests' }
 GRPCServerTimerTest >> testOrder [
 
 	| done order |
@@ -90,6 +82,28 @@ GRPCServerTimerTest >> testStartAgainLeavesOneProcess [
 	first := timer instVarNamed: #process.
 	timer startAt: Processor userSchedulingPriority + 1.
 	self assert: first isTerminated
+]
+
+{ #category : 'tests' }
+GRPCServerTimerTest >> testStaysInOrderWhenAWaitingProcessIsStopped [
+	"A handler that has less time than it needs, just while another one sets a deadline. With a Mutex, two were in from then on."
+
+	| inside leave mutex most |
+	mutex := timer instVarNamed: #mutex.
+	leave := Semaphore new.
+	[ mutex critical: [ leave wait ] ] forkAt: Processor activePriority + 1.
+	[ timer after: 60000 do: [ ] ] valueWithin: 5 milliSeconds onTimeout: [ ].
+	leave signal.
+	inside := most := 0.
+	3 timesRepeat: [
+			[
+				mutex critical: [
+						inside := inside + 1.
+						most := most max: inside.
+						(Delay forMilliseconds: 5) wait.
+						inside := inside - 1 ] ] forkAt: Processor activePriority + 1 ].
+	mutex critical: [ ].
+	self assert: most equals: 1
 ]
 
 { #category : 'tests' }

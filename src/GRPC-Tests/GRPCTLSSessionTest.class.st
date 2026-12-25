@@ -130,6 +130,31 @@ GRPCTLSSessionTest >> testRefusesBytesThatWereChanged [
 ]
 
 { #category : 'tests' }
+GRPCTLSSessionTest >> testRefusesChangesOfKeysWithoutEnd [
+	"Data between them does not help. The error stays the same from then on."
+
+	self finishHandshake.
+	self
+		should: [
+				200 timesRepeat: [
+						server updateKeys.
+						self send: #[ 1 ] from: server to: client ] ]
+		raise: GRPCTLSError
+		whoseDescriptionIncludes: 'too many messages'
+		description: 'Each change of keys costs time'.
+	self should: [ client decryptInto: (ByteArray new: 10) startingAt: 1 count: 10 ] raise: GRPCTLSError
+]
+
+{ #category : 'tests' }
+GRPCTLSSessionTest >> testTakesChangesOfKeysNowAndThen [
+
+	self finishHandshake.
+	50 timesRepeat: [
+			server updateKeys.
+			self assert: (self send: #[ 1 2 3 ] from: server to: client) equals: #[ 1 2 3 ] ]
+]
+
+{ #category : 'tests' }
 GRPCTLSSessionTest >> testTellsAnEndFromACut [
 
 	self finishHandshake.
@@ -137,4 +162,29 @@ GRPCTLSSessionTest >> testTellsAnEndFromACut [
 	server end.
 	self carryFrom: server to: client then: [ client decryptInto: (ByteArray new: 10) startingAt: 1 count: 10 ].
 	self assert: client hasEnded
+]
+
+{ #category : 'tests' }
+GRPCTLSSessionTest >> testTerminatedWhileOpenSSLAsks [
+	"OpenSSL is half way through a function when it asks for the protocol. The process that waits for the handshake goes, and frees the session. OpenSSL must finish first."
+
+	| accepting ended wasFreeInside |
+	ended := Semaphore new.
+	testServer certificate: testServer certificate with: [ :context |
+			context answerProtocolWith: [
+					[ accepting terminate ] forkAt: Processor activePriority + 1.
+					(Delay forMilliseconds: 50) wait.
+					wasFreeInside := server isFree.
+					2 ] ].
+	self freeSessions.
+	self newSessions.
+	client handshake.
+	accepting := [
+		             [ self carryFrom: client to: server then: [ server handshake ] ] ensure: [
+				             server free.
+				             ended signal ] ] newProcess.
+	accepting resume.
+	self deny: (ended waitTimeoutSeconds: 5).
+	self assert: server isFree.
+	self deny: wasFreeInside
 ]

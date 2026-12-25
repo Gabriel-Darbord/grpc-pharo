@@ -28,7 +28,7 @@ BaselineOfGRPC >> baselineCommon: spec [
 		package: 'GRPC-HTTP2' with: [ spec requires: #( 'GRPC-Core' ) ];
 		package: 'GRPC-Server' with: [ spec requires: #( 'GRPC-HTTP2' ) ];
 		package: 'GRPC-Tests' with: [ spec requires: #( 'GRPC-Core' 'GRPC-HTTP2' ) ];
-		package: 'GRPC-Server-Tests' with: [ spec requires: #( 'GRPC-Server' ) ].
+		package: 'GRPC-Server-Tests' with: [ spec requires: #( 'GRPC-Server' 'GRPC-Tests' ) ].
 
 	spec
 		group: 'default' with: #( 'core' );

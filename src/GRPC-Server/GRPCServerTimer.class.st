@@ -23,19 +23,12 @@ Class {
 	#package : 'GRPC-Server'
 }
 
-{ #category : 'accessing' }
-GRPCServerTimer class >> now [
-	"In milliseconds. Not Time millisecondClockValue: that one starts at 0 again with each virtual machine, and after some six days, so a server would wait for a time that does not come."
-
-	^ Time microsecondClockValue // 1000
-]
-
 { #category : 'scheduling' }
 GRPCServerTimer >> after: milliseconds do: aBlock [
 	"Answers an entry that can be cancelled."
 
 	| entry |
-	entry := GRPCServerTimerEntry timer: self time: self class now + milliseconds block: aBlock.
+	entry := GRPCServerTimerEntry timer: self time: GRPCClock now + milliseconds block: aBlock.
 	mutex critical: [
 			entries add: entry.
 			entries first == entry ifTrue: [ wakeUp signal ] ].
@@ -53,7 +46,7 @@ GRPCServerTimer >> endProcess [
 GRPCServerTimer >> initialize [
 
 	super initialize.
-	mutex := Mutex new.
+	mutex := GRPCHTTP2Mutex new.
 	self reset
 ]
 
@@ -61,7 +54,7 @@ GRPCServerTimer >> initialize [
 GRPCServerTimer >> millisecondsToNext [
 	"nil when there is nothing to run"
 
-	^ mutex critical: [ entries ifNotEmpty: [ entries first time - self class now max: 0 ] ifEmpty: [ nil ] ]
+	^ mutex critical: [ entries ifNotEmpty: [ entries first time - GRPCClock now max: 0 ] ifEmpty: [ nil ] ]
 ]
 
 { #category : 'private' }
@@ -94,7 +87,7 @@ GRPCServerTimer >> removeNextDue [
 	"Answers the first entry whose time has come, or nil."
 
 	mutex critical: [
-			(entries isEmpty or: [ entries first time > self class now ]) ifTrue: [ ^ nil ].
+			(entries isEmpty or: [ entries first time > GRPCClock now ]) ifTrue: [ ^ nil ].
 			^ entries removeFirst ]
 ]
 

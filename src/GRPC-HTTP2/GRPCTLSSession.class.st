@@ -1,5 +1,5 @@
 "
-I am the client side of TLS on one connection. I only compute: I never touch the network. What comes from the server is given to me, and what goes to the server is taken from me.
+I am the client side of TLS on one connection, and GRPCTLSServerSession is the other side. I only compute: I never touch the network. What comes from the peer is given to me, and what goes to it is taken from me.
 
 	session := GRPCTLSSettings new context newSessionFor: 'example.com'.
 	session handshake. ""false: I need an answer of the server first""
@@ -8,7 +8,7 @@ I am the client side of TLS on one connection. I only compute: I never touch the
 
 Once handshake answers true, the server is checked, and applicationProtocol tells what it speaks. Then encrypt:from:count: and decryptInto:startingAt:count: do the work, with takeOutputInto: and receive:count: on the side of the network.
 
-OpenSSL works for me, with two buffers in memory (BIO) in the place of a socket. Reading can also make output: TLS answers some messages of the server by itself, for example when it changes its keys.
+OpenSSL works for me, with two buffers in memory (BIO) in the place of a socket. Reading can also make output: TLS answers some messages of the server by itself, for example when it changes its keys. I fail when the peer sends many messages without data: see GRPCTLSRecordCount.
 
 A process can encrypt while another one decrypts. An SSL of OpenSSL is not made for two processes at once, so each of my messages has OpenSSL for itself while it computes, and never waits meanwhile. After a failure I signal the same GRPCTLSError each time. Once I am freed, I signal ConnectionClosed.
 "
@@ -24,7 +24,8 @@ Class {
 		'isVerifying',
 		'isEstablished',
 		'hasEnded',
-		'failure'
+		'failure',
+		'received'
 	],
 	#category : 'GRPC-HTTP2-TLS',
 	#package : 'GRPC-HTTP2',
@@ -74,12 +75,29 @@ GRPCTLSSession >> attempt: aBlock [
 ]
 
 { #category : 'private' }
+GRPCTLSSession >> buffer [
+	"For one record of data. The handshake does not need it. Whoever asks has OpenSSL for itself."
+
+	^ buffer ifNil: [ buffer := ByteArray new: self class maxRecordSize ]
+]
+
+{ #category : 'private - opening' }
+GRPCTLSSession >> checkServerName [
+
+	(isVerifying and: [ serverName isEmpty ]) ifTrue: [
+		GRPCTLSError signal: 'The server has no name that its certificate could have' ]
+]
+
+{ #category : 'private' }
 GRPCTLSSession >> countOf: result [
+	"When OpenSSL wants to read, it has worked through all that came."
 
 	| error |
 	result > 0 ifTrue: [ ^ result ].
 	error := self ssl errorOfConnection: handle address result: result.
-	error = self wantsRead ifTrue: [ ^ 0 ].
+	error = self wantsRead ifTrue: [
+			received isExcessive ifTrue: [ failure := self excessText ].
+			^ 0 ].
 	error = self hasNoMore
 		ifTrue: [ hasEnded := true ]
 		ifFalse: [ failure := self failureText ].
@@ -98,8 +116,9 @@ GRPCTLSSession >> decryptInto: aByteArray startingAt: start count: count [
 
 	^ self attempt: [ :address |
 			  | read |
-			  read := self ssl read: address into: buffer count: (count min: buffer size).
+			  read := self ssl read: address into: self buffer count: (count min: buffer size).
 			  read > 0 ifTrue: [
+					  (read < count or: [ read = buffer size ]) ifTrue: [ received noteData ].
 					  aByteArray
 						  replaceFrom: start
 						  to: start + read - 1
@@ -114,7 +133,7 @@ GRPCTLSSession >> encrypt: aByteArray from: start count: count [
 
 	| written |
 	written := self attempt: [ :address |
-			           buffer
+			           self buffer
 				           replaceFrom: 1
 				           to: count
 				           with: aByteArray
@@ -129,6 +148,12 @@ GRPCTLSSession >> end [
 
 	(isEstablished and: [ failure isNil ]) ifFalse: [ ^ self ].
 	GRPCOpenSSLLibrary critical: [ handle isFree ifFalse: [ self ssl shutdown: handle address ] ]
+]
+
+{ #category : 'private' }
+GRPCTLSSession >> excessText [
+
+	^ 'The {1} sends too many messages of TLS without data' format: { self peerName }
 ]
 
 { #category : 'private' }
@@ -153,9 +178,9 @@ GRPCTLSSession >> free [
 
 { #category : 'handshake' }
 GRPCTLSSession >> handshake [
-	"Answers whether it is finished. If not, the server has to answer first."
+	"Answers whether it is finished. If not, the other side has to answer first."
 
-	isEstablished ifFalse: [ isEstablished := (self attempt: [ :address | self ssl connect: address ]) > 0 ].
+	isEstablished ifFalse: [ isEstablished := (self attempt: [ :address | self stepHandshakeOf: address ]) > 0 ].
 	^ isEstablished
 ]
 
@@ -176,7 +201,7 @@ GRPCTLSSession >> hasNoMore [
 { #category : 'network' }
 GRPCTLSSession >> hasOutput [
 
-	^ GRPCOpenSSLLibrary critical: [ handle isFree not and: [ (self crypto pendingCountOf: output) > 0 ] ]
+	^ self outputCount > 0
 ]
 
 { #category : 'initialization' }
@@ -185,7 +210,7 @@ GRPCTLSSession >> initialize [
 	super initialize.
 	isEstablished := false.
 	hasEnded := false.
-	buffer := ByteArray new: self class maxRecordSize
+	received := GRPCTLSRecordCount new
 ]
 
 { #category : 'private - opening' }
@@ -247,30 +272,60 @@ GRPCTLSSession >> open: aGRPCTLSContext [
 	output := self crypto newMemory.
 	self ssl setInput: input output: output connection: handle address.
 	(input isNull or: [ output isNull ]) ifTrue: [ ^ 'OpenSSL has no memory left' ].
+	^ self prepare
+]
+
+{ #category : 'network' }
+GRPCTLSSession >> outputCount [
+	"How many bytes wait to be taken with takeOutputInto:"
+
+	^ GRPCOpenSSLLibrary critical: [
+			  handle isFree
+				  ifTrue: [ 0 ]
+				  ifFalse: [ self crypto pendingCountOf: output ] ]
+]
+
+{ #category : 'accessing' }
+GRPCTLSSession >> peerName [
+	"What to call the other side in the text of an error"
+
+	^ 'server'
+]
+
+{ #category : 'private - opening' }
+GRPCTLSSession >> prepare [
+	"What this side does before the handshake. Answers what is wrong, or nil."
+
 	(self ssl setProtocols: self offeredProtocols size: self offeredProtocols size connection: handle address) = 0 ifFalse: [
 		^ 'OpenSSL cannot offer HTTP/2 to the server' ].
 	^ self setServerName
 ]
 
-{ #category : 'constants' }
-GRPCTLSSession >> partialChain [
-	"X509_V_FLAG_PARTIAL_CHAIN. A certificate that the user trusts is trusted, also when it is not an authority. Go does the same."
+{ #category : 'accessing' }
+GRPCTLSSession >> protocolRefusalText [
 
-	^ 16r80000
+	^ 'The server did not choose HTTP/2 (h2) in the TLS handshake (ALPN), so it does not speak gRPC on this port'
 ]
 
 { #category : 'network' }
 GRPCTLSSession >> receive: aByteArray count: count [
 
+	received add: aByteArray size: count.
 	self whileOpen: [ :address | self crypto write: input from: aByteArray count: count ]
+]
+
+{ #category : 'private' }
+GRPCTLSSession >> refusalStart [
+
+	^ 'The certificate of the server is refused for ' , serverName
 ]
 
 { #category : 'private' }
 GRPCTLSSession >> refusalText: verifyResult [
 	"What OpenSSL says of an authority that is not trusted is hard to understand."
 
-	^ 'The certificate of the server is refused for {1}: {2}{3}' format: {
-			  serverName.
+	^ '{1}: {2}{3}' format: {
+			  self refusalStart.
 			  ((self unknownAuthorityResults includes: verifyResult)
 				   ifTrue: [ 'no trusted authority has signed it, ' ]
 				   ifFalse: [ '' ]).
@@ -282,8 +337,7 @@ GRPCTLSSession >> setContext: aGRPCTLSContext serverName: aString [
 
 	serverName := aString.
 	isVerifying := aGRPCTLSContext isVerifying.
-	(isVerifying and: [ serverName isEmpty ]) ifTrue: [
-		GRPCTLSError signal: 'The server has no name that its certificate could have' ].
+	self checkServerName.
 	GRPCOpenSSLLibrary critical: [ failure := self open: aGRPCTLSContext ].
 	failure ifNotNil: [
 			self free.
@@ -305,7 +359,7 @@ GRPCTLSSession >> setServerName [
 	serverName ifEmpty: [ ^ nil ].
 	parameters := self ssl verifyParametersOfConnection: handle address.
 	self crypto
-		setFlags: self partialChain verifyParameters: parameters;
+		trustEachGivenCertificate: parameters;
 		setHostFlags: self neverCheckSubject + self noPartialWildcards verifyParameters: parameters.
 	bytes := serverName utf8Encoded.
 	isSet := self isAddress
@@ -328,6 +382,12 @@ GRPCTLSSession >> signalFailure [
 GRPCTLSSession >> ssl [
 
 	^ GRPCLibSSL uniqueInstance
+]
+
+{ #category : 'private' }
+GRPCTLSSession >> stepHandshakeOf: address [
+
+	^ self ssl connect: address
 ]
 
 { #category : 'network' }

@@ -1,14 +1,14 @@
 "
-I am the server side of my superclass. A GRPCTLSTestContext creates me.
+I am the session of a server in a test, and tell more about it than my superclass. A GRPCTLSTestContext creates me.
 
-	session := aGRPCTLSTestContext newSessionFor: ''.
+	session := aGRPCTLSTestContext newSession.
 	session handshake.
 	session clientSaysServerName. ""'localhost'""
 	session updateKeys
 "
 Class {
 	#name : 'GRPCTLSTestSession',
-	#superclass : 'GRPCTLSSession',
+	#superclass : 'GRPCTLSServerSession',
 	#category : 'GRPC-Tests-TLS',
 	#package : 'GRPC-Tests',
 	#tag : 'TLS'

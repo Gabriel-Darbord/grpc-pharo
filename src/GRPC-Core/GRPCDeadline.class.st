@@ -47,7 +47,7 @@ GRPCDeadline >> isNearlyOver [
 GRPCDeadline >> remainingMilliseconds [
 	"Answers nil when there is no deadline."
 
-	^ milliseconds ifNotNil: [ milliseconds - (Time millisecondsSince: start) max: 0 ]
+	^ milliseconds ifNotNil: [ start + milliseconds - GRPCClock now max: 0 ]
 ]
 
 { #category : 'initialization' }
@@ -55,5 +55,5 @@ GRPCDeadline >> setRequest: aGRPCRequest [
 
 	path := aGRPCRequest path.
 	milliseconds := aGRPCRequest timeoutMilliseconds.
-	start := Time millisecondClockValue
+	start := GRPCClock now
 ]

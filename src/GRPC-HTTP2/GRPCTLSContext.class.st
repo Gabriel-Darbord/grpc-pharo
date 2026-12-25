@@ -1,5 +1,5 @@
 "
-I am what the connections with the same GRPCTLSSettings share: an SSL_CTX of OpenSSL, with the certificate authorities, and the certificate and the key of the client.
+I am what the connections with the same GRPCTLSSettings share: an SSL_CTX of OpenSSL, with the certificate authorities, and the certificate and the key of the client. GRPCTLSServerContext is the same for a server.
 
 	context := GRPCTLSSettings new context.
 	session := context newSessionFor: 'example.com'
@@ -28,6 +28,13 @@ GRPCTLSContext class >> settings: aGRPCTLSSettings stamps: anArray [
 	^ self new
 		  setSettings: aGRPCTLSSettings stamps: anArray;
 		  yourself
+]
+
+{ #category : 'constants' }
+GRPCTLSContext >> addChainCertificate [
+	"SSL_CTRL_CHAIN_CERT. With 1 for the number, the context keeps a reference of its own."
+
+	^ 89
 ]
 
 { #category : 'accessing' }
@@ -98,24 +105,37 @@ GRPCTLSContext >> loadAuthoritiesFile: file directory: directory [
 	path := file ifNil: [ directory ].
 	^ self
 		  problem: ('The certificate authorities cannot be read from {1}' format: { path asString })
-		  withFile: path
+		  with: (GRPCTLSPem file: path)
 		  unlessSucceeds: [ self ssl loadAuthoritiesFile: (self asPath: file) directory: (self asPath: directory) context: self address ]
 ]
 
 { #category : 'private' }
-GRPCTLSContext >> loadClientCertificate [
+GRPCTLSContext >> loadCertificate [
+	"The first certificate is that of this side. The others are between it and its authority."
 
-	settings clientCertificateFile ifNil: [ ^ nil ].
+	| certificate |
+	certificate := settings certificate ifNil: [ ^ nil ].
 	^ (self
-		   problem: ('The certificate of the client cannot be read from {1}' format: { settings clientCertificateFile asString })
-		   withFile: settings clientCertificateFile
-		   unlessSucceeds: [ self ssl useCertificateChainFile: (self asPath: settings clientCertificateFile) context: self address ])
-		  ifNil: [
-				  self
-					  problem: ('The key of the client cannot be read from {1}, or does not belong to the certificate' format:
-							   { settings clientKeyFile asString })
-					  withFile: settings clientKeyFile
-					  unlessSucceeds: [ self usePrivateKey ] ]
+		   problem: ('The certificate of the {1} cannot be read from {2}' format: {
+					    self sideName.
+					    certificate origin })
+		   with: certificate
+		   unlessSucceeds: [ self useCertificatesOf: certificate ]) ifNil: [ self loadKey: settings key ]
+]
+
+{ #category : 'private' }
+GRPCTLSContext >> loadKey: aKey [
+
+	^ self
+		  problem: ('The key of the {1} cannot be read from {2}, or does not belong to the certificate' format: {
+					   self sideName.
+					   aKey origin })
+		  with: aKey
+		  unlessSucceeds: [
+				  aKey valueWithAddress: [ :key |
+						  (self ssl useKey: key context: self address) = 1
+							  ifTrue: [ self ssl checkPrivateKeyOfContext: self address ]
+							  ifFalse: [ 0 ] ] ]
 ]
 
 { #category : 'private' }
@@ -145,6 +165,12 @@ GRPCTLSContext >> loadWindowsRoots [
 	^ count = 0 ifTrue: [ self noRootsText ]
 ]
 
+{ #category : 'constants' }
+GRPCTLSContext >> method [
+
+	^ self ssl clientMethod
+]
+
 { #category : 'sessions' }
 GRPCTLSContext >> newSessionFor: serverName [
 	"serverName is the one that the certificate must have."
@@ -169,23 +195,14 @@ GRPCTLSContext >> noRootsText [
 GRPCTLSContext >> open [
 	"Answers what is wrong, or nil. None of these signals an error, for OpenSSL is held meanwhile."
 
-	| address |
 	self crypto clearErrors.
-	address := self ssl newContext.
 	handle := GRPCOpenSSLHandle
-		          on: address
+		          on: (self ssl newContext: self method)
 		          library: self ssl
 		          freeSelector: #freeContext:
 		          owner: self.
 	handle isFree ifTrue: [ ^ 'OpenSSL does not start: ' , self crypto firstErrorText ].
-	^ self restrictProtocols ifNil: [ self loadAuthorities ifNil: [ self loadClientCertificate ] ]
-]
-
-{ #category : 'constants' }
-GRPCTLSContext >> pemType [
-	"SSL_FILETYPE_PEM"
-
-	^ 1
+	^ self restrictProtocols ifNil: [ self loadAuthorities ifNil: [ self loadCertificate ] ]
 ]
 
 { #category : 'private' }
@@ -200,12 +217,12 @@ GRPCTLSContext >> problem: aString unlessSucceeds: aBlock [
 ]
 
 { #category : 'private' }
-GRPCTLSContext >> problem: aString withFile: aFileReferenceOrString unlessSucceeds: aBlock [
-	"OpenSSL 3 gives no text when a file is missing."
+GRPCTLSContext >> problem: aString with: aPemOrKey unlessSucceeds: aBlock [
 
-	^ aFileReferenceOrString asFileReference exists
-		  ifTrue: [ self problem: aString unlessSucceeds: aBlock ]
-		  ifFalse: [ '{1}: the file does not exist' format: { aString } ]
+	^ aPemOrKey obstacle ifNil: [ self problem: aString unlessSucceeds: aBlock ] ifNotNil: [ :obstacle |
+			  '{1}: {2}' format: {
+					  aString.
+					  obstacle } ]
 ]
 
 { #category : 'private' }
@@ -231,15 +248,24 @@ GRPCTLSContext >> setMinimumProtocol [
 ]
 
 { #category : 'initialization' }
-GRPCTLSContext >> setSettings: aGRPCTLSSettings stamps: anArray [
+GRPCTLSContext >> setSettings: someSettings stamps: anArray [
 
 	| problem |
-	settings := aGRPCTLSSettings.
-	isVerifying := settings acceptsAnyServerCertificate not.
+	settings := someSettings.
+	isVerifying := settings isVerifying.
 	stamps := anArray.
 	GRPCOpenSSLLibrary version. "signals when there is none"
 	problem := GRPCOpenSSLLibrary critical: [ self open ].
-	problem ifNotNil: [ GRPCTLSError signal: problem ]
+	problem ifNotNil: [
+			handle free.
+			GRPCTLSError signal: problem ]
+]
+
+{ #category : 'constants' }
+GRPCTLSContext >> sideName [
+	"Whose certificate and key I hold, for the text of an error"
+
+	^ 'client'
 ]
 
 { #category : 'private' }
@@ -255,19 +281,21 @@ GRPCTLSContext >> tls12 [
 ]
 
 { #category : 'private' }
-GRPCTLSContext >> usePrivateKey [
-	"OpenSSL reads the password from memory that does not move. Without a password there is an empty one, or OpenSSL would ask for it on the terminal."
+GRPCTLSContext >> useCertificatesOf: aGRPCTLSPem [
 
-	| memory bytes |
-	bytes := self asCString: (settings clientKeyPassword ifNil: [ '' ]).
-	memory := ExternalAddress allocate: bytes size.
-	^ [
-		  bytes withIndexDo: [ :each :index | memory unsignedByteAt: index put: each ].
-		  self ssl setPasswordData: memory context: self address.
-		  self ssl usePrivateKeyFile: (self asPath: settings clientKeyFile) type: self pemType context: self address ] ensure: [
-			  self ssl setPasswordData: ExternalAddress null context: self address.
-			  1 to: bytes size do: [ :index | memory unsignedByteAt: index put: 0 ].
-			  memory free ]
+	| isFirst |
+	isFirst := true.
+	^ self crypto certificatesFrom: aGRPCTLSPem do: [ :certificate |
+			  isFirst
+				  ifTrue: [
+						  isFirst := false.
+						  self ssl useCertificate: certificate context: self address ]
+				  ifFalse: [
+						  self ssl
+							  controlContext: self address
+							  command: self addChainCertificate
+							  number: 1
+							  pointer: certificate ] ]
 ]
 
 { #category : 'constants' }

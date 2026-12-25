@@ -46,6 +46,12 @@ GRPCServerTestCase >> channel [
 ]
 
 { #category : 'helpers' }
+GRPCServerTestCase >> connectRawClient [
+
+	^ GRPCHTTP2RawClient connectTo: server port
+]
+
+{ #category : 'helpers' }
 GRPCServerTestCase >> ensureStarted [
 
 	server isRunning ifFalse: [ server start ]
@@ -57,9 +63,15 @@ GRPCServerTestCase >> newRawClient [
 
 	| client |
 	self ensureStarted.
-	client := GRPCHTTP2RawClient connectTo: server port.
+	client := self connectRawClient.
 	clients add: client.
 	^ client
+]
+
+{ #category : 'running' }
+GRPCServerTestCase >> newServer [
+
+	^ GRPCServer new
 ]
 
 { #category : 'helpers' }
@@ -107,6 +119,12 @@ GRPCServerTestCase >> serve: aString unary: aBlock [
 	self ensureStarted
 ]
 
+{ #category : 'accessing' }
+GRPCServerTestCase >> server [
+
+	^ server
+]
+
 { #category : 'helpers' }
 GRPCServerTestCase >> serverProcesses [
 
@@ -119,7 +137,7 @@ GRPCServerTestCase >> setUp [
 	super setUp.
 	clients := OrderedCollection new.
 	errors := OrderedCollection new.
-	server := GRPCServer new.
+	server := self newServer.
 	server onError: [ :error :call | errors add: error freeze ]
 ]
 

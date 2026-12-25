@@ -68,7 +68,7 @@ It prints the message that came back:
 
 `server stop` ends it. The server listens on this computer only, unless you tell it
 otherwise. See [Server](docs/server.md) for streams, metadata, errors, health,
-reflection and limits.
+reflection and limits, and [TLS](#tls) for a certificate.
 
 ## Example: call a service
 
@@ -129,7 +129,20 @@ The end of the block cancels the watch, and the server learns it. See
 
 ## TLS
 
-An `https` endpoint works without a setting. The certificate of the server is
+A server with a certificate can be reached directly. It can also ask its clients for
+theirs, and the handler of a call reads who calls:
+
+```smalltalk
+settings := GRPCTLSServerSettings certificateFile: 'server.pem' keyFile: 'server.key'.
+settings requireClientCertificatesOf: 'ca.pem'.
+server tlsSettings: settings.
+```
+
+[TLS in the server](docs/server-tls.md) makes certificates to try this, calls the server
+with grpcurl, and says what is protected and what is not. A new certificate needs no
+restart.
+
+In the client, an `https` endpoint works without a setting. The certificate of the server is
 checked against the authorities that the system trusts. For a server with an
 authority of its own, and to show it a certificate of the client:
 
@@ -144,11 +157,10 @@ See [TLS](docs/connections.md#tls), also for what is known of each platform.
 
 ## What it does not cover
 
-- TLS in the server. Put a proxy before it when others can reach it.
 - Code made from `.proto` files.
 - Several calls of the client at the same time on one connection. The server runs
   them.
-- Noticing that the certificate of a server was revoked.
+- Noticing that a certificate was revoked, of a server or of a client.
 - Windows is hardly tried, see [Which OpenSSL](docs/connections.md#which-openssl).
 - Load balancing, retries, and service configuration.
 
@@ -162,9 +174,11 @@ See [TLS](docs/connections.md#tls), also for what is known of each platform.
   succeed.
 - [Server](docs/server.md): offer services, end a call with a status, stop, health,
   reflection, and the limits for clients.
+- [TLS in the server](docs/server-tls.md): its certificate, those of its clients, a new
+  one without a stop, and what is not protected.
 - [Compression and size limits](docs/compression.md): gzip, and how large a
   response may be.
-- [Connections](docs/connections.md): TLS, flow control, several calls on one
+- [Connections](docs/connections.md): TLS in the client, flow control, several calls on one
   connection, and streams of your own.
 - [Interoperability](docs/interoperability.md): the checks against the client and
   the server of Go, with and without TLS, h2spec, and a load of calls, with their
@@ -187,7 +201,7 @@ See [TLS](docs/connections.md#tls), also for what is known of each platform.
   in Smalltalk.
 - [pharo-openssl](https://github.com/pharo-cig/pharo-openssl) has generated bindings
   for all of OpenSSL, and [OpenSSL-Pharo](https://github.com/PierceNg/OpenSSL-Pharo)
-  wraps parts of it. grpc-pharo depends on neither. It needs about forty functions,
+  wraps parts of it. grpc-pharo depends on neither. It needs a few dozen functions,
   has to choose the file of the library itself, for OpenSSL 1.1 and 3, and must read
   the reason of an error before another connection uses OpenSSL.
 

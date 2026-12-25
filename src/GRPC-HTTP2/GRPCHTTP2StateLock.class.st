@@ -6,7 +6,7 @@ I let one process at a time use what a call shares, and let a process wait until
 	lock critical: [ queue removeFirst ] when: [ queue isNotEmpty ].
 	lock critical: [ queue removeFirst ] when: [ queue isNotEmpty ] within: 100 ifTimedOut: [ nil ]
 
-A process that waits holds nothing, so it can be terminated, or stopped by a timeout, at any time. Monitor does not allow that: it leaves its lock a second time, and then lets two processes in.
+A process that waits holds nothing, so it can be terminated, or stopped by a timeout, at any time. Neither Monitor nor Mutex allows that: they leave their lock once too often, and then let two processes in.
 "
 Class {
 	#name : 'GRPCHTTP2StateLock',
@@ -42,10 +42,10 @@ GRPCHTTP2StateLock >> critical: aBlock when: conditionBlock within: milliseconds
 	"Waits until the condition holds, then runs the block before anything can change it. Runs the other block instead when that takes too long. nil sets no limit."
 
 	| start |
-	start := Time millisecondClockValue.
+	start := GRPCClock now.
 	[
 		| change remaining |
-		remaining := millisecondsOrNil ifNotNil: [ millisecondsOrNil - (Time millisecondsSince: start) ].
+		remaining := millisecondsOrNil ifNotNil: [ start + millisecondsOrNil - GRPCClock now ].
 		change := mutex critical: [
 				          conditionBlock value ifTrue: [ ^ self critical: aBlock ].
 				          (remaining isNotNil and: [ remaining <= 0 ]) ifTrue: [ ^ self critical: timeoutBlock ].
@@ -58,7 +58,7 @@ GRPCHTTP2StateLock >> critical: aBlock when: conditionBlock within: milliseconds
 GRPCHTTP2StateLock >> initialize [
 
 	super initialize.
-	mutex := Mutex new.
+	mutex := GRPCHTTP2Mutex new.
 	changed := Semaphore new.
 	waiting := 0
 ]

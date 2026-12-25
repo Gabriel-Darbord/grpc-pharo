@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 # Runs the client and the server of this checkout against grpc-go and against
-# each other, the client also over TLS and against the HPACK test cases, and the
-# server against h2spec and a load of calls. Writes interop/REPORT.md, or the file
+# each other, without TLS and over TLS. The client also runs against the HPACK
+# test cases, and the server against h2spec, against clients whose certificate it
+# has to refuse, and against a load of calls. Writes interop/REPORT.md, or the file
 # given as the only argument. Fails when a case does, and when the Go client does,
 # after it has written the report.
 #
 # The load is short. For a longer one, with its numbers on the output:
 #
 #   INTEROP_LOAD_FOR=1m INTEROP_LOAD_CUTS=10000 interop/run.sh other-file.md
+#
+# At its end the server gets a few new certificates while calls go on. For an hour:
+#
+#   INTEROP_RENEW_FOR=1h INTEROP_RENEW_EVERY=1m interop/run.sh other-file.md
 #
 # Needs go, git, curl and unzip. What it downloads is kept in
 # ~/.cache/grpc-pharo-interop (or $GRPC_INTEROP_CACHE); everything else lives in
@@ -23,6 +28,7 @@ PHARO_SHA256=131109614ec7b781a3176bd2e3664b8b4b51baf1419c7eb64bd08bbad1f799b4
 here=$(cd "$(dirname "$0")" && pwd)
 checkout=$(dirname "$here")
 load_calls=100 load_for=${INTEROP_LOAD_FOR:-3s} load_cuts=${INTEROP_LOAD_CUTS:-1000}
+renew_for=${INTEROP_RENEW_FOR:-15s} renew_every=${INTEROP_RENEW_EVERY:-5s}
 # The programs in interop are built with the version of grpc-go that go.mod names,
 # and the server and the client with the same one.
 GRPC_GO=$(sed -n 's/^[[:space:]]*google.golang.org\/grpc \(v[0-9.]*\)$/\1/p' "$here/go.mod")
@@ -192,13 +198,16 @@ port=$(listening $server_pid "$work/server.log" "$listens")
 tls_port=$(listening $tls_server_pid "$work/tls-server.log" "$listens")
 ports=$(listening $health_pid "$work/health.log" 's/^listening on \([0-9]*\), driven on \([0-9]*\)$/\1 \2/p')
 health_port=${ports% *} driver_port=${ports#* }
-(cd "$work/server" && exec "$cache/vm/$vm" --headless interop.image st "$work/server.st") \
+tls_driver_port=$(listening $tls_pid "$work/tls.log" 's/^driven on \([0-9]*\)$/\1/p')
+(cd "$work/server" && INTEROP_TLS_CASES=$work/certificates exec "$cache/vm/$vm" --headless interop.image st "$work/server.st") \
 	>"$work/pharo.log" 2>&1 &
 pharo_pid=$!
 ports=$(listening $pharo_pid "$work/pharo.log" 's/^listening on \([0-9]*\), driven on \([0-9]*\)$/\1 \2/p')
 pharo_port=${ports% *} pharo_driver_port=${ports#* }
-tls_driver_port=$(listening $tls_pid "$work/tls.log" 's/^driven on \([0-9]*\)$/\1/p')
-echo "The Go server listens on port $port, and on port $tls_port over TLS, its health service on port $health_port, the Pharo server on port $pharo_port"
+# One asks for no certificate, one asks for one, and one requires one.
+read -r pharo_tls_port pharo_asking_port pharo_requiring_port \
+	<<<"$(sed -n 's/^over TLS on \(.*\)$/\1/p' "$work/pharo.log")"
+echo "The Go server listens on port $port, and on port $tls_port over TLS, its health service on port $health_port, the Pharo server on port $pharo_port, and on ports $pharo_tls_port, $pharo_asking_port and $pharo_requiring_port over TLS"
 
 # --- The Go client, against each server. Against its own, it shows that the
 # --- server gives what a case expects. It puts no deadline on most of its calls,
@@ -241,39 +250,72 @@ run_go_client INTEROP_REFERENCE "Go server" -server_port "$port"
 run_go_client INTEROP_TLS_REFERENCE "Go server over TLS" -server_port "$tls_port" \
 	-use_tls -use_test_ca -ca_file "$testdata/ca.pem" -server_host_override $tls_name
 run_go_client INTEROP_GO_CLIENT "Pharo server" -server_port "$pharo_port"
+run_go_client INTEROP_GO_CLIENT_TLS "Pharo server over TLS" -server_port "$pharo_tls_port" \
+	-use_tls -use_test_ca -ca_file "$work/certificates/authority.pem" -server_host_override localhost
+
+# --- The Pharo server against clients that show a certificate, and that have to
+# --- be refused
+
+callers=$work/callers.json
+curl -fsS --max-time 120 -o "$callers" "http://127.0.0.1:$tls_driver_port/callers" -G \
+	-d "not-asked=127.0.0.1:$pharo_tls_port" -d "asked=127.0.0.1:$pharo_asking_port" \
+	-d "required=127.0.0.1:$pharo_requiring_port" -d "driver=http://127.0.0.1:$pharo_driver_port"
+if grep -q '"passed": false' "$callers"; then
+	cat "$callers"
+	failed_before=yes
+fi
+echo "Clients of the Pharo server over TLS: $(grep -c '"passed": true' "$callers") of $(grep -c '"passed"' "$callers") as expected"
 
 # --- The Pharo server against h2spec
 
-for part in generic http2 hpack; do
-	"$h2spec" "$part" --strict -h 127.0.0.1 -p "$pharo_port" >"$work/h2spec-$part.log" 2>&1 &
-	client_pid=$!
-	passed=
-	if ! ends_within $client_pid 120; then
-		end $client_pid
-	elif wait $client_pid; then
-		passed=yes
-	fi
-	client_pid=
-	result=$(sed -n 's/^\([0-9]* tests, .* failed\).*/\1/p' "$work/h2spec-$part.log")
-	if [ -z "$passed" ] || [ -z "$result" ]; then
-		cat "$work/h2spec-$part.log"
-		failed_before=yes
-	fi
-	result=${result:-does not end}
-	echo "h2spec, $part: $result"
-	results+=("INTEROP_H2SPEC_$part=$result")
-done
+# Takes the start of the names of the results, who the server is, its port, and
+# more arguments for h2spec.
+run_h2spec() {
+	local part passed result variables=$1 server=$2 at=$3
+	shift 3
+	for part in generic http2 hpack; do
+		"$h2spec" "$part" --strict -h 127.0.0.1 -p "$at" "$@" >"$work/h2spec-$part.log" 2>&1 &
+		client_pid=$!
+		passed=
+		if ! ends_within $client_pid 120; then
+			end $client_pid
+		elif wait $client_pid; then
+			passed=yes
+		fi
+		client_pid=
+		result=$(sed -n 's/^\([0-9]* tests, .* failed\).*/\1/p' "$work/h2spec-$part.log")
+		if [ -z "$passed" ] || [ -z "$result" ]; then
+			cat "$work/h2spec-$part.log"
+			failed_before=yes
+		fi
+		result=${result:-does not end}
+		echo "h2spec, $server, $part: $result"
+		results+=("${variables}_$part=$result")
+	done
+}
+run_h2spec INTEROP_H2SPEC "Pharo server" "$pharo_port"
+run_h2spec INTEROP_H2SPEC_TLS "Pharo server over TLS" "$pharo_tls_port" -t -k
 
 # --- The Pharo server under load. Its limits of time are those of the program.
 
-if "$work/load" -address "127.0.0.1:$pharo_port" -driver "http://127.0.0.1:$pharo_driver_port" \
-	-calls "$load_calls" -for "$load_for" -cuts "$load_cuts"; then
-	result="pass. No wrong answer, no failed call, and no connection or call is left."
-else
-	result="**FAIL**"
-	failed_before=yes
-fi
-results+=("INTEROP_LOAD=$result")
+run_load() {
+	local result variable=$1 server=$2 at=$3
+	shift 3
+	echo "Load, $server"
+	if "$work/load" -address "127.0.0.1:$at" -driver "http://127.0.0.1:$pharo_driver_port" \
+		-calls "$load_calls" -for "$load_for" -cuts "$load_cuts" "$@"; then
+		result="pass. No wrong answer, no failed call, and no connection, call or session of OpenSSL is left."
+	else
+		result="**FAIL**"
+		failed_before=yes
+	fi
+	results+=("$variable=$result")
+}
+run_load INTEROP_LOAD "Pharo server" "$pharo_port"
+run_load INTEROP_LOAD_TLS "Pharo server over TLS" "$pharo_tls_port" -ca "$work/certificates/authority.pem"
+run_load INTEROP_RENEWALS "Pharo server over TLS, with new certificates" "$pharo_tls_port" \
+	-ca "$work/certificates/authority.pem" -renew-only \
+	-renew "http://127.0.0.1:$tls_driver_port/renew" -every "$renew_every" -renew-for "$renew_for"
 
 # --- The client of this checkout, against both servers
 
@@ -288,6 +330,10 @@ env "${results[@]}" \
 	INTEROP_PHARO_SERVER="http://127.0.0.1:$pharo_port" \
 	INTEROP_PHARO_HEALTH="http://127.0.0.1:$pharo_port" \
 	INTEROP_PHARO_HEALTH_DRIVER="http://127.0.0.1:$pharo_driver_port" \
+	INTEROP_PHARO_TLS_SERVER="https://127.0.0.1:$pharo_tls_port" \
+	INTEROP_PHARO_TLS_HEALTH="https://127.0.0.1:$pharo_tls_port" \
+	INTEROP_PHARO_TLS_HEALTH_DRIVER="http://127.0.0.1:$pharo_driver_port" \
+	INTEROP_CALLERS="$callers" \
 	INTEROP_TLS_SERVER="https://127.0.0.1:$tls_port" \
 	INTEROP_TLS_SERVER_NAME="$tls_name" \
 	INTEROP_TLS_AUTHORITIES="$testdata/ca.pem" \
@@ -302,6 +348,8 @@ env "${results[@]}" \
 	INTEROP_LOAD_CALLS="$load_calls" \
 	INTEROP_LOAD_FOR="$load_for" \
 	INTEROP_LOAD_CUTS="$load_cuts" \
+	INTEROP_RENEW_FOR="$renew_for" \
+	INTEROP_RENEW_EVERY="$renew_every" \
 	INTEROP_IMAGE="$PHARO_IMAGE" \
 	"$cache/vm/$vm" --headless interop.image st "$work/client.st" --quit \
 	>"$work/image.log" 2>&1 &
@@ -325,10 +373,10 @@ kill -0 $tls_pid || { echo "The servers of interop/tls stopped on their own" >&2
 kill -0 $pharo_pid || { echo "The Pharo server stopped on its own" >&2; exit 1; }
 left=$(curl -fsS --max-time 30 "http://127.0.0.1:$pharo_driver_port/stop")
 echo "The Pharo server has stopped, with this left: $left"
-[ "$left" = "0 connections, 0 calls, 0 processes" ] || failed_before=yes
+[ "$left" = "0 connections, 0 calls, 0 processes, 0 sessions" ] || failed_before=yes
 if [ -n "$failed" ]; then
 	grep -q '^FAIL ' "$work/image.log" || tail -40 "$work/image.log" >&2
 	exit 1
 fi
-[ -z "$failed_before" ] || { echo "The Go client, h2spec, the load or the stop of the server failed, see above" >&2; exit 1; }
+[ -z "$failed_before" ] || { echo "The Go client, a client over TLS, h2spec, the load or the stop of the server failed, see above" >&2; exit 1; }
 echo "Wrote $report"

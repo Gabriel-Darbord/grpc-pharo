@@ -1,5 +1,5 @@
 "
-I run the cases of my superclass over TLS, and those that only TLS has: which servers are refused, bytes that come in small pieces, and what many connections leave behind.
+I run the cases of my superclass over TLS, and those about a client that only TLS has: which servers it refuses, bytes that come in small pieces, and what many connections leave behind.
 
 	runner := GRPCInteropSecureRunner endpoint: (GRPCEndpoint fromString: 'https://127.0.0.1:10000').
 	runner
@@ -103,11 +103,4 @@ GRPCInteropSecureRunner >> timeLimitOfPieces [
 	"Of one call. Each byte takes a write of the peer when the pieces are smallest."
 
 	^ 30 seconds
-]
-
-{ #category : 'accessing' }
-GRPCInteropSecureRunner >> tlsSettings: aGRPCTLSSettings [
-	"For the interoperability server"
-
-	self serverCases do: [ :each | each recorder tlsSettings: aGRPCTLSSettings ]
 ]

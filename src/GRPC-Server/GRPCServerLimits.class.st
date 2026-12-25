@@ -63,7 +63,7 @@ GRPCServerLimits >> clientWaitSeconds: aNumberOrNil [
 
 { #category : 'accessing' }
 GRPCServerLimits >> handshakeSeconds [
-	"How long a client has to send its preface and its SETTINGS"
+	"How long a client has to finish the handshake of TLS, if there is one, and to send its preface and its SETTINGS"
 
 	^ handshakeSeconds
 ]

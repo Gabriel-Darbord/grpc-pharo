@@ -1,5 +1,5 @@
 "
-I am the functions of libssl that the TLS stream needs: a context, a connection with its two buffers, the handshake, and reading and writing.
+I am the functions of libssl that the TLS stream needs: a context, a connection with its two buffers, the handshake of a client and of a server, and reading and writing.
 
 	GRPCLibSSL uniqueInstance clientMethod
 
@@ -13,10 +13,31 @@ Class {
 	#tag : 'TLS'
 }
 
+{ #category : 'connection' }
+GRPCLibSSL >> accept: ssl [
+	"The server side of connect:. It can call the callback of the context, so read the comment of GRPCTLSServerSession first."
+
+	^ self ffiCall: #( int SSL_accept #( void * ssl ) )
+]
+
+{ #category : 'context - verifying' }
+GRPCLibSSL >> addClientAuthority: certificate context: context [
+	"Only its name, which the server tells its clients, so that they know which certificate to show"
+
+	^ self ffiCall: #( int SSL_CTX_add_client_CA #( void * context , void * certificate ) )
+]
+
 { #category : 'private' }
 GRPCLibSSL >> baseName [
 
 	^ 'libssl'
+]
+
+{ #category : 'connection' }
+GRPCLibSSL >> certificateOfSession: session [
+	"The one of the other side, or null. It belongs to the session."
+
+	^ self ffiCall: #( void * SSL_SESSION_get0_peer #( void * session ) )
 ]
 
 { #category : 'context - verifying' }
@@ -87,12 +108,6 @@ GRPCLibSSL >> newConnection: context [
 ]
 
 { #category : 'context' }
-GRPCLibSSL >> newContext [
-
-	^ self newContext: self clientMethod
-]
-
-{ #category : 'context' }
 GRPCLibSSL >> newContext: method [
 
 	^ self ffiCall: #( void * SSL_CTX_new #( void * method ) )
@@ -108,6 +123,18 @@ GRPCLibSSL >> read: ssl into: buffer count: count [
 GRPCLibSSL >> selectedProtocolInto: pointerHolder size: sizeHolder connection: ssl [
 
 	^ self ffiCall: #( void SSL_get0_alpn_selected #( void * ssl , void * pointerHolder , void * sizeHolder ) )
+]
+
+{ #category : 'context' }
+GRPCLibSSL >> serverMethod [
+
+	^ self ffiCall: #( void * TLS_server_method #( ) )
+]
+
+{ #category : 'connection' }
+GRPCLibSSL >> sessionOf: ssl [
+
+	^ self ffiCall: #( void * SSL_get_session #( void * ssl ) )
 ]
 
 { #category : 'context' }
@@ -134,11 +161,11 @@ GRPCLibSSL >> setOptions: options context: context [
 	^ self ffiCall: #( uint64 SSL_CTX_set_options #( void * context , uint64 options ) )
 ]
 
-{ #category : 'context - certificate' }
-GRPCLibSSL >> setPasswordData: data context: context [
-	"What the default callback of OpenSSL answers when a key asks for its password. Without it, OpenSSL asks on the terminal."
+{ #category : 'context' }
+GRPCLibSSL >> setProtocolCallback: callback argument: argument context: context [
+	"The callback chooses one of the protocols that the client offers (ALPN)."
 
-	^ self ffiCall: #( void SSL_CTX_set_default_passwd_cb_userdata #( void * context , void * data ) )
+	^ self ffiCall: #( void SSL_CTX_set_alpn_select_cb #( void * context , FFICallback callback , void * argument ) )
 ]
 
 { #category : 'connection' }
@@ -146,6 +173,19 @@ GRPCLibSSL >> setProtocols: protocols size: size connection: ssl [
 	"Answers 0 when it succeeds, as no other function here does."
 
 	^ self ffiCall: #( int SSL_set_alpn_protos #( void * ssl , void * protocols , uint size ) )
+]
+
+{ #category : 'context' }
+GRPCLibSSL >> setSecurityLevel: level context: context [
+
+	^ self ffiCall: #( void SSL_CTX_set_security_level #( void * context , int level ) )
+]
+
+{ #category : 'context' }
+GRPCLibSSL >> setTicketCount: count context: context [
+	"How many tickets a server sends after a handshake of TLS 1.3"
+
+	^ self ffiCall: #( int SSL_CTX_set_num_tickets #( void * context , size_t count ) )
 ]
 
 { #category : 'context - verifying' }
@@ -161,21 +201,27 @@ GRPCLibSSL >> shutdown: ssl [
 ]
 
 { #category : 'context - certificate' }
-GRPCLibSSL >> useCertificateChainFile: file context: context [
+GRPCLibSSL >> useCertificate: certificate context: context [
 
-	^ self ffiCall: #( int SSL_CTX_use_certificate_chain_file #( void * context , void * file ) )
+	^ self ffiCall: #( int SSL_CTX_use_certificate #( void * context , void * certificate ) )
 ]
 
 { #category : 'context - certificate' }
-GRPCLibSSL >> usePrivateKeyFile: file type: type context: context [
+GRPCLibSSL >> useKey: key context: context [
 
-	^ self ffiCall: #( int SSL_CTX_use_PrivateKey_file #( void * context , void * file , int type ) )
+	^ self ffiCall: #( int SSL_CTX_use_PrivateKey #( void * context , void * key ) )
 ]
 
 { #category : 'connection' }
 GRPCLibSSL >> verifyParametersOfConnection: ssl [
 
 	^ self ffiCall: #( void * SSL_get0_param #( void * ssl ) )
+]
+
+{ #category : 'context - verifying' }
+GRPCLibSSL >> verifyParametersOfContext: context [
+
+	^ self ffiCall: #( void * SSL_CTX_get0_param #( void * context ) )
 ]
 
 { #category : 'connection' }

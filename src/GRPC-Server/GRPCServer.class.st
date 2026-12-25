@@ -9,7 +9,8 @@ I offer services that clients in any language can call with gRPC. A message is b
 	server stop
 
 - Without port:, or with port 0, I take a free port, and port tells which one.
-- I listen on this computer only. listenOnAllInterfaces opens me to the network. I do not speak TLS.
+- I listen on this computer only. listenOnAllInterfaces opens me to the network.
+- tlsSettings: gives me a certificate. Then I speak TLS only, and can ask my clients for a certificate too. Without it, nothing is encrypted.
 - stop ends all calls at once. stopAfterCalls lets them finish first.
 - limits holds what I allow my clients.
 - onError: takes a block for the errors of my handlers. The caller never sees them.
@@ -39,7 +40,10 @@ Class {
 		'allDone',
 		'fileDescriptors',
 		'openCallCount',
-		'stopCount'
+		'stopCount',
+		'tlsSettings',
+		'certificates',
+		'handshakeErrorHandler'
 	],
 	#category : 'GRPC-Server',
 	#package : 'GRPC-Server'
@@ -47,13 +51,13 @@ Class {
 
 { #category : 'private' }
 GRPCServer >> acceptConnection [
-	"Waits for a while. The system may have no socket left, and to ask again at once would take all the time of the image."
+	"Answers nil when none came for a while, or after an error."
 
-	^ [ listener waitForAcceptFor: 1 ]
+	^ [ listener waitForAcceptFor: 1 ifClosed: [ self signalListenerClosed ] ifTimedOut: nil ]
 		  on: Error
 		  do: [ :error |
 				  self handleError: error of: self.
-				  (Delay forMilliseconds: 100) wait.
+				  self ensureListener.
 				  nil ]
 ]
 
@@ -95,10 +99,12 @@ GRPCServer >> addService: aGRPCServerService [
 
 { #category : 'private' }
 GRPCServer >> checkConnections [
-	"Looks for clients that take too long. After the image was saved and started again, ends what is left of the calls, unless I was started meanwhile."
+	"Looks for clients that take too long, also while I stop and wait for calls. After the image was saved and started again, ends what is left of the calls, unless I was started meanwhile."
 
-	self isRunning ifFalse: [ ^ [ self isRunning ifFalse: [ self stop ] ] forkAt: handlerPriority named: 'gRPC server end' ].
-	self currentConnections do: [ :each | each checkTimeAt: GRPCServerTimer now ].
+	self isOfThisSession ifFalse: [
+		^ [ self isOfThisSession ifFalse: [ self stop ] ] forkAt: handlerPriority named: 'gRPC server end' ].
+	self currentConnections do: [ :each | each checkTimeAt: GRPCClock now ].
+	self lookAtCertificatesSoon.
 	timer after: 1000 do: [ self checkConnections ]
 ]
 
@@ -133,6 +139,20 @@ GRPCServer >> currentConnections [
 ]
 
 { #category : 'private' }
+GRPCServer >> ensureListener [
+	"After an error. The virtual machine closes the socket I listen on when the system could not accept a connection, for example because it has no file left for one. Without a new socket, I would refuse everybody from then on. To try again at once would take all the time of the image."
+
+	(Delay forMilliseconds: 100) wait.
+	[ listener isWaitingForConnection or: [ listener isConnected ] ] whileFalse: [
+			listener destroy.
+			listener := [ self openListenerOn: listeningPort ]
+				            on: GRPCTransportError
+				            do: [
+						            (Delay forMilliseconds: 100) wait.
+						            listener ] ]
+]
+
+{ #category : 'private' }
 GRPCServer >> ensureSemaphores [
 	"Each socket needs three places in a table of the virtual machine. It can lose signals while it grows, so it grows before I have a client."
 
@@ -155,6 +175,15 @@ GRPCServer >> handleError: anError of: aCallOrConnection [
 	self
 		try: [ errorHandler cull: anError cull: aCallOrConnection ]
 		onFailure: [ :error | self traceError: error of: aCallOrConnection ]
+]
+
+{ #category : 'errors' }
+GRPCServer >> handleHandshakeError: anError of: aGRPCHTTP2SecureServerConnection [
+
+	handshakeErrorHandler ifNil: [ ^ self ].
+	self
+		try: [ handshakeErrorHandler cull: anError cull: aGRPCHTTP2SecureServerConnection ]
+		onFailure: [ :error | self traceError: error of: aGRPCHTTP2SecureServerConnection ]
 ]
 
 { #category : 'accessing' }
@@ -182,7 +211,7 @@ GRPCServer >> hasRoomForCall [
 GRPCServer >> initialize [
 
 	super initialize.
-	mutex := Mutex new.
+	mutex := GRPCHTTP2Mutex new.
 	methods := Dictionary new.
 	services := OrderedCollection new.
 	fileDescriptors := GRPCFileDescriptors new.
@@ -207,10 +236,17 @@ GRPCServer >> interface: aSocketAddress [
 ]
 
 { #category : 'testing' }
+GRPCServer >> isOfThisSession [
+	"Whether the image was not started again since I was"
+
+	^ session == Smalltalk session
+]
+
+{ #category : 'testing' }
 GRPCServer >> isRunning [
 	"A server that was saved with its image is not running when the image starts again: its sockets belong to the session before."
 
-	^ isRunning and: [ session == Smalltalk session ]
+	^ isRunning and: [ self isOfThisSession ]
 ]
 
 { #category : 'private' }
@@ -228,16 +264,41 @@ GRPCServer >> limits [
 
 { #category : 'settings' }
 GRPCServer >> listenOnAllInterfaces [
-	"Other computers can then connect. Nothing is encrypted, and I do not ask who they are."
+	"Other computers can then connect. Without tlsSettings: nothing is encrypted, and I do not know who calls."
 
 	self interface: #[ 0 0 0 0 ]
 ]
 
 { #category : 'private' }
-GRPCServer >> lookForConnections [
-	"The virtual machine hands over one connection each time it looks at its sockets, and while the image has work it looks only some fifty times a second. The next ones wait in a short queue of the system, which turns away what comes when it is full. To give up the processor for no time makes the virtual machine look now."
+GRPCServer >> lookAtCertificates [
+	"The block of the user runs when the certificates are free again, for it can take long."
 
-	ProcessorScheduler relinquishProcessorForMicroseconds: 0
+	| failure |
+	[ certificates look ]
+		on: Error
+		do: [ :error | failure := error freeze ].
+	failure ifNotNil: [ self handleError: failure of: self ]
+]
+
+{ #category : 'private' }
+GRPCServer >> lookAtCertificatesSoon [
+	"The process of the timer must not wait for a file, nor for the block of the user."
+
+	certificates ifNotNil: [ [ self lookAtCertificates ] forkAt: handlerPriority + 1 named: 'gRPC server certificate' ]
+]
+
+{ #category : 'private' }
+GRPCServer >> lookForConnections [
+	"The virtual machine hands over one connection each time it looks at its sockets, and while the image has work it looks only some fifty times a second. The next ones wait in a queue of the system, which turns away what comes when it is full: on macOS there are 128 places, whatever I ask for. Clients that connect and leave at once fill it between two looks.
+
+	So I make the virtual machine look now, and again each millisecond until no connection has come for a while. To give up the processor for no time does that."
+
+	| end |
+	end := GRPCClock now + 20.
+	[
+		ProcessorScheduler relinquishProcessorForMicroseconds: 0.
+		listener isConnected or: [ GRPCClock now >= end ] ] whileFalse: [
+		listener waitForConnectionFor: 0.001 ifClosed: [ ^ self ] ifTimedOut: [ ] ]
 ]
 
 { #category : 'calls' }
@@ -258,6 +319,17 @@ GRPCServer >> methods [
 	"All that I offer"
 
 	^ methods values
+]
+
+{ #category : 'private' }
+GRPCServer >> newConnectionOn: aSocket [
+
+	^ certificates
+		  ifNil: [ GRPCHTTP2ServerConnection server: self stream: (ZdcSocketStream on: aSocket) ]
+		  ifNotNil: [
+		  GRPCHTTP2SecureServerConnection
+			  server: self
+			  stream: (GRPCHTTP2SecureStream on: aSocket context: certificates context host: '') ]
 ]
 
 { #category : 'calls' }
@@ -308,6 +380,13 @@ GRPCServer >> onError: aBlock [
 	errorHandler := aBlock
 ]
 
+{ #category : 'errors' }
+GRPCServer >> onHandshakeError: aBlock [
+	"The block gets the error that ended a TLS handshake, and the GRPCHTTP2SecureServerConnection, which knows its remoteAddress. Without it nobody is told, for anybody can cause such errors, and as many as they like."
+
+	handshakeErrorHandler := aBlock
+]
+
 { #category : 'accessing' }
 GRPCServer >> openCallCount [
 	"How many calls have a handler that runs, or an answer that the client has not taken yet"
@@ -321,28 +400,29 @@ GRPCServer >> openConnectionOn: aSocket [
 
 	| connection |
 	self connectionCount >= limits maximumConnections ifTrue: [ ^ aSocket destroy ].
-	[ aSocket sendWithoutDelay ]
+	[
+		aSocket sendWithoutDelay.
+		connection := self newConnectionOn: aSocket ]
 		on: Error
 		do: [ ^ aSocket destroy ].
-	connection := GRPCHTTP2ServerConnection server: self stream: (ZdcSocketStream on: aSocket).
 	mutex critical: [ connections add: connection ].
 	connection start
 ]
 
 { #category : 'private' }
-GRPCServer >> openListener [
+GRPCServer >> openListenerOn: aPortNumber [
 
 	| socket |
 	socket := GRPCServerSocket newTCP.
 	[
 		socket
 			setOption: 'SO_REUSEADDR' value: 1;
-			listenOn: port backlogSize: 1024 interface: interface ]
+			listenOn: aPortNumber backlogSize: 1024 interface: interface ]
 		on: Error
 		do: [ :error |
 				socket destroy.
 				GRPCTransportError signal: ('The server cannot listen on port {1}: {2}' format: {
-							 port.
+							 aPortNumber.
 							 error messageText }) ].
 	^ socket
 ]
@@ -362,6 +442,14 @@ GRPCServer >> port: anInteger [
 
 	self checkIsStopped.
 	port := anInteger
+]
+
+{ #category : 'settings' }
+GRPCServer >> reloadCertificate [
+	"Takes the files and the settings of now for the next connections. Without me, I notice a change within a few seconds. Send me to know at once whether it can be used: if not, I signal a GRPCTLSError and keep the certificate that I have."
+
+	(certificates isNotNil and: [ self isRunning ]) ifFalse: [ self error: 'The server does not run with TLS' ].
+	certificates reload
 ]
 
 { #category : 'calls' }
@@ -422,15 +510,25 @@ GRPCServer >> services [
 	^ services
 ]
 
+{ #category : 'private' }
+GRPCServer >> signalListenerClosed [
+	"The virtual machine no longer knows the reason."
+
+	GRPCTransportError signal:
+		('The system could not accept a connection, maybe because too many files are open. The server listens on port {1} again as soon as it can'
+			 format: { listeningPort })
+]
+
 { #category : 'starting' }
 GRPCServer >> start [
-	"Returns once I listen. Signals GRPCTransportError when the port is taken, and an Error while I run or stop."
+	"Returns once I listen. Signals GRPCTransportError when the port is taken, GRPCTLSError when the certificate or its key cannot be used, and an Error while I run or stop."
 
 	self checkIsStopped.
 	"What is left when the image was saved while I ran"
 	(isRunning or: [ self isStopping ]) ifTrue: [ self stop ].
 	self ensureSemaphores.
-	listener := self openListener.
+	certificates := tlsSettings ifNotNil: [ GRPCServerCertificates settings: tlsSettings ].
+	listener := self openListenerOn: port.
 	listeningPort := listener localPort.
 	session := Smalltalk session.
 	isRunning := true.
@@ -518,6 +616,21 @@ GRPCServer >> stopListening [
 	acceptor := listener := nil
 ]
 
+{ #category : 'settings' }
+GRPCServer >> tlsSettings [
+	"nil when I do not encrypt"
+
+	^ tlsSettings
+]
+
+{ #category : 'settings' }
+GRPCServer >> tlsSettings: aGRPCTLSServerSettingsOrNil [
+	"With settings, I only speak TLS, and a client in the clear gets no answer. The settings themselves can change while I run."
+
+	self checkIsStopped.
+	tlsSettings := aGRPCTLSServerSettingsOrNil
+]
+
 { #category : 'errors' }
 GRPCServer >> traceError: anError of: aCallOrConnection [
 
@@ -562,7 +675,7 @@ GRPCServer >> turnAway: aGRPCHTTP2ServerStream [
 GRPCServer >> waitUntil: aBlock within: aDuration [
 
 	| start |
-	start := GRPCServerTimer now.
-	[ aBlock value or: [ GRPCServerTimer now - start >= aDuration asMilliSeconds ] ] whileFalse: [
+	start := GRPCClock now.
+	[ aBlock value or: [ GRPCClock now - start >= aDuration asMilliSeconds ] ] whileFalse: [
 		allDone waitTimeoutMilliseconds: 50 ]
 ]

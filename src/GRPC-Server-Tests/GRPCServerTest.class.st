@@ -58,6 +58,25 @@ GRPCServerTest >> setUp [
 	cleaned := false
 ]
 
+{ #category : 'tests' }
+GRPCServerTest >> testDoesNotHoldSmallWritesBack [
+	"The server gets a connection from here, for it does not show the sockets that it accepts. On Windows the virtual machine sets this option, but signals an error when it is asked for it."
+
+	| client listener socket |
+	OSPlatform current isWindows ifTrue: [ ^ self skip ].
+	self ensureStarted.
+	listener := GRPCServerSocket newTCP.
+	client := Socket newTCP.
+	[
+		listener listenOn: 0 backlogSize: 8 interface: NetNameResolver loopBackAddress.
+		client connectTo: NetNameResolver loopBackAddress port: listener localPort.
+		socket := listener waitForAcceptFor: 5.
+		server openConnectionOn: socket.
+		self deny: (socket getOption: 'TCP_NODELAY') second equals: 0 ] ensure: [
+			client destroy.
+			listener destroy ]
+]
+
 { #category : 'tests - start' }
 GRPCServerTest >> testFreePort [
 
@@ -79,6 +98,21 @@ GRPCServerTest >> testHandlerThatComputesDoesNotStopTheConnection [
 		ping;
 		send: (GRPCHTTP2RstStreamFrame streamId: 1 errorCode: 8).
 	self waitUntil: [ server runningCallCount = 0 ]
+]
+
+{ #category : 'tests - start' }
+GRPCServerTest >> testListensAgainOnTheSamePort [
+	"The virtual machine closes the listener when the system cannot accept a connection. Here the test closes it."
+
+	| port |
+	self serve: 'Echo' unary: [ :message :call | message ].
+	port := server port.
+	(server instVarNamed: #listener) close.
+	self waitUntil: [ errors isNotEmpty and: [ (server instVarNamed: #listener) isWaitingForConnection ] ].
+	self assert: server port equals: port.
+	self assert: (self call: 'Echo' with: #[ 1 2 ]) payload equals: #[ 1 2 ].
+	self assert: errors size equals: 1.
+	self assert: errors first class equals: GRPCTransportError
 ]
 
 { #category : 'tests - start' }
@@ -223,6 +257,24 @@ GRPCServerTest >> testStopAfterCallsRefusesNewOnes [
 	self waitUntil: [ cleaned ]
 ]
 
+{ #category : 'tests' }
+GRPCServerTest >> testStopAfterCallsThatTakeLongerThanASecond [
+	"The server looks at its connections every second. It must not take a server that lets its calls finish for one that was saved with its image."
+
+	| answer called started stopped |
+	started := Semaphore new.
+	self serve: 'Slow' unary: [ :message :call |
+			started signal.
+			(Delay forMilliseconds: 2500) wait.
+			message ].
+	called := self inBackground: [ answer := self call: 'Slow' with: #[ 1 ] ].
+	started wait.
+	stopped := self inBackground: [ server stopAfterCalls ].
+	self deny: (stopped waitTimeoutSeconds: 10).
+	self deny: (called waitTimeoutSeconds: 5).
+	self assert: answer payload equals: #[ 1 ]
+]
+
 { #category : 'tests - stop' }
 GRPCServerTest >> testStopAfterCallsThatTakeTooLong [
 
@@ -336,6 +388,30 @@ GRPCServerTest >> testStopWithHandlerThatDoesNotEnd [
 		stop.
 	go signal.
 	self waitUntil: [ server runningCallCount = 0 and: [ server connectionCount = 0 ] ]
+]
+
+{ #category : 'tests - start' }
+GRPCServerTest >> testStopsWhileItCannotListen [
+	"Somebody else has the port meanwhile, so the server tries again and again."
+
+	| other port |
+	server start.
+	port := server port.
+	other := GRPCServer new port: port.
+	(server instVarNamed: #listener) close.
+	[
+		self waitUntil: [
+				[
+					other start.
+					true ]
+					on: GRPCTransportError
+					do: [ false ] ].
+		self waitUntil: [ errors isNotEmpty ].
+		(Delay forMilliseconds: 300) wait.
+		self assert: errors size equals: 1.
+		self assert: server isRunning.
+		server stop.
+		self deny: server isRunning ] ensure: [ other stop ]
 ]
 
 { #category : 'tests - limits' }

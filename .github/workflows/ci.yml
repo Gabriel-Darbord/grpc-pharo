@@ -38,8 +38,8 @@ jobs:
         timeout-minutes: 15
 
   # The cases of interop/REPORT.md, among them the Go client and h2spec against the
-  # Pharo server. The report of this run is in the summary of the job, also when a
-  # case fails.
+  # Pharo server, with and without TLS. The report of this run is in the summary of
+  # the job, also when a case fails.
   interop:
     name: Interoperability
     needs: changes

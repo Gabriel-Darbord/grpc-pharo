@@ -78,6 +78,12 @@ GRPCHTTP2ServerStream >> checkReceivedSize: isEnd [
 ]
 
 { #category : 'accessing' }
+GRPCHTTP2ServerStream >> clientCertificate [
+
+	^ connection clientCertificate
+]
+
+{ #category : 'accessing' }
 GRPCHTTP2ServerStream >> deadlineEntry: aGRPCServerTimerEntry [
 
 	deadlineEntry := aGRPCServerTimerEntry
@@ -217,7 +223,7 @@ GRPCHTTP2ServerStream >> isUnreadFor: milliseconds at: now [
 GRPCHTTP2ServerStream >> noteEnded [
 
 	isEnded := true.
-	finishedAt := GRPCServerTimer now.
+	finishedAt := GRPCClock now.
 	incoming removeAll.
 	deadlineEntry ifNotNil: [ deadlineEntry cancel ].
 	self

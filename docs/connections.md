@@ -53,6 +53,8 @@ comes back when the program receives, see [Memory](streaming.md#memory).
 
 ## TLS
 
+This is about the client. For the other side, see [TLS in the server](server-tls.md).
+
 An `https` endpoint is reached with TLS 1.2 or 1.3. The transport needs no setting
 for it:
 
@@ -104,7 +106,8 @@ transport tlsSettings
 
 The files are read when a connection first needs them, and again when one of them
 has changed. So a certificate can be renewed while the image runs. The password is
-never in an error, nor in what the settings print.
+in no error, no inspector, no log and no image that you save. After such an image is
+started again, give the password again.
 
 With `acceptAnyServerCertificate` the bytes are still encrypted, but anybody on the
 way can pretend to be the server, read the calls and change them. A server with a
@@ -128,9 +131,9 @@ brings it, so there is nothing to install:
 
 `GRPCLibSSL uniqueInstance libraryName` answers the file that is used.
 
-- On Windows only the tests of the library have run, in Pharo 14, against servers in
-  the same image. OpenSSL is found and the authorities of Windows are read, and the
-  tests of TLS pass. The [interoperability cases](interoperability.md) were not run on
+- On Windows only the tests of the library about TLS have run, in Pharo 14, with the
+  client and the server in the same image. OpenSSL is found and the authorities of
+  Windows are read, and these tests pass. The [interoperability cases](interoperability.md) were not run on
   Windows, nor a call to a server of somebody else, nor another version of Pharo.
 - On Linux, a container can have no certificates at all. Install the package
   `ca-certificates`, or give a file.
