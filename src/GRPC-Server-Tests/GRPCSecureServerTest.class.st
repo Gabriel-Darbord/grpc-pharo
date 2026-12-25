@@ -295,18 +295,20 @@ GRPCSecureServerTest >> testLargeMessages [
 
 { #category : 'tests - certificate' }
 GRPCSecureServerTest >> testLogHasNoSecret [
-	"The log has the variables of each method on the stack."
+	"The log has the variables of each method on the stack. In Pharo 12 and 13 it has the source of each block too, so the password is not in one."
 
-	| keyFile log |
+	| keyFile settings log |
 	keyFile := certificate keyFileWithPassword: 'open sesame'.
+	settings := GRPCTLSServerSettings certificatePem: certificate file contents keyPem: keyFile contents password: 'abracadabra'.
 	log := self logOf: [
-			       server tlsSettings:
-				       (GRPCTLSServerSettings certificatePem: certificate file contents keyPem: keyFile contents password: 'abracadabra').
+			       server tlsSettings: settings.
 			       server start ].
+	self assert: (log includesSubstring: 'GRPCServer>>start').
 	self deny: (log includesSubstring: 'abracadabra').
 	self deny: (log includesSubstring: 'PRIVATE KEY').
+	settings := GRPCTLSServerSettings certificateFile: certificate file keyFile: keyFile password: 'abracadabra'.
 	log := self logOf: [
-			       server tlsSettings: (GRPCTLSServerSettings certificateFile: certificate file keyFile: keyFile password: 'abracadabra').
+			       server tlsSettings: settings.
 			       server start ].
 	self deny: (log includesSubstring: 'abracadabra')
 ]
