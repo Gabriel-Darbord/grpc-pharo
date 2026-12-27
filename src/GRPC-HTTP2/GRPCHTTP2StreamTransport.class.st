@@ -71,6 +71,15 @@ GRPCHTTP2StreamTransport >> expectsInput: aBlock [
 	expectsInputBlock := aBlock
 ]
 
+{ #category : 'testing' }
+GRPCHTTP2StreamTransport >> hasSocketInput [
+	"Another process can destroy the socket at any moment, which makes its primitives fail."
+
+	^ [ stream socket isNotNil and: [ stream socket dataAvailable ] ]
+		  on: NetworkError , SocketError , PrimitiveFailed
+		  do: [ :error | error return: false ]
+]
+
 { #category : 'initialization' }
 GRPCHTTP2StreamTransport >> initialize [
 
@@ -191,7 +200,9 @@ GRPCHTTP2StreamTransport >> takeTurn: aBlock [
 
 { #category : 'receiving' }
 GRPCHTTP2StreamTransport >> waitForInput: milliseconds [
+	"The socket announces what comes only once, and TLS can take one record of it that has nothing for me."
 
+	self hasSocketInput ifTrue: [ ^ self ].
 	self readSemaphore waitTimeoutMilliseconds: milliseconds
 ]
 

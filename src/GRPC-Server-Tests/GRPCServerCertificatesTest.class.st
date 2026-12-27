@@ -14,16 +14,16 @@ Class {
 }
 
 { #category : 'helpers' }
-GRPCServerCertificatesTest >> assertShows: aGRPCTLSTestCertificate [
+GRPCServerCertificatesTest >> assertShows: aH2TestCertificate [
 
-	self assert: self shownFingerprint equals: (self fingerprintOf: aGRPCTLSTestCertificate)
+	self assert: self shownFingerprint equals: (self fingerprintOf: aH2TestCertificate)
 ]
 
 { #category : 'helpers' }
-GRPCServerCertificatesTest >> assertWillShow: aGRPCTLSTestCertificate [
+GRPCServerCertificatesTest >> assertWillShow: aH2TestCertificate [
 
 	| expected |
-	expected := self fingerprintOf: aGRPCTLSTestCertificate.
+	expected := self fingerprintOf: aH2TestCertificate.
 	self waitUntil: [ self shownFingerprint = expected ]
 ]
 
@@ -41,16 +41,16 @@ GRPCServerCertificatesTest >> defaultTimeLimit [
 ]
 
 { #category : 'helpers' }
-GRPCServerCertificatesTest >> fingerprintOf: aGRPCTLSTestCertificate [
+GRPCServerCertificatesTest >> fingerprintOf: aH2TestCertificate [
 
-	^ (GRPCOpenSSLLibrary critical: [ GRPCTLSCertificate at: aGRPCTLSTestCertificate certificateAddress ]) fingerprint
+	^ (H2OpenSSLLibrary critical: [ H2TLSCertificate at: aH2TestCertificate certificateAddress ]) fingerprint
 ]
 
 { #category : 'helpers' }
-GRPCServerCertificatesTest >> install: aGRPCTLSTestCertificate [
+GRPCServerCertificatesTest >> install: aH2TestCertificate [
 
-	self write: aGRPCTLSTestCertificate file contents to: self chainFile.
-	self write: aGRPCTLSTestCertificate keyFile contents to: self keyFile
+	self write: aH2TestCertificate file contents to: self chainFile.
+	self write: aH2TestCertificate keyFile contents to: self keyFile
 ]
 
 { #category : 'accessing' }
@@ -70,7 +70,7 @@ GRPCServerCertificatesTest >> openContexts [
 	"How many contexts hold memory of OpenSSL, those of clients too"
 
 	Smalltalk garbageCollect.
-	^ GRPCOpenSSLHandle allInstances count: [ :each | each isFree not and: [ (each instVarNamed: #freeSelector) = #freeContext: ] ]
+	^ H2OpenSSLHandle allInstances count: [ :each | each isFree not and: [ (each instVarNamed: #freeSelector) = #freeContext: ] ]
 ]
 
 { #category : 'running' }
@@ -88,7 +88,7 @@ GRPCServerCertificatesTest >> shownFingerprint [
 
 	| stream |
 	stream := self connectWith: [ :context |  ].
-	^ [ stream session serverCertificate fingerprint ] ensure: [ stream close ]
+	^ [ stream session peerCertificate fingerprint ] ensure: [ stream close ]
 ]
 
 { #category : 'tests' }
@@ -137,7 +137,7 @@ GRPCServerCertificatesTest >> testMissingFile [
 GRPCServerCertificatesTest >> testNewAuthorities [
 
 	| client other |
-	other := GRPCTLSTestCertificate authorityIn: directory.
+	other := H2TestCertificate authorityIn: directory.
 	client := other issueNamed: 'billing' extensions: #(  ).
 	self write: authority file contents to: directory / 'clients.pem'.
 	server tlsSettings requireClientCertificatesOf: directory / 'clients.pem'.
@@ -156,11 +156,11 @@ GRPCServerCertificatesTest >> testNewContextAfterADay [
 	"It has a new key for the tickets of the clients."
 
 	| certificates context |
-	certificates := GRPCServerCertificates settings: server tlsSettings.
+	certificates := H2ServerCertificates settings: server tlsSettings.
 	context := certificates context.
 	3 timesRepeat: [ certificates look ].
 	self assert: certificates context identicalTo: context.
-	certificates instVarNamed: #openedAt put: GRPCClock now - GRPCServerCertificates maximumAge.
+	certificates instVarNamed: #openedAt put: GRPCClock now - H2ServerCertificates maximumAge.
 	certificates look.
 	self deny: certificates context equals: context
 ]
@@ -208,7 +208,7 @@ GRPCServerCertificatesTest >> testNewSettingsThatNobodyTells [
 
 	| renewed |
 	renewed := self newCertificate.
-	server tlsSettings certificate: (GRPCTLSPem file: renewed file) key: (GRPCTLSKeyFile file: renewed keyFile).
+	server tlsSettings certificateFile: renewed file keyFile: renewed keyFile.
 	self assertWillShow: renewed
 ]
 
@@ -279,7 +279,7 @@ GRPCServerCertificatesTest >> write: aString to: aFileReference [
 	"Windows does not number its files, and tells their time in seconds. A file that is replaced within a second by one of the same size cannot be told from it there, so I write it again. A renewal comes weeks later."
 
 	| pem before |
-	pem := GRPCTLSPem file: aFileReference.
+	pem := H2TLSPem file: aFileReference.
 	before := pem stamp.
 	[
 		aFileReference ensureDelete.

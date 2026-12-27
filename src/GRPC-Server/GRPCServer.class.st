@@ -39,11 +39,11 @@ Class {
 		'isRunning',
 		'allDone',
 		'fileDescriptors',
-		'openCallCount',
 		'stopCount',
 		'tlsSettings',
 		'certificates',
-		'handshakeErrorHandler'
+		'handshakeErrorHandler',
+		'openStreams'
 	],
 	#category : 'GRPC-Server',
 	#package : 'GRPC-Server'
@@ -99,11 +99,11 @@ GRPCServer >> addService: aGRPCServerService [
 
 { #category : 'private' }
 GRPCServer >> checkConnections [
-	"Looks for clients that take too long, also while I stop and wait for calls. After the image was saved and started again, ends what is left of the calls, unless I was started meanwhile."
+	"Looks at what a client cannot tell me. After the image was saved and started again, ends what is left of the calls, unless I was started meanwhile."
 
 	self isOfThisSession ifFalse: [
 		^ [ self isOfThisSession ifFalse: [ self stop ] ] forkAt: handlerPriority named: 'gRPC server end' ].
-	self currentConnections do: [ :each | each checkTimeAt: GRPCClock now ].
+	mutex critical: [ self forgetClosedStreams ].
 	self lookAtCertificatesSoon.
 	timer after: 1000 do: [ self checkConnections ]
 ]
@@ -123,6 +123,14 @@ GRPCServer >> connectionCount [
 	^ mutex critical: [ connections size ]
 ]
 
+{ #category : 'connections' }
+GRPCServer >> connectionIsOver: aGRPCHTTP2ServerConnection [
+	"The connection sends me this once."
+
+	mutex critical: [ connections remove: aGRPCHTTP2ServerConnection ifAbsent: [ ] ].
+	self noteProgress
+]
+
 { #category : 'private' }
 GRPCServer >> countStopDuring: aBlock [
 
@@ -136,6 +144,20 @@ GRPCServer >> countStopDuring: aBlock [
 GRPCServer >> currentConnections [
 
 	^ mutex critical: [ connections asArray ]
+]
+
+{ #category : 'calls' }
+GRPCServer >> endCallThatWaits: anH2ServerStream [
+	"The connection sends me this, with its lock held."
+
+	| status |
+	status := GRPCStatus
+		          code: 4
+		          message: ('The server has waited {1} seconds for the client' format: { limits clientWaitSeconds })
+		          details: nil.
+	anH2ServerStream
+		interruptWithHeaders: (GRPCServerCall answerWith: status)
+		trailers: (GRPCHTTP2HeaderFields fromAssociations: status httpTrailerAssociations)
 ]
 
 { #category : 'private' }
@@ -162,10 +184,28 @@ GRPCServer >> ensureSemaphores [
 		size < needed ifTrue: [ Smalltalk vm maxExternalSemaphoresSilently: needed ] ]
 ]
 
+{ #category : 'private' }
+GRPCServer >> errorFrom: anH2Error [
+
+	^ (H2TLSError handles: anH2Error)
+		  ifTrue: [ GRPCTLSError from: anH2Error ]
+		  ifFalse: [
+				  GRPCTransportError new
+					  messageText: anH2Error messageText;
+					  yourself ]
+]
+
 { #category : 'services' }
 GRPCServer >> fileDescriptors [
 
 	^ fileDescriptors
+]
+
+{ #category : 'calls' }
+GRPCServer >> forgetClosedStreams [
+	"The mutex is held."
+
+	openStreams removeAllSuchThat: [ :each | each isHandlerOver and: [ each isClosed ] ]
 ]
 
 { #category : 'errors' }
@@ -177,13 +217,14 @@ GRPCServer >> handleError: anError of: aCallOrConnection [
 		onFailure: [ :error | self traceError: error of: aCallOrConnection ]
 ]
 
-{ #category : 'errors' }
-GRPCServer >> handleHandshakeError: anError of: aGRPCHTTP2SecureServerConnection [
+{ #category : 'calls' }
+GRPCServer >> handleStream: anH2ServerStream [
+	"The connection sends me this, in a new process for each request."
 
-	handshakeErrorHandler ifNil: [ ^ self ].
-	self
-		try: [ handshakeErrorHandler cull: anError cull: aGRPCHTTP2SecureServerConnection ]
-		onFailure: [ :error | self traceError: error of: aGRPCHTTP2SecureServerConnection ]
+	[ self runStream: anH2ServerStream ] ensure: [
+			anH2ServerStream endUnfinished.
+			mutex critical: [ runningCallCount := runningCallCount - 1 ].
+			self noteProgress ]
 ]
 
 { #category : 'accessing' }
@@ -200,22 +241,25 @@ GRPCServer >> handlerPriority: anInteger [
 	handlerPriority := anInteger
 ]
 
-{ #category : 'calls' }
-GRPCServer >> hasRoomForCall [
-	"A call whose answer the client does not read still holds that answer in the memory."
+{ #category : 'errors' }
+GRPCServer >> handshakeOf: aGRPCHTTP2ServerConnection failedBecause: anH2Error [
 
-	^ openCallCount < limits maximumCalls
+	handshakeErrorHandler ifNil: [ ^ self ].
+	self
+		try: [ handshakeErrorHandler cull: (self errorFrom: anH2Error) cull: aGRPCHTTP2ServerConnection ]
+		onFailure: [ :error | self traceError: error of: aGRPCHTTP2ServerConnection ]
 ]
 
 { #category : 'initialization' }
 GRPCServer >> initialize [
 
 	super initialize.
-	mutex := GRPCHTTP2Mutex new.
+	mutex := H2Lock new.
 	methods := Dictionary new.
 	services := OrderedCollection new.
 	fileDescriptors := GRPCFileDescriptors new.
 	connections := IdentitySet new.
+	openStreams := OrderedCollection new.
 	limits := GRPCServerLimits new.
 	port := 0.
 	interface := NetNameResolver loopBackAddress.
@@ -223,7 +267,7 @@ GRPCServer >> initialize [
 	handlerPriority := Processor userSchedulingPriority.
 	errorHandler := [ :error :call | self traceError: error of: call ].
 	allDone := Semaphore new.
-	runningCallCount := openCallCount := stopCount := 0.
+	runningCallCount := stopCount := 0.
 	isRunning := false
 ]
 
@@ -256,6 +300,16 @@ GRPCServer >> isStopping [
 	^ stopCount > 0
 ]
 
+{ #category : 'calls' }
+GRPCServer >> largeHeadersAnswer [
+	"For a request with more headers than my limits allow, of which the connection keeps nothing"
+
+	^ GRPCServerCall answerWith: (GRPCStatus
+			   code: 8
+			   message: ('The metadata is larger than the {1} bytes that this server accepts' format: { limits maximumHeaderListSize })
+			   details: nil)
+]
+
 { #category : 'accessing' }
 GRPCServer >> limits [
 
@@ -274,7 +328,7 @@ GRPCServer >> lookAtCertificates [
 	"The block of the user runs when the certificates are free again, for it can take long."
 
 	| failure |
-	[ certificates look ]
+	[ self tellingTLSErrors: [ certificates look ] ]
 		on: Error
 		do: [ :error | failure := error freeze ].
 	failure ifNotNil: [ self handleError: failure of: self ]
@@ -302,6 +356,19 @@ GRPCServer >> lookForConnections [
 ]
 
 { #category : 'calls' }
+GRPCServer >> makeRoomFor: anH2ServerStream [
+	"The connection sends me this for each request, with its lock held. It refuses the request when I answer false. A call whose answer the client does not read counts too, for that answer is still in the memory. My own limit for the time of a wait replaces the one of the stream."
+
+	^ mutex critical: [
+			  openStreams size < limits maximumCalls ifFalse: [ self forgetClosedStreams ].
+			  openStreams size < limits maximumCalls and: [
+					  anH2ServerStream timeout: nil.
+					  openStreams addLast: anH2ServerStream.
+					  runningCallCount := runningCallCount + 1.
+					  true ] ]
+]
+
+{ #category : 'calls' }
 GRPCServer >> methodFor: aGRPCServerCall [
 
 	^ methods at: aGRPCServerCall path ifAbsent: [
@@ -322,43 +389,27 @@ GRPCServer >> methods [
 ]
 
 { #category : 'private' }
-GRPCServer >> newConnectionOn: aSocket [
+GRPCServer >> newCertificates [
+	"nil when I do not encrypt"
 
-	^ certificates
-		  ifNil: [ GRPCHTTP2ServerConnection server: self stream: (ZdcSocketStream on: aSocket) ]
-		  ifNotNil: [
-		  GRPCHTTP2SecureServerConnection
-			  server: self
-			  stream: (GRPCHTTP2SecureStream on: aSocket context: certificates context host: '') ]
-]
-
-{ #category : 'calls' }
-GRPCServer >> noteCallOver [
-	"The handler has ended, and nothing of the answer is left to write."
-
-	mutex critical: [ openCallCount := openCallCount - 1 ]
-]
-
-{ #category : 'calls' }
-GRPCServer >> noteCallStarted [
-
-	mutex critical: [
-			runningCallCount := runningCallCount + 1.
-			openCallCount := openCallCount + 1 ]
+	tlsSettings ifNil: [ ^ nil ].
+	^ self tellingTLSErrors: [ H2ServerCertificates settings: tlsSettings ]
 ]
 
 { #category : 'private' }
-GRPCServer >> noteClosed: aGRPCHTTP2ServerConnection [
+GRPCServer >> newConnectionOn: aSocket [
 
-	mutex critical: [ connections remove: aGRPCHTTP2ServerConnection ifAbsent: [ ] ].
-	self noteProgress
+	^ (GRPCHTTP2ServerConnection on: (self newTransportOn: aSocket) limits: limits connectionLimits)
+		  server: self;
+		  yourself
 ]
 
-{ #category : 'calls' }
-GRPCServer >> noteHandlerDone [
+{ #category : 'connections' }
+GRPCServer >> newTransportOn: aSocket [
 
-	mutex critical: [ runningCallCount := runningCallCount - 1 ].
-	self noteProgress
+	| transport |
+	transport := GRPCServerSocketTransport on: aSocket.
+	^ certificates ifNil: [ transport ] ifNotNil: [ H2TLSTransport on: transport session: certificates context newSession ]
 ]
 
 { #category : 'private' }
@@ -382,7 +433,7 @@ GRPCServer >> onError: aBlock [
 
 { #category : 'errors' }
 GRPCServer >> onHandshakeError: aBlock [
-	"The block gets the error that ended a TLS handshake, and the GRPCHTTP2SecureServerConnection, which knows its remoteAddress. Without it nobody is told, for anybody can cause such errors, and as many as they like."
+	"The block gets the error that ended a TLS handshake, and the GRPCHTTP2ServerConnection, which knows its remoteAddress. Without it nobody is told, for anybody can cause such errors, and as many as they like."
 
 	handshakeErrorHandler := aBlock
 ]
@@ -391,22 +442,21 @@ GRPCServer >> onHandshakeError: aBlock [
 GRPCServer >> openCallCount [
 	"How many calls have a handler that runs, or an answer that the client has not taken yet"
 
-	^ openCallCount
+	^ mutex critical: [
+			  self forgetClosedStreams.
+			  openStreams size ]
 ]
 
 { #category : 'private' }
 GRPCServer >> openConnectionOn: aSocket [
-	"Setting the option fails when the client is already gone."
 
 	| connection |
 	self connectionCount >= limits maximumConnections ifTrue: [ ^ aSocket destroy ].
-	[
-		aSocket sendWithoutDelay.
-		connection := self newConnectionOn: aSocket ]
-		on: Error
-		do: [ ^ aSocket destroy ].
+	connection := [ self newConnectionOn: aSocket ]
+		              on: Error
+		              do: [ ^ aSocket destroy ].
 	mutex critical: [ connections add: connection ].
-	connection start
+	connection startAt: handlerPriority + 1
 ]
 
 { #category : 'private' }
@@ -449,7 +499,7 @@ GRPCServer >> reloadCertificate [
 	"Takes the files and the settings of now for the next connections. Without me, I notice a change within a few seconds. Send me to know at once whether it can be used: if not, I signal a GRPCTLSError and keep the certificate that I have."
 
 	(certificates isNotNil and: [ self isRunning ]) ifFalse: [ self error: 'The server does not run with TLS' ].
-	certificates reload
+	self tellingTLSErrors: [ certificates reload ]
 ]
 
 { #category : 'calls' }
@@ -462,11 +512,10 @@ GRPCServer >> runCall: aGRPCServerCall [
 ]
 
 { #category : 'calls' }
-GRPCServer >> runStream: aGRPCHTTP2ServerStream [
-	"A process of its own runs this for each request."
+GRPCServer >> runStream: anH2ServerStream [
 
-	aGRPCHTTP2ServerStream request isGRPC ifFalse: [ ^ self turnAway: aGRPCHTTP2ServerStream ].
-	self runCall: (GRPCServerCall stream: aGRPCHTTP2ServerStream maximumMessageSize: limits maximumMessageSize timer: timer)
+	(GRPCServerCall isCall: anH2ServerStream request) ifFalse: [ ^ self turnAway: anH2ServerStream ].
+	self runCall: (GRPCServerCall stream: anH2ServerStream maximumMessageSize: limits maximumMessageSize timer: timer)
 ]
 
 { #category : 'accessing' }
@@ -519,6 +568,16 @@ GRPCServer >> signalListenerClosed [
 			 format: { listeningPort })
 ]
 
+{ #category : 'calls' }
+GRPCServer >> skipRequestOf: anH2ServerStream [
+	"Waits for the end of the request without keeping it, or for 64 kilobytes."
+
+	| buffer |
+	buffer := ByteArray new: 8192.
+	[ (anH2ServerStream readInto: buffer startingAt: 1 count: buffer size) = 0 or: [ anH2ServerStream readSize >= 65536 ] ]
+		whileFalse
+]
+
 { #category : 'starting' }
 GRPCServer >> start [
 	"Returns once I listen. Signals GRPCTransportError when the port is taken, GRPCTLSError when the certificate or its key cannot be used, and an Error while I run or stop."
@@ -527,7 +586,7 @@ GRPCServer >> start [
 	"What is left when the image was saved while I ran"
 	(isRunning or: [ self isStopping ]) ifTrue: [ self stop ].
 	self ensureSemaphores.
-	certificates := tlsSettings ifNotNil: [ GRPCServerCertificates settings: tlsSettings ].
+	certificates := self newCertificates.
 	listener := self openListenerOn: port.
 	listeningPort := listener localPort.
 	session := Smalltalk session.
@@ -616,6 +675,21 @@ GRPCServer >> stopListening [
 	acceptor := listener := nil
 ]
 
+{ #category : 'calls' }
+GRPCServer >> tell: aBlock about: anH2StreamEnded of: anH2ServerStream [
+	"The connection sends me this when nobody takes the answer of a handler any more. The block is one of GRPCServerCall, and ends the handler."
+
+	aBlock cull: anH2StreamEnded
+]
+
+{ #category : 'private' }
+GRPCServer >> tellingTLSErrors: aBlock [
+
+	^ aBlock
+		  on: H2TLSError
+		  do: [ :error | (GRPCTLSError from: error) signal ]
+]
+
 { #category : 'settings' }
 GRPCServer >> tlsSettings [
 	"nil when I do not encrypt"
@@ -655,20 +729,24 @@ GRPCServer >> try: aBlock onFailure: failureBlock [
 ]
 
 { #category : 'calls' }
-GRPCServer >> turnAway: aGRPCHTTP2ServerStream [
+GRPCServer >> turnAway: anH2ServerStream [
 	"What is not gRPC gets the status that gRPC over HTTP/2 names, 415, and a text for a person who tries it with a browser. The request comes first, for it could be malformed."
 
 	| text |
 	text := 'This server answers gRPC only: POST with the content-type application/grpc.' , String lf.
-	aGRPCHTTP2ServerStream
-		skipRequestUpTo: 65536;
-		sendHeaders: {
-				(':status' -> '415').
-				('content-type' -> 'text/plain').
-				('content-length' -> text size printString) }
-		waking: false;
-		send: text asByteArray waking: false;
-		endWithoutHeaders
+	[
+		self skipRequestOf: anH2ServerStream.
+		anH2ServerStream sendTogether: [
+				anH2ServerStream
+					sendHeaders: (GRPCHTTP2HeaderFields fromAssociations: {
+									 (':status' -> '415').
+									 ('content-type' -> 'text/plain').
+									 ('content-length' -> text size printString) })
+					endStream: false;
+					write: text asByteArray;
+					finishSending ] ]
+		on: H2StreamEnded
+		do: [ :error | error return ]
 ]
 
 { #category : 'private' }

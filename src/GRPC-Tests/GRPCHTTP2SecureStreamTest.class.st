@@ -16,12 +16,6 @@ Class {
 }
 
 { #category : 'private' }
-GRPCHTTP2SecureStreamTest >> askForClientCertificate [
-
-	server certificate: server certificate with: [ :context | context clientAuthority: server authority ]
-]
-
-{ #category : 'private' }
 GRPCHTTP2SecureStreamTest >> assertExchange [
 	"One byte array each way"
 
@@ -107,12 +101,6 @@ GRPCHTTP2SecureStreamTest >> errorClassOf: aBlock at: anInteger in: anOrderedCol
 	^ ending
 ]
 
-{ #category : 'private' }
-GRPCHTTP2SecureStreamTest >> serveNames: aString [
-
-	server certificate: (server authority issueFor: aString)
-]
-
 { #category : 'running' }
 GRPCHTTP2SecureStreamTest >> setUp [
 
@@ -126,67 +114,6 @@ GRPCHTTP2SecureStreamTest >> tearDown [
 	client ifNotNil: [ self closeClient ].
 	server ifNotNil: [ server close ].
 	super tearDown
-]
-
-{ #category : 'tests - accepted' }
-GRPCHTTP2SecureStreamTest >> testAcceptsANameThatEndsWithADot [
-
-	self connectWith: server clientSettings host: 'localhost.'.
-	self assertExchange
-]
-
-{ #category : 'tests - accepted' }
-GRPCHTTP2SecureStreamTest >> testAcceptsAWildcard [
-
-	self serveNames: 'DNS:*.example.com'.
-	self connectWith: server clientSettings host: 'a.example.com'.
-	self assertExchange
-]
-
-{ #category : 'tests - accepted' }
-GRPCHTTP2SecureStreamTest >> testAcceptsAnAddress [
-
-	self connectWith: server clientSettings host: '127.0.0.1'.
-	self assertExchange
-]
-
-{ #category : 'tests - accepted' }
-GRPCHTTP2SecureStreamTest >> testAcceptsAnAddressOfVersion6 [
-
-	self serveNames: 'IP:::1'.
-	self connectWith: server clientSettings host: '[::1]'.
-	self assertExchange
-]
-
-{ #category : 'tests - accepted' }
-GRPCHTTP2SecureStreamTest >> testAcceptsAnyServerCertificateWhenAsked [
-
-	server certificate: (server authority issueFor: 'DNS:example.com' from: -2 days to: -1 day).
-	self connectWith: GRPCTLSSettings new acceptAnyServerCertificate host: 'localhost'.
-	self assertExchange
-]
-
-{ #category : 'tests - accepted' }
-GRPCHTTP2SecureStreamTest >> testAcceptsTheCertificateOfTheServerAsTheTrustedOne [
-
-	self
-		connectWith: (GRPCTLSSettings new
-				 certificateAuthoritiesFile: server certificate file;
-				 yourself)
-		host: 'localhost'.
-	self assertExchange
-]
-
-{ #category : 'tests - accepted' }
-GRPCHTTP2SecureStreamTest >> testAcceptsTheNameInTheSettings [
-
-	self serveNames: 'DNS:other.example.com'.
-	self
-		connectWith: (server clientSettings
-				 serverName: 'other.example.com';
-				 yourself)
-		host: 'localhost'.
-	self assertExchange
 ]
 
 { #category : 'tests' }
@@ -219,7 +146,7 @@ GRPCHTTP2SecureStreamTest >> testChangesKeysInTheMiddle [
 
 	self connect.
 	3 timesRepeat: [
-			server session updateKeys.
+			server session whileOpen: [ :address | H2TestLibSSL uniqueInstance updateKeys: address type: 1 ].
 			self assertExchange ]
 ]
 
@@ -237,7 +164,7 @@ GRPCHTTP2SecureStreamTest >> testFreesTheMemoryOfOpenSSL [
 	"Closed by the user, by the server, and by a failure"
 
 	| before |
-	before := GRPCTLSSession allInstances.
+	before := H2TLSSession allSubInstances.
 	self connect.
 	client close.
 	self assert: client session isFree.
@@ -247,7 +174,7 @@ GRPCHTTP2SecureStreamTest >> testFreesTheMemoryOfOpenSSL [
 	self assert: client atEnd.
 	client close.
 	self should: [ self connectWith: GRPCTLSSettings new host: 'localhost' ] raise: GRPCTLSError.
-	self assertEmpty: (GRPCTLSSession allInstances reject: [ :each | each isFree or: [ before includes: each ] ])
+	self assertEmpty: (H2TLSSession allSubInstances reject: [ :each | each isFree or: [ before includes: each ] ])
 ]
 
 { #category : 'tests - data' }
@@ -270,104 +197,16 @@ GRPCHTTP2SecureStreamTest >> testReadsAndWritesAtOnce [
 ]
 
 { #category : 'tests - refused' }
-GRPCHTTP2SecureStreamTest >> testRefusesACertificateNotYetValid [
-
-	server certificate: (server authority issueFor: 'DNS:localhost' from: 1 hour to: 2 days).
-	self assertRefusesWith: server clientSettings host: 'localhost' because: 'certificate is not yet valid'
-]
-
-{ #category : 'tests - refused' }
-GRPCHTTP2SecureStreamTest >> testRefusesAServerThatRefusesHTTP2 [
-
-	server certificate: server certificate with: [ :context | context answerProtocol: #refused ].
-	self assertRefusesWith: server clientSettings host: 'localhost' because: 'no application protocol'
-]
-
-{ #category : 'tests - refused' }
-GRPCHTTP2SecureStreamTest >> testRefusesAServerWithoutHTTP2 [
-
-	server certificate: server certificate with: [ :context | context answerProtocol: #none ].
-	self assertRefusesWith: server clientSettings host: 'localhost' because: 'did not choose HTTP/2'
-]
-
-{ #category : 'tests - refused' }
 GRPCHTTP2SecureStreamTest >> testRefusesAServerWithoutHTTP2AlsoWithoutChecks [
 
-	server certificate: server certificate with: [ :context | context answerProtocol: #none ].
-	self assertRefusesWith: GRPCTLSSettings new acceptAnyServerCertificate host: 'localhost' because: 'did not choose HTTP/2'
-]
-
-{ #category : 'tests - refused' }
-GRPCHTTP2SecureStreamTest >> testRefusesAWildcardForAPartOfAName [
-
-	self serveNames: 'DNS:a*.example.com'.
-	self assertRefusesWith: server clientSettings host: 'ab.example.com' because: 'hostname mismatch'
-]
-
-{ #category : 'tests - refused' }
-GRPCHTTP2SecureStreamTest >> testRefusesAWildcardOneLevelTooHigh [
-
-	self serveNames: 'DNS:*.example.com'.
-	self assertRefusesWith: server clientSettings host: 'a.b.example.com' because: 'hostname mismatch'.
-	self assertRefusesWith: server clientSettings host: 'example.com' because: 'hostname mismatch'
-]
-
-{ #category : 'tests - refused' }
-GRPCHTTP2SecureStreamTest >> testRefusesAnAddressThatTheCertificateDoesNotHave [
-
-	self assertRefusesWith: server clientSettings host: '127.0.0.2' because: 'IP address mismatch'.
-	self assertRefusesWith: server clientSettings host: '[::1]' because: 'IP address mismatch'
-]
-
-{ #category : 'tests - refused' }
-GRPCHTTP2SecureStreamTest >> testRefusesAnAddressWrittenAsAName [
-
-	self serveNames: 'DNS:127.0.0.1'.
-	self assertRefusesWith: server clientSettings host: '127.0.0.1' because: 'IP address mismatch'
-]
-
-{ #category : 'tests - refused' }
-GRPCHTTP2SecureStreamTest >> testRefusesAnEmptyName [
-	"There would be nothing to compare the certificate with."
-
-	#( '' '.' '[]' ) do: [ :each | self assertRefusesWith: server clientSettings host: each because: 'has no name' ]
-]
-
-{ #category : 'tests - refused' }
-GRPCHTTP2SecureStreamTest >> testRefusesAnExpiredCertificate [
-
-	server certificate: (server authority issueFor: 'DNS:localhost' from: -2 days to: -1 hour).
-	self assertRefusesWith: server clientSettings host: 'localhost' because: 'certificate has expired'
-]
-
-{ #category : 'tests - refused' }
-GRPCHTTP2SecureStreamTest >> testRefusesAnOldProtocol [
-
-	server certificate: server certificate with: [ :context | context newestVersion: 16r0302 ].
-	self assertRefusesWith: server clientSettings host: 'localhost' because: 'protocol version'
-]
-
-{ #category : 'tests - refused' }
-GRPCHTTP2SecureStreamTest >> testRefusesAnUnknownAuthority [
-
-	self
-		assertRefusesWith: (GRPCTLSSettings new
-				 certificateAuthoritiesFile: (GRPCTLSTestCertificate authorityIn: server directory) file;
-				 yourself)
-		host: 'localhost'
-		because: 'no trusted authority has signed it'
+	server answerProtocol: #none.
+	self assertRefusesWith: GRPCTLSSettings new acceptAnyServerCertificate host: 'localhost' because: 'does not speak HTTP/2'
 ]
 
 { #category : 'tests - refused' }
 GRPCHTTP2SecureStreamTest >> testRefusesAnUnknownAuthorityByDefault [
 
 	self assertRefusesWith: GRPCTLSSettings new host: 'localhost' because: 'no trusted authority has signed it'
-]
-
-{ #category : 'tests - refused' }
-GRPCHTTP2SecureStreamTest >> testRefusesAnotherName [
-
-	self assertRefusesWith: server clientSettings host: 'example.com' because: 'hostname mismatch'
 ]
 
 { #category : 'tests - end' }
@@ -390,7 +229,7 @@ GRPCHTTP2SecureStreamTest >> testSaysThatItIsClosed [
 GRPCHTTP2SecureStreamTest >> testSendsTheCertificateOfTheClient [
 
 	| certificate |
-	self askForClientCertificate.
+	server requireClientCertificate.
 	certificate := server authority issueFor: 'DNS:client'.
 	self
 		connectWith: (server clientSettings
@@ -404,30 +243,13 @@ GRPCHTTP2SecureStreamTest >> testSendsTheCertificateOfTheClient [
 GRPCHTTP2SecureStreamTest >> testSendsTheCertificateOfTheClientWithAnEncryptedKey [
 
 	| certificate |
-	self askForClientCertificate.
+	server requireClientCertificate.
 	certificate := server authority issueFor: 'DNS:client'.
 	self
 		connectWith: (server clientSettings
 				 clientCertificateFile: certificate file keyFile: (certificate keyFileWithPassword: 'pässword') password: 'pässword';
 				 yourself)
 		host: 'localhost'.
-	self assertExchange
-]
-
-{ #category : 'tests - versions' }
-GRPCHTTP2SecureStreamTest >> testSpeaksTls12 [
-
-	server certificate: server certificate with: [ :context | context newestVersion: 16r0303 ].
-	self connect.
-	self assert: server session version equals: 16r0303.
-	self assertExchange
-]
-
-{ #category : 'tests - versions' }
-GRPCHTTP2SecureStreamTest >> testSpeaksTls13 [
-
-	self connect.
-	self assert: server session version equals: 16r0304.
 	self assertExchange
 ]
 
@@ -439,8 +261,12 @@ GRPCHTTP2SecureStreamTest >> testTellsACutDuringTheHandshake [
 	process := [ (listener waitForAcceptFor: 5) closeAndDestroy ] forkAt: Processor activePriority + 1.
 	client := GRPCHTTP2SecureStream on: GRPCHTTP2Socket newTCP settings: server clientSettings host: 'localhost'.
 	[
-		client socket connectTo: NetNameResolver loopBackAddress port: listener localPort waitForConnectionFor: 5.
-		self should: [ client connect ] raise: GRPCTLSConnectionCut ] ensure: [
+		client connectTo: NetNameResolver loopBackAddress port: listener localPort.
+		self
+			should: [ client connect ]
+			raise: GRPCTLSError
+			whoseDescriptionIncludes: 'closed the connection during the TLS handshake'
+			description: 'The error says when it was cut' ] ensure: [
 			process terminate.
 			listener destroy ]
 ]
@@ -466,19 +292,12 @@ GRPCHTTP2SecureStreamTest >> testTellsAnEndFromACut [
 	self should: [ client next ] raise: GRPCTLSConnectionCut
 ]
 
-{ #category : 'tests - name' }
-GRPCHTTP2SecureStreamTest >> testTellsNoNameForAnAddress [
-
-	self connectWith: server clientSettings host: '127.0.0.1'.
-	self assert: server session clientSaysServerName isNil
-]
-
 { #category : 'tests - client certificate' }
 GRPCHTTP2SecureStreamTest >> testTellsThatTheServerRefusesTheCertificate [
 
 	| certificate |
-	self askForClientCertificate.
-	certificate := (GRPCTLSTestCertificate authorityIn: server directory) issueFor: 'DNS:client'.
+	server requireClientCertificate.
+	certificate := (H2TestCertificate authorityIn: server directory) issueFor: 'DNS:client'.
 	self
 		should: [
 				self
@@ -492,51 +311,12 @@ GRPCHTTP2SecureStreamTest >> testTellsThatTheServerRefusesTheCertificate [
 	self assertNothingArrived
 ]
 
-{ #category : 'tests - client certificate' }
-GRPCHTTP2SecureStreamTest >> testTellsThatTheServerWantsACertificate [
-	"With TLS 1.3 the server only says so after the handshake of the client."
-
-	self askForClientCertificate.
-	self
-		should: [
-				self connect.
-				client next ]
-		raise: GRPCTLSError
-		withExceptionDo: [ :error |
-		self assert: (error messageText includesSubstring: 'certificate required') description: error messageText ].
-	self assertNothingArrived
-]
-
-{ #category : 'tests - client certificate' }
-GRPCHTTP2SecureStreamTest >> testTellsThatTheServerWantsACertificateWithTls12 [
-
-	server certificate: server certificate with: [ :context |
-			context
-				newestVersion: 16r0303;
-				clientAuthority: server authority ].
-	self assertRefusesWith: server clientSettings host: 'localhost' because: 'handshake failure'
-]
-
-{ #category : 'tests - name' }
-GRPCHTTP2SecureStreamTest >> testTellsTheServerItsName [
-
-	self connect.
-	self assert: server session clientSaysServerName equals: 'localhost'
-]
-
 { #category : 'tests - end' }
 GRPCHTTP2SecureStreamTest >> testTellsTheServerThatItEnds [
 
 	self connect.
 	client close.
 	self assert: server stream atEnd
-]
-
-{ #category : 'tests - refused' }
-GRPCHTTP2SecureStreamTest >> testTellsTheServerWhyItIsRefused [
-
-	self should: [ self connectWith: GRPCTLSSettings new host: 'localhost' ] raise: GRPCTLSError.
-	self assert: (server failure messageText includesSubstring: 'unknown ca')
 ]
 
 { #category : 'tests - end' }
@@ -555,7 +335,7 @@ GRPCHTTP2SecureStreamTest >> testTellsThoseWhoWaitThatItIsClosed [
 						           flush ] } collect: [ :each | self errorClassOf: each at: Processor activePriority + difference in: errors ].
 			50 milliSeconds wait.
 			self assertEmpty: errors.
-			(GRPCHTTP2FrameStream on: client) close.
+			client close.
 			endings do: [ :each | self deny: (each waitTimeoutSeconds: 4) ].
 			self assert: errors asArray equals: {
 					ConnectionClosed.

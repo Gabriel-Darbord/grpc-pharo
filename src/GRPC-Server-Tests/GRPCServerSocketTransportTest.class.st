@@ -1,25 +1,25 @@
 "
 I test how the server reads what a client still sends when nobody needs it.
 
-	GRPCHTTP2ServerFrameStreamTest run: #testDiscardingLeavesTimeForOthers
+	GRPCServerSocketTransportTest run: #testClosingLeavesTimeForOthers
 "
 Class {
-	#name : 'GRPCHTTP2ServerFrameStreamTest',
+	#name : 'GRPCServerSocketTransportTest',
 	#superclass : 'TestCase',
 	#category : 'GRPC-Server-Tests',
 	#package : 'GRPC-Server-Tests'
 }
 
 { #category : 'tests' }
-GRPCHTTP2ServerFrameStreamTest >> testDiscardingLeavesTimeForOthers [
-	"The process that discards has a higher priority than the calls of the others."
+GRPCServerSocketTransportTest >> testClosingLeavesTimeForOthers [
+	"The process that closes has a higher priority than the calls of the others."
 
 	| done socket turns |
 	socket := GRPCEndlessSocket new.
 	done := Semaphore new.
 	turns := 0.
 	[
-		(GRPCHTTP2ServerFrameStream on: socket) discardInputFor: 100.
+		(GRPCServerSocketTransport on: socket) closeWithin: 100.
 		done signal ] forkAt: Processor activePriority + 1.
 	[ done isSignaled ] whileFalse: [
 			turns := turns + 1.

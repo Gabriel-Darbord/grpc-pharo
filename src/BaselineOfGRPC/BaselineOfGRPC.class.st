@@ -28,7 +28,7 @@ BaselineOfGRPC >> baselineCommon: spec [
 		package: 'GRPC-Core';
 		package: 'GRPC-HTTP2' with: [ spec requires: #( 'GRPC-Core' 'HTTP2Client' ) ];
 		package: 'GRPC-Server' with: [ spec requires: #( 'GRPC-HTTP2' 'HTTP2Server' ) ];
-		package: 'GRPC-Tests' with: [ spec requires: #( 'GRPC-Core' 'GRPC-HTTP2' ) ];
+		package: 'GRPC-Tests' with: [ spec requires: #( 'GRPC-HTTP2' 'HTTP2Tests' ) ];
 		package: 'GRPC-Server-Tests' with: [ spec requires: #( 'GRPC-Server' 'GRPC-Tests' ) ].
 
 	spec
@@ -41,10 +41,11 @@ BaselineOfGRPC >> baselineCommon: spec [
 
 { #category : 'baselines' }
 BaselineOfGRPC >> baselineHTTP2: spec [
-	"The two sides of HTTP/2 and what both need, at one commit. A client does not load the server."
+	"The two sides of HTTP/2 and what both need, at one commit. A client does not load the server. My tests make certificates and strange peers with the tests of HTTP/2."
 
 	self baselineHTTP2: spec as: 'HTTP2Client' loading: 'client'.
-	self baselineHTTP2: spec as: 'HTTP2Server' loading: 'server'
+	self baselineHTTP2: spec as: 'HTTP2Server' loading: 'server'.
+	self baselineHTTP2: spec as: 'HTTP2Tests' loading: 'tests'
 ]
 
 { #category : 'baselines' }

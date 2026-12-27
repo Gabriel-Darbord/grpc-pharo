@@ -42,6 +42,13 @@ GRPCTLSTestServer >> accept [
 		           ending signal ] forkAt: Processor activePriority + 1
 ]
 
+{ #category : 'configuring' }
+GRPCTLSTestServer >> answerProtocol: aSymbol [
+	"#none says nothing about the protocol, and #refused ends the handshake."
+
+	self useSettings: self newSettings answering: aSymbol
+]
+
 { #category : 'accessing' }
 GRPCTLSTestServer >> authority [
 
@@ -52,20 +59,6 @@ GRPCTLSTestServer >> authority [
 GRPCTLSTestServer >> certificate [
 
 	^ certificate
-]
-
-{ #category : 'accessing' }
-GRPCTLSTestServer >> certificate: aGRPCTLSTestCertificate [
-
-	self certificate: aGRPCTLSTestCertificate with: [ :new |  ]
-]
-
-{ #category : 'accessing' }
-GRPCTLSTestServer >> certificate: aGRPCTLSTestCertificate with: aBlock [
-	"The block configures a new GRPCTLSTestContext."
-
-	certificate := aGRPCTLSTestCertificate.
-	context := GRPCTLSTestContext certificate: certificate with: aBlock
 ]
 
 { #category : 'accessing' }
@@ -107,19 +100,11 @@ GRPCTLSTestServer >> connectWith: aGRPCTLSSettings host: aString [
 	^ client
 ]
 
-{ #category : 'accessing' }
-GRPCTLSTestServer >> context [
-
-	^ context
-]
-
 { #category : 'connecting' }
 GRPCTLSTestServer >> cut [
 	"Leaves without saying so."
 
-	stream socket
-		whenClosing: nil;
-		close
+	stream socket closeAndDestroy
 ]
 
 { #category : 'accessing' }
@@ -128,21 +113,15 @@ GRPCTLSTestServer >> directory [
 	^ directory
 ]
 
-{ #category : 'accessing' }
-GRPCTLSTestServer >> failure [
-	"The error that ended the handshake, or nil"
-
-	^ failure
-]
-
 { #category : 'initialization' }
 GRPCTLSTestServer >> initialize [
 
 	super initialize.
 	directory := FileLocator temp asFileReference / ('grpc-pharo-' , UUID new asString).
 	directory ensureCreateDirectory.
-	authority := GRPCTLSTestCertificate authorityIn: directory.
-	self certificate: (authority issueFor: 'DNS:localhost,IP:127.0.0.1').
+	authority := H2TestCertificate authorityIn: directory.
+	certificate := authority issueFor: 'DNS:localhost,IP:127.0.0.1'.
+	self useSettings: self newSettings answering: #chosen.
 	listener := GRPCHTTP2TestListener newOnLoopback
 ]
 
@@ -152,20 +131,47 @@ GRPCTLSTestServer >> listener [
 	^ listener
 ]
 
+{ #category : 'private' }
+GRPCTLSTestServer >> newSettings [
+
+	^ H2ServerTLSSettings new
+		  certificateFile: certificate file keyFile: certificate keyFile;
+		  yourself
+]
+
+{ #category : 'connecting' }
+GRPCTLSTestServer >> newStreamOn: aSocket [
+	"Runs the handshake too."
+
+	| new |
+	new := GRPCHTTP2SecureStream on: aSocket session: context newSession.
+	new
+		timeout: 5;
+		connect.
+	^ new
+]
+
 { #category : 'accessing' }
 GRPCTLSTestServer >> port [
 
 	^ listener localPort
 ]
 
+{ #category : 'configuring' }
+GRPCTLSTestServer >> requireClientCertificate [
+	"A client then needs a certificate of my authority."
+
+	self
+		useSettings: (self newSettings
+				 requireClientCertificatesOf: authority file;
+				 yourself)
+		answering: #chosen
+]
+
 { #category : 'private' }
 GRPCTLSTestServer >> runHandshakeOn: aSocket [
 
-	| new |
-	new := GRPCHTTP2SecureStream on: aSocket context: context host: ''.
-	new timeout: 5.
-	new connect.
-	stream := new
+	stream := self newStreamOn: aSocket
 ]
 
 { #category : 'accessing' }
@@ -179,6 +185,12 @@ GRPCTLSTestServer >> stream [
 	"To the last client. nil when the handshake failed"
 
 	^ stream
+]
+
+{ #category : 'private' }
+GRPCTLSTestServer >> useSettings: anH2ServerTLSSettings answering: aSymbol [
+
+	context := H2TestTLSContext settings: anH2ServerTLSSettings answering: aSymbol newestVersion: 16r0304
 ]
 
 { #category : 'connecting' }
