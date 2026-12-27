@@ -1006,6 +1006,26 @@ GRPCHTTP2StreamingTest >> testSaysThatItsMessagesAreCompressed [
 	self assert: peer lastMessageIsCompressed
 ]
 
+{ #category : 'tests - ending' }
+GRPCHTTP2StreamingTest >> testSendsAUnaryCallOnlyToAServerThatIsThere [
+	"With TLS 1.3 a server refuses the certificate of the client after the handshake. It must not have the metadata of the call then."
+
+	| result |
+	peer acceptInSilence.
+	connection := peer transport connectTo: peer endpoint.
+	result := self inBackground: [
+			          (connection
+				           executeUnaryRequest: (GRPCRequest service: 'test.Service' method: 'Call' payload: #[ 7 ])
+				           defaultMetadata: GRPCMetadata new
+				           userAgent: nil) payload ].
+	peer readFor: 50.
+	self assertEmpty: (peer framesOf: H2HeadersFrame).
+	peer
+		send: (GRPCHTTP2TestFrames settings: {  });
+		answerUnaryCall.
+	self assert: (self resultOf: result) equals: #[ 7 ]
+]
+
 { #category : 'tests - both directions' }
 GRPCHTTP2StreamingTest >> testSendsAgainWhenTheServerReadsAgain [
 	"The windows are open, but the server leaves the bytes on the way until the system takes no more. The client receives meanwhile."

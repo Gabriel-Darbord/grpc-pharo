@@ -188,6 +188,7 @@ GRPCHTTP2Connection >> executeUnaryRequest: aGRPCRequest defaultMetadata: aGRPCM
 			  self ensureUsable.
 			  self waitAtMost: (aGRPCRequest timeoutSecondsIfNone: [ defaultTimeoutSeconds ]).
 			  self closingOnFailureDuring: [
+					  self waitUntilEstablished.
 					  stream := self newStreamOf: aGRPCRequest.
 					  stream
 						  sendHeaders: (self headersOf: aGRPCRequest defaultMetadata: aGRPCMetadata userAgent: aStringOrNil)
@@ -398,7 +399,7 @@ GRPCHTTP2Connection >> waitAtMost: seconds [
 
 { #category : 'calls' }
 GRPCHTTP2Connection >> waitUntilEstablished [
-	"A program that opens a stream learns at once when the server does not speak HTTP/2, or takes no connection."
+	"Before the first call. A program that opens a stream learns at once when the server does not speak HTTP/2, or takes no connection. And a server that refuses the certificate of the client says so only after the handshake of TLS 1.3: it then gets no metadata."
 
 	changed
 		when: [ isEstablished or: [ isEnding ] ]
