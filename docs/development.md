@@ -52,8 +52,19 @@ metadata, deadlines, and how a call or a connection ends.
 `BaselineOfGRPC>>http2Repository` names the commit of pharo-http2. To take another one,
 change it there, load the group `all` in a new image, run the tests on each version of
 Pharo, then run [the interoperability cases](interoperability.md). To change both libraries
-together, load pharo-http2 from your checkout first, and lock it: `Metacello new baseline:
-'HTTP2'; repository: 'tonel:///path/to/pharo-http2/src'; lock`.
+together, load pharo-http2 from your checkout, lock it, then load this library, which
+leaves a locked project as it is:
+
+```smalltalk
+Metacello new
+	baseline: 'HTTP2';
+	repository: 'tonel:///path/to/pharo-http2/src';
+	load: #( client server tests ).
+Metacello new
+	baseline: 'HTTP2';
+	repository: 'tonel:///path/to/pharo-http2/src';
+	lock.
+```
 
 ## Tests
 
