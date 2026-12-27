@@ -127,7 +127,7 @@ GRPCHTTP2Transport >> openSecureTransportTo: aGRPCEndpoint timeoutSeconds: timeo
 	session := tlsSettings context newSessionFor: (tlsSettings serverNameFor: aGRPCEndpoint host) speaking: 'h2'.
 	[
 		transport := H2TLSTransport on: (self openSocketTransportTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds) session: session.
-		transport handshakeWithin: timeoutSeconds ] ifCurtailed: [ transport ifNil: [ session free ] ifNotNil: [ transport closeSoon ] ].
+		transport handshakeWithin: timeoutSeconds ] ifCurtailed: [ transport ifNil: [ session free ] ifNotNil: [ transport close ] ].
 	^ transport
 ]
 
@@ -140,7 +140,7 @@ GRPCHTTP2Transport >> openSocketTransportTo: aGRPCEndpoint timeoutSeconds: timeo
 	socket := Socket newTCP.
 	[ socket connectTo: address port: (self effectivePortFor: aGRPCEndpoint) waitForConnectionFor: timeoutSeconds ] ifCurtailed: [
 		socket destroy ].
-	^ H2SocketTransport on: socket
+	^ GRPCHTTP2SocketTransport on: socket
 ]
 
 { #category : 'executing' }

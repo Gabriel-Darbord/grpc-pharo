@@ -74,14 +74,17 @@ GRPCHTTP2SecureStream >> atEnd [
 
 { #category : 'connecting' }
 GRPCHTTP2SecureStream >> close [
-	"Another process can be reading or writing. It then signals ConnectionClosed."
+	"Another process can be reading or writing. It then signals ConnectionClosed. A server that is refused in the handshake still hears why."
 
 	| reading |
 	isClosed ifTrue: [ ^ self ].
 	reading := socket readSemaphore.
 	[ self isConnected ifTrue: [ self flush ] ] ensure: [
 			isClosed := true.
-			transport ifNil: [ socket destroy ] ifNotNil: [ transport closeSoon ].
+			transport ifNil: [ socket destroy ] ifNotNil: [
+					session isEstablished
+						ifTrue: [ transport closeSoon ]
+						ifFalse: [ transport close ] ].
 			reading ifNotNil: [ reading signal ] ]
 ]
 
@@ -89,7 +92,7 @@ GRPCHTTP2SecureStream >> close [
 GRPCHTTP2SecureStream >> connect [
 	"Runs the handshake, and closes when it fails."
 
-	transport := H2TLSTransport on: (H2SocketTransport on: socket) session: session.
+	transport := H2TLSTransport on: (GRPCHTTP2SocketTransport on: socket) session: session.
 	[ self tellingErrors: [ transport handshakeWithin: timeout ] ] ifCurtailed: [ self close ]
 ]
 

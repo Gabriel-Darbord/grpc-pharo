@@ -119,7 +119,7 @@ GRPCHTTP2Connection >> checkFrame [
 
 { #category : 'ending' }
 GRPCHTTP2Connection >> close [
-	"Does not wait. The server still gets a last GOAWAY."
+	"The server still gets a last GOAWAY. My two processes go before the one that calls, so the socket is closed when I answer, unless the server does not read."
 
 	self stop
 ]
@@ -213,9 +213,9 @@ GRPCHTTP2Connection >> expectsInput [
 
 { #category : 'ending' }
 GRPCHTTP2Connection >> finish [
-	"Nobody needs what the server still sends, so I do not wait long until it closes its side too."
+	"Nobody needs what the server still sends after the last call, so the socket goes at once. Only an error waits a short time, so that the server hears it."
 
-	isPeerLeaving := true.
+	(failure isNil or: [ failure code = H2ErrorCode noError ]) ifTrue: [ isPeerLeaving := true ].
 	super finish
 ]
 

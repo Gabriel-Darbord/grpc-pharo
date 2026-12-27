@@ -79,6 +79,13 @@ GRPCHTTP2StreamingTest >> clientProcesses [
 		  (each name isString and: [ each name endsWith: 'of /test.Service/Stream' ]) and: [ each isTerminated not ] ]
 ]
 
+{ #category : 'helpers' }
+GRPCHTTP2StreamingTest >> clientSockets [
+	"Those that are still open to my peer, of any connection"
+
+	^ Socket allSubInstances select: [ :each | each isConnected and: [ each remotePort = peer endpoint port ] ]
+]
+
 { #category : 'accessing' }
 GRPCHTTP2StreamingTest >> defaultTimeLimit [
 	"Some of my tests make many calls."
@@ -350,6 +357,33 @@ GRPCHTTP2StreamingTest >> testChannelEndsTheCallWithItsBlock [
 		equals: #[ 1 ].
 	self assert: call status codeName equals: 'CANCELLED'.
 	peer waitUntilDisconnected
+]
+
+{ #category : 'tests - channel' }
+GRPCHTTP2StreamingTest >> testChannelLeavesNoSocketOpenAfterAStream [
+	"The sockets of many calls would pile up. The peer does not close its side."
+
+	peer accept.
+	self channel openStream: self request during: [ :stream |
+			self denyEmpty: self clientSockets.
+			peer
+				sendHeaders;
+				sendOk.
+			self assert: stream receive isNil.
+			self assert: stream status isOk ].
+	self assertEmpty: self clientSockets
+]
+
+{ #category : 'tests - channel' }
+GRPCHTTP2StreamingTest >> testChannelLeavesNoSocketOpenAfterAUnaryCall [
+	"The sockets of many calls would pile up. The peer does not close its side."
+
+	| response |
+	peer accept.
+	peer inBackground: [ peer answerUnaryCall ].
+	response := self channel executeUnaryRequest: (GRPCRequest service: 'test.Service' method: 'Call' payload: #[ 1 2 3 ]).
+	self assertEmpty: self clientSockets.
+	self assert: response payload equals: #[ 1 2 3 ]
 ]
 
 { #category : 'tests - ending' }
@@ -774,12 +808,15 @@ GRPCHTTP2StreamingTest >> testOneProcessSendsWhileAnotherReceives [
 
 { #category : 'tests - both directions' }
 GRPCHTTP2StreamingTest >> testPingsWithoutEndCloseTheConnection [
-	"The server asks without end and does not read. Its answers would pile up here."
+	"Each write has many of them. A peer that writes them one by one hardly lets the client run, for both are in one image."
 
+	| pings |
 	self open.
 	peer waitForCall.
+	pings := ByteArray streamContents: [ :output |
+		         100 timesRepeat: [ output nextPutAll: (GRPCHTTP2TestFrames new bytesOf: (GRPCHTTP2TestFrames ping: 34)) ] ].
 	peer inBackground: [
-			[ [ peer send: (GRPCHTTP2TestFrames ping: 34) ] repeat ]
+			[ [ peer sendBytes: pings ] repeat ]
 				on: NetworkError
 				do: [ :error | error return ] ].
 	self waitUntil: [ connection isClosed ].
