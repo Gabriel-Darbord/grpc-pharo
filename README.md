@@ -30,6 +30,9 @@ them.
 This loads the client only. For the server, end with `load: 'server'`. From `main`, both
 also load the part of pharo-http2 that they need, and nothing else of it.
 
+An image that already has an older version needs
+[one more step](docs/versioning.md#upgrade-an-image-that-has-an-older-version).
+
 ## Example: offer a service
 
 Load the server from `main`, then start one that sends back what it gets:
@@ -186,7 +189,8 @@ See [TLS](docs/connections.md#tls), also for what is known of each platform.
   the server of Go, with and without TLS, h2spec, and a load of calls, with their
   [report](interop/REPORT.md).
 - [Development](docs/development.md): the packages, the tests and the CI.
-- [Versioning](docs/versioning.md): what a version number promises.
+- [Versioning](docs/versioning.md): what a version number promises, and how to upgrade an
+  image that has an older version.
 
 ## Related projects
 

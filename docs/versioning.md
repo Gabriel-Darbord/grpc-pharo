@@ -27,3 +27,33 @@ spec baseline: 'GRPC' with: [
 ```
 
 A release is published when the CI passes on its commit.
+
+## Upgrade an image that has an older version
+
+The safest way is a new image: load the new version there. Nothing below is needed then.
+
+In an image that has a version without pharo-http2, which means v0.1.0 or an earlier `main`,
+Metacello keeps the baseline that is already there. That one does not know pharo-http2. So
+`onConflictUseIncoming; load` reports no error, but does not load pharo-http2, and each call
+then fails with an `UndeclaredVariableRead` or a similar error. This loads all of it:
+
+```smalltalk
+IceRepository registry
+	select: [ :each | each name = 'grpc-pharo' ]
+	thenDo: [ :each | each forget ].
+Metacello new
+	baseline: 'GRPC';
+	repository: 'github://Gabriel-Darbord/grpc-pharo:main/src';
+	onConflictUseIncoming;
+	ignoreImage;
+	get;
+	load.
+```
+
+- `ignoreImage; get` makes Metacello read the new baseline.
+- The first expression makes Iceberg forget its repository, and leaves the files on the disk.
+  Only Pharo 12 needs it, for there Iceberg would stay at the old version. Commit and push
+  your own changes of grpc-pharo before.
+- For the server, end with `load: 'server'`.
+
+The same expressions repair an image in which pharo-http2 is missing.

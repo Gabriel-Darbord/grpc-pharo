@@ -58,6 +58,10 @@ These can need a change in a program:
   documentation changes nothing. But:
   - Loading the library now also reads the repository of pharo-http2. A build without a
     network, or with a mirror, needs that one too.
+  - In an image that already has an older grpc-pharo, `onConflictUseIncoming; load` is not
+    enough: Metacello keeps the old baseline and does not load pharo-http2, and each call
+    then fails. Load the new version in a new image, or as
+    [Upgrade an image](docs/versioning.md#upgrade-an-image-that-has-an-older-version) shows.
   - The classes for frames, HPACK and flow control are gone, such as `GRPCHPACKDecoder`,
     `GRPCHTTP2FrameReader`, `GRPCHTTP2DataFrame` and `GRPCHTTP2ResponseAccumulator`. They
     were never public. pharo-http2 has the same as `HPACKDecoder`, `H2FrameReader` and
