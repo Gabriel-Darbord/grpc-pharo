@@ -70,5 +70,20 @@ jobs:
         shell: pwsh
         working-directory: ${{ runner.temp }}/pharo
         run: |
-          & "$env:RUNNER_TEMP/vm/PharoConsole.exe" --headless ci.image eval "| suite result | suite := TestSuite named: 'TLS'. { H2OpenSSLLibraryTest. H2TLSSettingsTest. H2TLSSessionTest. GRPCTLSSettingsTest. GRPCHTTP2SecureStreamTest. GRPCSecureServerTest. GRPCServerCertificatesTest. GRPCServerClientCertificateTest } do: [ :each | suite addTests: each suite tests ]. result := suite run. result hasPassed ifFalse: [ self error: result printString , (result failures asArray , result errors asArray) printString ]. result" | Out-Host
+          # A test that fails is run again, to print its error with the stack.
+          $code = @'
+          | suite result out |
+          out := VTermOutputDriver stdout.
+          suite := TestSuite named: 'TLS'.
+          { H2OpenSSLLibraryTest. H2TLSSettingsTest. H2TLSSessionTest. GRPCTLSSettingsTest. GRPCHTTP2SecureStreamTest. GRPCSecureServerTest. GRPCServerCertificatesTest. GRPCServerClientCertificateTest } do: [ :each | suite addTests: each suite tests ].
+          result := suite run.
+          out << result printString; lf.
+          result failures asArray , result errors asArray do: [ :each |
+            [ each runCase. out << each printString << ' passes when it runs again'; lf ] on: Error do: [ :error |
+              out << each printString << ' ' << error description; lf.
+              (error signalerContext stackOfSize: 15) do: [ :context | out << '  ' << context printString; lf ] ] ].
+          Smalltalk exit: (result hasPassed ifTrue: [ 0 ] ifFalse: [ 1 ])
+          '@
+          $code | Set-Content "$env:RUNNER_TEMP/tests.st"
+          & "$env:RUNNER_TEMP/vm/PharoConsole.exe" --headless ci.image st "$env:RUNNER_TEMP/tests.st" | Out-Host
           exit $LASTEXITCODE
