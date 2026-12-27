@@ -2,7 +2,7 @@
 
 Written by `interop/run.sh`. Run it again instead of editing this file.
 
-- Library: the directory `src` with the Git tree `5cc3893f0607`
+- Library: the directory `src` with the Git tree `c267b92b7db6`
 - Go: `google.golang.org/grpc/interop/server` and `client` v1.86.0
 - Image: Pharo14.0-SNAPSHOT.build.830.sha.869e4afb96.arch.64bit. The Pharo client and the Pharo server each run in one of their own.
 - OpenSSL: 3.6.0
@@ -53,7 +53,7 @@ Of `custom_metadata` and `status_code_and_message`, this is the half that uses `
 
 ### Upload size
 
-A request with a body of the size given, whose answer is empty. "Past the window" is the most bytes that were sent beyond what the server had allowed. "In one write" gives TCP the same bytes in fewer pieces.
+A request with a body of the size given, whose answer is empty. "Past the window" is the most bytes that were sent beyond what the server had allowed. "Over a stream" opens the connection as a block of `streamFactory:` does.
 
 | Enveloped | Message | Body | Past the window | Expected | Happened | Result |
 |---:|---:|---:|---:|---|---|---|
@@ -68,8 +68,8 @@ A request with a body of the size given, whose answer is empty. "Past the window
 | 65,540 | 65,535 | 65,527 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
 | 131,071 | 131,066 | 131,058 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
 | 271,841 | 271,836 | 271,828 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
-| 65,536, in one write | 65,531 | 65,523 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
-| 271,841, in one write | 271,836 | 271,828 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 65,536, over a stream | 65,531 | 65,523 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 271,841, over a stream | 271,836 | 271,828 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
 
 ### Download size
 
@@ -149,7 +149,7 @@ Of `custom_metadata` and `status_code_and_message`, this is the half that uses `
 
 ### Upload size
 
-A request with a body of the size given, whose answer is empty. "Past the window" is the most bytes that were sent beyond what the server had allowed. "In one write" gives TCP the same bytes in fewer pieces.
+A request with a body of the size given, whose answer is empty. "Past the window" is the most bytes that were sent beyond what the server had allowed. "Over a stream" opens the connection as a block of `streamFactory:` does.
 
 | Enveloped | Message | Body | Past the window | Expected | Happened | Result |
 |---:|---:|---:|---:|---|---|---|
@@ -164,8 +164,8 @@ A request with a body of the size given, whose answer is empty. "Past the window
 | 65,540 | 65,535 | 65,527 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
 | 131,071 | 131,066 | 131,058 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
 | 271,841 | 271,836 | 271,828 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
-| 65,536, in one write | 65,531 | 65,523 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
-| 271,841, in one write | 271,836 | 271,828 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 65,536, over a stream | 65,531 | 65,523 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
+| 271,841, over a stream | 271,836 | 271,828 | 0 | status `'OK'`, messages `1`, payload body bytes `0` | As expected | pass |
 
 ### Download size
 
@@ -213,8 +213,8 @@ Servers that `interop/tls` runs with the TLS of Go, each with a certificate made
 | wildcard, one level too high | refused | Cannot connect to the server: The certificate of the server is refused for a.b.example.test: hostname mismatch | pass | refuses |
 | IP address in the certificate | status `'OK'` | As expected | pass | passes |
 | IP address not in the certificate | refused | Cannot connect to the server: The certificate of the server is refused for 127.0.0.1: IP address mismatch | pass | refuses |
-| server without ALPN | refused | Cannot connect to the server: The server did not choose HTTP/2 (h2) in the TLS handshake (ALPN), so it does not speak gRPC on this port | pass | refuses |
-| server that chooses http/1.1 only | refused | Cannot connect to the server: The TLS handshake failed: tlsv1 alert no application protocol | pass | refuses |
+| server without ALPN | refused | Cannot connect to the server: The server does not speak HTTP/2 on this port | pass | refuses |
+| server that chooses http/1.1 only | refused | Cannot connect to the server: The server does not speak HTTP/2 on this port | pass | refuses |
 | client certificate asked, none given | refused | The connection to the server failed: TLS failed: tlsv13 alert certificate required | pass | refuses |
 | client certificate asked, of an unknown authority | refused | The connection to the server failed: TLS failed: tlsv1 alert unknown ca | pass | refuses |
 | client certificate asked and given | status `'OK'` | As expected | pass | passes |
@@ -308,17 +308,17 @@ Clients that `interop/tls` runs, with certificates made for the run. All are cli
 | not asked | TLS 1.1 only | refused | remote error: tls: protocol version not supported | GRPCTLSError: The TLS handshake failed: unsupported protocol | pass |
 | not asked | a client that expects another server name | refused | tls: failed to verify certificate: x509: certificate is valid for localhost, not other.example.test | GRPCTLSError: The TLS handshake failed: ssl/tls alert bad certificate | pass |
 | not asked | a client that trusts another authority | refused | tls: failed to verify certificate: x509: certificate signed by unknown authority | GRPCTLSError: The TLS handshake failed: ssl/tls alert bad certificate | pass |
-| not asked | TLS without ALPN | refused | the server says that it ends, and sends nothing | GRPCTLSError: The client did not offer HTTP/2 (h2) in the TLS handshake (ALPN), so it does not speak gRPC | pass |
-| not asked | TLS that offers http/1.1 only | refused | remote error: tls: no application protocol | GRPCTLSError: The TLS handshake failed: no application protocol | pass |
+| not asked | TLS without ALPN | refused | the server says that it ends, and sends nothing | GRPCTLSError: The client does not ask for HTTP/2 in the TLS handshake (ALPN) | pass |
+| not asked | TLS that offers http/1.1 only | refused | remote error: tls: no application protocol | GRPCTLSError: The client does not ask for HTTP/2 in the TLS handshake (ALPN) | pass |
 | not asked | TLS that offers http/1.1 and h2 | passes | passes, and speaks HTTP/2 |  | pass |
 | asked | no certificate | passes | passes, called by nobody |  | pass |
 | asked | a good certificate | passes | passes, called by CN=grpc-pharo test |  | pass |
-| asked | a certificate of another authority | refused | remote error: tls: unknown certificate authority | GRPCTLSError: The certificate of the client is refused: no trusted authority has signed it, unable to get local issuer certificate | pass |
+| asked | a certificate of another authority | refused | remote error: tls: unknown certificate authority | GRPCTLSError: The certificate of the client is refused: unable to get local issuer certificate | pass |
 | required | a good certificate | passes | passes, called by CN=grpc-pharo test |  | pass |
 | required | a good certificate, TLS 1.2 | passes | passes, called by CN=grpc-pharo test |  | pass |
 | required | no certificate | refused | remote error: tls: certificate required | GRPCTLSError: The TLS handshake failed: peer did not return a certificate | pass |
 | required | no certificate, TLS 1.2 | refused | remote error: tls: handshake failure | GRPCTLSError: The TLS handshake failed: peer did not return a certificate | pass |
-| required | a certificate of another authority | refused | remote error: tls: unknown certificate authority | GRPCTLSError: The certificate of the client is refused: no trusted authority has signed it, unable to get local issuer certificate | pass |
+| required | a certificate of another authority | refused | remote error: tls: unknown certificate authority | GRPCTLSError: The certificate of the client is refused: unable to get local issuer certificate | pass |
 | required | an expired certificate | refused | remote error: tls: expired certificate | GRPCTLSError: The certificate of the client is refused: certificate has expired | pass |
 | required | a certificate that is not valid yet | refused | remote error: tls: bad certificate | GRPCTLSError: The certificate of the client is refused: certificate is not yet valid or the system clock is incorrect | pass |
 | required | a certificate made for servers only | refused | remote error: tls: unsupported certificate | GRPCTLSError: The certificate of the client is refused: unsuitable certificate purpose | pass |
