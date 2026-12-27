@@ -20,7 +20,9 @@ come before the error.
 
 The message of the error says what happened, and names the server or the call.
 When the server gave a reason, the message has it: the name of the HTTP/2 error
-code, and the text of a GOAWAY.
+code, and the text of a GOAWAY. When the server broke a rule of HTTP/2, the message has
+the name of the error code that belongs to the rule. The texts can change in any
+release, so let a program look at the class.
 
 ```smalltalk
 [ channel executeUnaryRequest: request ]

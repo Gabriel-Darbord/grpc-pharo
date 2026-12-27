@@ -26,7 +26,7 @@ terminated, the call is cancelled if it is still open. Nothing of it is left
 running, and its socket is closed.
 
 `channel openStream: request` answers the call without a block. The call then
-keeps a connection and three processes until it ends. Send it `cancel` when you
+keeps a connection and two processes until it ends, and a third one with a deadline. Send it `cancel` when you
 stop before the end, for the garbage collector does not do it.
 
 ## Receive
@@ -94,17 +94,18 @@ ended, it does nothing.
 A slow program slows the server down, and does not fill the image:
 
 - **Messages that wait to be received.** The server may send as many bytes as the
-  window of HTTP/2 allows, 65,535, and it gets room for more only when the program
+  window of HTTP/2 allows, 262,144, and it gets room for more only when the program
   receives. So a call holds at most this many bytes, and besides them the one
   message that is being put together.
 - **One message** has no limit of its own, unless the request has one. Set
   `maxResponseSize:` when you do not trust the server. In a streaming call it
   counts for each message. See [the size of a response](compression.md#the-size-of-a-response).
-- **Messages to send** are not copied into a queue. `send:` keeps the process that
-  sends until the server has given room.
+- **Messages to send.** `send:` keeps the process that sends until the message is
+  written. So each process that sends holds one message, and there is no longer queue.
 - **Answers that HTTP/2 asks for**, such as the one to a PING, are written before
-  the messages, and also while the program neither sends nor receives. When the
-  server asks for many and does not read them, the client stops reading.
+  the messages, and also while the program neither sends nor receives. A server that
+  asks for too many ends its connection (`ENHANCE_YOUR_CALM`): it may ask for 1,000 at
+  once, and for 100 more in each second.
 
 ## Deadline
 

@@ -9,8 +9,13 @@ MAJOR grows for a change that can break a program. The
 
 The public messages are those that the pages of this documentation show: channels,
 endpoints, requests, responses, metadata, status, errors, the settings of the
-transport, and the server with its calls, services and limits. The classes for frames,
-HPACK and flow control can change in any release.
+transport, and the server with its calls, services and limits. The classes of
+[pharo-http2](https://github.com/Gabriel-Darbord/pharo-http2), whose names start with
+`H2` and `HPACK`, are not among them, except the messages that these pages show.
+
+Each release loads one commit of pharo-http2, the one that it was tested with. When your
+program loads pharo-http2 itself in another version, Metacello finds two versions of one
+project, and you have to choose one.
 
 The badge of the README names the supported versions of Pharo.
 

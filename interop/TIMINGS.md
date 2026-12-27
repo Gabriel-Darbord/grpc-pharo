@@ -1,4 +1,71 @@
-# Time over TLS, before and after
+# Measurements
+
+Two changes were measured: [HTTP/2 from pharo-http2](#http2-from-pharo-http2), and
+[TLS from OpenSSL](#time-over-tls-before-and-after), which came before it.
+
+## HTTP/2 from pharo-http2
+
+Until commit `de98faf`, grpc-pharo had an HTTP/2 of its own. Now it loads
+[pharo-http2](https://github.com/Gabriel-Darbord/pharo-http2). Both were measured one after
+the other on the same Mac, on 27 December 2026, in Pharo 14. The other side was grpc-go
+v1.86.0 on the same computer.
+
+### The server
+
+Each number is the median of three runs of `interop/load`, per second:
+
+| What | Before | After | Before, TLS | After, TLS |
+|---|---:|---:|---:|---:|
+| calls with 100 bytes, one at a time | 8,390 | 8,890 | 7,490 | 8,030 |
+| calls with 100 bytes, 100 at once on 1 connection | 22,800 | 26,700 | 23,000 | 26,400 |
+| calls with 100 bytes, 100 at once on 20 connections | 18,100 | 19,300 | 17,100 | 18,900 |
+| calls with 1 MB in both directions, one at a time | 68 | 108 | 58 | 93 |
+| calls with 1 MB in both directions, 20 at once on 5 connections | 59 | 131 | 45 | 103 |
+| new connections, one at a time | 6,240 | 6,230 | 1,590 | 1,580 |
+| new connections, 20 at once | 17,200 | 13,900 | 2,960 | 2,770 |
+
+### The client
+
+Each number is the median of several calls, in milliseconds:
+
+| What | Before | After | Before, TLS | After, TLS |
+|---|---:|---:|---:|---:|
+| Small call, with its connection | 0.27 | 0.35 | 1.38 | 1.57 |
+| Small call, on an open connection | 0.10 | 0.11 | 0.10 | 0.13 |
+| 10 MB from the server, one message | 181 | 134 | 192 | 132 |
+| 10 MB to the server, ten messages of one stream | 63 | 55 | 74 | 71 |
+
+100,000 small calls on one open connection took 9.4 seconds before and 11.5 seconds after,
+and 10.3 and 12.8 seconds over TLS.
+
+### Memory and loading
+
+| What | Before | After |
+|---|---:|---:|
+| Memory of the client, before and after 100,000 calls | 63.82 and 63.83 MB | 63.72 and 63.77 MB |
+| Memory of the server, before and after 250,000 calls | 63.82 and 63.88 MB | 63.71 and 63.80 MB |
+| Time to load the client in a new image | 0.5 s | 2.7 s |
+| Time to load the server in a new image | 0.7 s | 2.9 s |
+
+### Is it worth it?
+
+Three things are slower:
+
+- **Small calls of the client**, by 0.01 to 0.03 ms on an open connection, and by 0.1 to
+  0.2 ms with a new one. pharo-http2 has one process that reads and one that writes for
+  each connection, and the program waits for them. The old client did all of a unary call
+  in the process of the program.
+- **Many new connections at the same time**, by 7 to 20%, for the same reason: the server
+  starts two processes for each connection, and not one.
+- **Loading**, by about 2 seconds. Most of it is the download of pharo-http2.
+
+A call over a network takes longer than these differences, and a program that makes many
+calls keeps its connection open. In return large messages are faster, by a third or more in
+the server, and the server does more small calls. The client answers a PING and a change of
+settings also while the program does something else. And there is one HTTP/2 to test and to
+repair, not two.
+
+## Time over TLS, before and after
 
 How long calls to the Go interoperability server v1.86.0 took over the TLS that
 grpc-pharo had before, which is the one of the SqueakSSL plugin, and over the TLS
@@ -32,7 +99,7 @@ numbers.
 ## Small writes on Linux
 
 The system can hold a small write back until the other side has confirmed the one
-before, and Linux can take 40 ms to confirm. `GRPCHTTP2SecureStream` turns this off
+before, and Linux can take 40 ms to confirm. The library turns this off
 (`TCP_NODELAY`). In a Linux container, 500 connections one after the other, half of them refused,
 took 10.4 seconds before that and 1.1 seconds after.
 Connections without TLS turn it off too, on both sides. That was measured in a Linux
@@ -50,8 +117,8 @@ So the option stays.
 
 ## Measure again
 
-Start the server of grpc-go with `-use_tls` and its test certificate. For the old
-TLS, which is in the commits before this file, also set
+Start the server of grpc-go with `-use_tls` and its test certificate. For the
+TLS before OpenSSL, which is in the commits before this file, also set
 `GRPC_ENFORCE_ALPN_ENABLED=false` for it. Load `BaselineOfGRPCInterop` from
 `interop/src`, then:
 
@@ -64,3 +131,5 @@ transport tlsSettings
 	endpoint: (GRPCEndpoint fromString: 'https://127.0.0.1:10000')
 	transport: transport) all
 ```
+
+For the numbers of the server, see [Load](../docs/interoperability.md#load).

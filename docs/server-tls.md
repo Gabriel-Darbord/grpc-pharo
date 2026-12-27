@@ -109,7 +109,7 @@ service: 'demo.Orders' method: 'Cancel' unary: [ :message :call |
 ```
 
 `clientCertificate` is `nil` when the client showed none. Otherwise it is a
-`GRPCTLSCertificate`:
+`H2TLSCertificate`, of pharo-http2:
 
 | Message | Answer |
 |---|---|
@@ -196,9 +196,10 @@ server onHandshakeError: [ :error :connection |
   `maximumConnections` for `handshakeSeconds`. While they take all of them, others are
   turned away. When the server is open to the internet, limit the connections of each
   address in a firewall.
-- **A client that sends small frames without a pause.** PING of HTTP/2 is an example. The
-  server answers each, and this can hold up the calls of the others. It is so without TLS
-  too. A certificate that each client must have keeps strangers from doing it.
+- **Many clients that send small frames.** PING of HTTP/2 is an example. The server ends a
+  connection with too many of them, see `resetAllowance` in the [limits](server.md#limits).
+  Many connections that each stay below it can still hold up the calls of the others. It is
+  so without TLS too. A certificate that each client must have keeps strangers from doing it.
 - **What a caller may do.** The library tells the handler who calls. What this caller may
   do is for your program to decide.
 - **The names of services.** With reflection, everybody who can connect can read them.
@@ -217,20 +218,20 @@ calls or connections stayed within:
 
 | What | Per second, without TLS | with TLS | Time, without TLS | with TLS |
 |---|---:|---:|---:|---:|
-| calls with 100 bytes, one at a time | 8,500 | 7,800 | 0.11 ms | 0.12 ms |
-| calls with 100 bytes, 100 at once on 1 connection | 25,100 | 26,000 | 4.0 ms | 3.9 ms |
-| calls with 100 bytes, 100 at once on 20 connections | 20,300 | 18,800 | 4.9 ms | 5.2 ms |
-| calls with 1 MB, one at a time | 58 | 55 | 8.3 ms | 9.0 ms |
-| calls with 1 MB, 20 at once on 5 connections | 46 to 57 | 38 to 46 | 0.35 s | 0.47 s |
-| new connections, one at a time | 6,200 | 1,560 | 0.15 ms | 0.58 ms |
-| new connections, 20 at once | 17,900 | 2,950 | 1.1 ms | 5.9 ms |
+| calls with 100 bytes, one at a time | 8,900 | 8,000 | 0.11 ms | 0.12 ms |
+| calls with 100 bytes, 100 at once on 1 connection | 26,700 | 26,400 | 3.8 ms | 3.8 ms |
+| calls with 100 bytes, 100 at once on 20 connections | 19,300 | 18,900 | 4.7 ms | 5.1 ms |
+| calls with 1 MB, one at a time | 108 | 93 | 4.0 ms | 5.8 ms |
+| calls with 1 MB, 20 at once on 5 connections | 131 | 103 | 0.13 s | 0.18 s |
+| new connections, one at a time | 6,200 | 1,580 | 0.16 ms | 0.59 ms |
+| new connections, 20 at once | 13,900 | 2,770 | 1.4 ms | 6.4 ms |
 
 The kind of key in the certificate of the server decides what a new connection costs. A
 client that takes up its session again with a ticket saves the signature of that key:
 
 | Connections, one at a time | New | Taken up again |
 |---|---:|---:|
-| ECDSA with P-256, as in the table above | 0.58 ms | 0.53 ms |
+| ECDSA with P-256, as in the table above | 0.59 ms | 0.54 ms |
 | RSA with 2048 bits | 1.3 ms | 0.77 ms |
 
 Now and then the image collects all its garbage, and everything waits for about 45 ms.
