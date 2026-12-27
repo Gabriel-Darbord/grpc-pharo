@@ -26,17 +26,22 @@ Each number is the median of three runs of `interop/load`, per second:
 
 ### The client
 
-Each number is the median of several calls, in milliseconds:
+Each number is the median of three runs, in milliseconds. A run takes the median of several
+calls:
 
 | What | Before | After | Before, TLS | After, TLS |
 |---|---:|---:|---:|---:|
-| Small call, with its connection | 0.27 | 0.35 | 1.38 | 1.57 |
-| Small call, on an open connection | 0.10 | 0.11 | 0.10 | 0.13 |
-| 10 MB from the server, one message | 181 | 134 | 192 | 132 |
-| 10 MB to the server, ten messages of one stream | 63 | 55 | 74 | 71 |
+| Small call, with its connection | 0.39 | 0.41 | 1.45 | 1.57 |
+| Small call, on an open connection | 0.10 | 0.11 | 0.14 | 0.17 |
+| 10 MB from the server, one message | 180 | 131 | 189 | 131 |
+| 10 MB to the server, ten messages of one stream | 68 | 54 | 77 | 70 |
 
-100,000 small calls on one open connection took 9.4 seconds before and 11.5 seconds after,
-and 10.3 and 12.8 seconds over TLS.
+100,000 small calls on one open connection took 9.4 seconds before and 11.2 seconds after,
+and 10.3 and 12.3 seconds over TLS.
+
+The numbers for 10 MB depend on when the image collects its garbage. Four images with the
+new code gave the numbers above. A fifth one, with the same code, always took 98 ms from the
+server and 88 ms to it.
 
 ### Memory and loading
 
@@ -51,8 +56,8 @@ and 10.3 and 12.8 seconds over TLS.
 
 Three things are slower:
 
-- **Small calls of the client**, by 0.01 to 0.03 ms on an open connection, and by 0.1 to
-  0.2 ms with a new one. pharo-http2 has one process that reads and one that writes for
+- **Small calls of the client**, by 0.01 to 0.03 ms on an open connection, and by 0.02 to
+  0.12 ms with a new one. pharo-http2 has one process that reads and one that writes for
   each connection, and the program waits for them. The old client did all of a unary call
   in the process of the program.
 - **Many new connections at the same time**, by 7 to 20%, for the same reason: the server
@@ -60,7 +65,7 @@ Three things are slower:
 - **Loading**, by about 2 seconds. Most of it is the download of pharo-http2.
 
 A call over a network takes longer than these differences, and a program that makes many
-calls keeps its connection open. In return large messages are faster, by a third or more in
+calls keeps its connection open. In return large messages are faster in the client and in
 the server, and the server does more small calls. The client answers a PING and a change of
 settings also while the program does something else. And there is one HTTP/2 to test and to
 repair, not two.
