@@ -25,5 +25,16 @@ GRPCHTTP2SocketTransport >> close [
 GRPCHTTP2SocketTransport >> closeSoon [
 	"After the last call"
 
-	self destroy
+	self
+		skipInput;
+		destroy
+]
+
+{ #category : 'closing' }
+GRPCHTTP2SocketTransport >> skipInput [
+	"When a socket closes with bytes that nobody has read, the system breaks the connection, and the server can lose the last bytes that I sent. So I take what is here, without waiting. I stop after a while, for the server can go on sending."
+
+	| rest |
+	rest := ByteArray new: 4096.
+	16 timesRepeat: [ (self receiveInto: rest startingAt: 1) = 0 ifTrue: [ ^ self ] ]
 ]
