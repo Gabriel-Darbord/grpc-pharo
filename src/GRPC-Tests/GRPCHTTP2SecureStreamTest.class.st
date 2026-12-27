@@ -150,6 +150,16 @@ GRPCHTTP2SecureStreamTest >> testChangesKeysInTheMiddle [
 			self assertExchange ]
 ]
 
+{ #category : 'tests - end' }
+GRPCHTTP2SecureStreamTest >> testDoesNotBlameTLSWhenItCloses [
+	"Another process can still use TLS when it has ended and the socket has not. OpenSSL then calls that an error."
+
+	self connect.
+	self should: [ client tellingErrors: [ H2TLSError signal: 'protocol is shutdown' ] ] raise: GRPCTLSError.
+	client close.
+	self should: [ client tellingErrors: [ H2TLSError signal: 'protocol is shutdown' ] ] raise: ConnectionClosed
+]
+
 { #category : 'tests' }
 GRPCHTTP2SecureStreamTest >> testDoesNotHoldSmallWritesBack [
 	"On Windows the virtual machine sets this option, but signals an error when it is asked for it."

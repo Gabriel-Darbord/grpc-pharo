@@ -240,12 +240,14 @@ GRPCHTTP2SecureStream >> take: anInteger from: anH2ByteQueue [
 
 { #category : 'private' }
 GRPCHTTP2SecureStream >> tellingErrors: aBlock [
-	"The errors of a stream are those of the network, as Pharo has them."
+	"The errors of a stream are those of the network, as Pharo has them. While I close, TLS has ended a moment before the socket has, and what it says about that is no news."
 
 	^ [
 		  aBlock
 			  on: H2TLSError , H2NotSupported
-			  do: [ :error | (GRPCTLSError from: error) signal ] ]
+			  do: [ :error |
+					  isClosed ifTrue: [ self signalClosed ].
+					  (GRPCTLSError from: error) signal ] ]
 		  on: H2TransportError
 		  do: [ :error |
 				  (self isConnected
