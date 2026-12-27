@@ -96,30 +96,51 @@ GRPCHTTP2Transport >> initialize [
 
 { #category : 'private' }
 GRPCHTTP2Transport >> newConnectionTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds [
+	"Only the connection to the server has this time. Each call says its own."
 
-	^ (GRPCHTTP2Connection endpoint: aGRPCEndpoint stream: (self openStreamTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds))
-		  defaultTimeoutSeconds: defaultSocketTimeoutSeconds;
-		  yourself
+	^ [
+		  streamFactory
+			  ifNil: [
+					  GRPCHTTP2Connection
+						  endpoint: aGRPCEndpoint
+						  transport: (self openTransportTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds)
+						  timeoutSeconds: defaultSocketTimeoutSeconds ]
+			  ifNotNil: [
+					  GRPCHTTP2Connection
+						  endpoint: aGRPCEndpoint
+						  stream: ((streamFactory value: aGRPCEndpoint)
+								   timeout: timeoutSeconds;
+								   yourself)
+						  timeoutSeconds: defaultSocketTimeoutSeconds ] ]
+		  on: NetworkError , SocketError , H2TransportError , H2NotSupported
+		  do: [ :error |
+				  GRPCTransportError signal: ('Cannot connect to {1}: {2}' format: {
+							   aGRPCEndpoint authority.
+							   error messageText }) ]
 ]
 
 { #category : 'private' }
-GRPCHTTP2Transport >> openDefaultStreamTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds [
+GRPCHTTP2Transport >> openSecureTransportTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds [
+	"Reads the settings first, for without them no connection is needed. A server that is refused still hears why."
+
+	| session transport |
+	session := tlsSettings context newSessionFor: (tlsSettings serverNameFor: aGRPCEndpoint host) speaking: 'h2'.
+	[
+		transport := H2TLSTransport on: (self openSocketTransportTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds) session: session.
+		transport handshakeWithin: timeoutSeconds ] ifCurtailed: [ transport ifNil: [ session free ] ifNotNil: [ transport close ] ].
+	^ transport
+]
+
+{ #category : 'private' }
+GRPCHTTP2Transport >> openSocketTransportTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds [
 	"Destroys the socket when the connection fails, or when a deadline stops it."
 
-	| address socket socketStream |
+	| address socket |
 	address := self addressOf: aGRPCEndpoint timeoutSeconds: timeoutSeconds.
-	socket := GRPCHTTP2Socket newTCP.
-	^ [
-		  socketStream := aGRPCEndpoint isSecure
-			                  ifTrue: [ GRPCHTTP2SecureStream on: socket settings: tlsSettings host: aGRPCEndpoint host ]
-			                  ifFalse: [
-					                  socket sendWithoutDelay.
-					                  ZdcSocketStream on: socket ].
-		  socketStream
-			  timeout: timeoutSeconds;
-			  connectTo: address port: (self effectivePortFor: aGRPCEndpoint).
-		  aGRPCEndpoint isSecure ifTrue: [ socketStream connect ].
-		  socketStream ] ifCurtailed: [ socket destroy ]
+	socket := Socket newTCP.
+	[ socket connectTo: address port: (self effectivePortFor: aGRPCEndpoint) waitForConnectionFor: timeoutSeconds ] ifCurtailed: [
+		socket destroy ].
+	^ GRPCHTTP2SocketTransport on: socket
 ]
 
 { #category : 'executing' }
@@ -144,19 +165,11 @@ GRPCHTTP2Transport >> openStream: aGRPCRequest endpoint: aGRPCEndpoint defaultMe
 ]
 
 { #category : 'private' }
-GRPCHTTP2Transport >> openStreamTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds [
+GRPCHTTP2Transport >> openTransportTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds [
 
-	^ [
-		  (streamFactory
-			   ifNil: [ self openDefaultStreamTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds ]
-			   ifNotNil: [ streamFactory value: aGRPCEndpoint ])
-			  timeout: timeoutSeconds;
-			  yourself ]
-		  on: NetworkError , SocketError
-		  do: [ :error |
-			  GRPCTransportError signal: ('Cannot connect to {1}: {2}' format: {
-				   aGRPCEndpoint authority.
-				   error messageText }) ]
+	^ aGRPCEndpoint isSecure
+		  ifTrue: [ self openSecureTransportTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds ]
+		  ifFalse: [ self openSocketTransportTo: aGRPCEndpoint timeoutSeconds: timeoutSeconds ]
 ]
 
 { #category : 'accessing' }

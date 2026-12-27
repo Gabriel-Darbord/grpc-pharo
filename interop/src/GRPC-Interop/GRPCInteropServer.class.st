@@ -63,9 +63,7 @@ GRPCInteropServer >> answer: aZnRequest [
 	path = 'ended' ifTrue: [ ^ self endOfWatchFrom: aZnRequest uri ].
 	path = 'refusal' ifTrue: [ ^ self refusalFrom: aZnRequest uri ].
 	path = 'left' ifTrue: [ ^ ZnResponse ok: (ZnEntity text: self whatIsLeft) ].
-	path = 'stop' ifTrue: [
-			self servers do: [ :each | each stop ].
-			^ ZnResponse ok: (ZnEntity text: self whatIsLeft) ].
+	path = 'stop' ifTrue: [ ^ ZnResponse ok: (ZnEntity text: self whatIsLeftAfterStop) ].
 	^ ZnResponse notFound: aZnRequest uri
 ]
 
@@ -130,6 +128,14 @@ GRPCInteropServer >> port: anInteger [
 	"0 takes a free port."
 
 	server port: anInteger
+]
+
+{ #category : 'private' }
+GRPCInteropServer >> processes [
+	"Those of the servers and of their connections"
+
+	^ Process allInstances select: [ :each |
+		  each isTerminated not and: [ #( 'gRPC server' 'HTTP/2 ' ) anySatisfy: [ :start | each name beginsWith: start ] ] ]
 ]
 
 { #category : 'private' }
@@ -216,12 +222,22 @@ GRPCInteropServer >> urlOfDriver [
 GRPCInteropServer >> whatIsLeft [
 	"For a test that has just closed its connections. A call counts until nothing of its answer is left either, and a session until its memory in OpenSSL is free."
 
-	| processes sessions |
-	processes := Process allInstances select: [ :each | each isTerminated not and: [ each name beginsWith: 'gRPC server' ] ].
-	sessions := GRPCTLSServerSession allInstances reject: [ :each | each isFree ].
+	| sessions |
+	sessions := H2ServerTLSSession allInstances reject: [ :each | each isFree ].
 	^ '{1} connections, {2} calls, {3} processes, {4} sessions' format: {
 			  (self servers sumNumbers: [ :each | each connectionCount ]).
 			  (self servers sumNumbers: [ :each | each openCallCount ]).
-			  processes size.
+			  self processes size.
 			  sessions size }
+]
+
+{ #category : 'private' }
+GRPCInteropServer >> whatIsLeftAfterStop [
+	"The process that reads a connection can need a moment more than the connection, to end."
+
+	| start |
+	self servers do: [ :each | each stop ].
+	start := Time millisecondClockValue.
+	[ self processes isEmpty or: [ (Time millisecondsSince: start) > 2000 ] ] whileFalse: [ (Delay forMilliseconds: 10) wait ].
+	^ self whatIsLeft
 ]

@@ -53,7 +53,7 @@ TGRPCSecureServer >> newServer [
 
 	directory := FileLocator temp asFileReference / ('grpc-pharo-' , UUID new asString).
 	directory ensureCreateDirectory.
-	authority := GRPCTLSTestCertificate authorityIn: directory.
+	authority := H2TestCertificate authorityIn: directory.
 	certificate := authority issueFor: 'DNS:localhost,IP:127.0.0.1'.
 	^ super newServer
 		  tlsSettings: (GRPCTLSServerSettings certificateFile: certificate file keyFile: certificate keyFile);
@@ -64,7 +64,7 @@ TGRPCSecureServer >> newServer [
 TGRPCSecureServer >> openSessions [
 	"Those of a server that still hold memory of OpenSSL"
 
-	^ GRPCTLSServerSession allInstances reject: [ :each | each isFree ]
+	^ H2ServerTLSSession allInstances reject: [ :each | each isFree ]
 ]
 
 { #category : 'accessing' }

@@ -84,15 +84,16 @@ GRPCHTTP2DuplexTest >> tearDown [
 GRPCHTTP2DuplexTest >> testDoesNotWaitForARecordThatIsHere [
 	"The stream takes a record from the socket in several pieces, and only the first is announced."
 
-	| frames start |
+	| transport bytes start |
 	self connectWithTLS.
 	server
 		nextPutAll: (ByteArray new: 16000);
 		flush.
 	(Delay forMilliseconds: 50) wait.
-	frames := GRPCHTTP2FrameStream on: stream.
+	transport := GRPCHTTP2StreamTransport on: stream.
+	bytes := ByteArray new: H2Frame headerSize.
 	start := Time millisecondClockValue.
-	[ frames isReadyToRead ] whileFalse: [ frames waitToReadAtMost: 1000 ].
+	[ (transport receiveInto: bytes startingAt: 1) = 0 ] whileTrue: [ transport waitForInput: 1000 ].
 	self assert: (Time millisecondsSince: start) < 900
 ]
 

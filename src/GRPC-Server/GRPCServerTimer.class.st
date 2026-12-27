@@ -46,7 +46,7 @@ GRPCServerTimer >> endProcess [
 GRPCServerTimer >> initialize [
 
 	super initialize.
-	mutex := GRPCHTTP2Mutex new.
+	mutex := H2Lock new.
 	self reset
 ]
 

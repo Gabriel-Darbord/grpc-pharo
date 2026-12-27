@@ -5,8 +5,8 @@
 | Package | What it has |
 |---|---|
 | `GRPC-Core` | requests, responses, metadata, status, errors, and the envelope of messages |
-| `GRPC-HTTP2` | the transport: connections, frames, flow control, and HPACK |
-| `GRPC-Server` | the server: its side of HTTP/2, calls and handlers, health and reflection |
+| `GRPC-HTTP2` | the transport: calls over a client connection of pharo-http2, their errors and deadlines, and streams of the user |
+| `GRPC-Server` | the server: calls and handlers over a server connection of pharo-http2, limits, health and reflection |
 | `GRPC-Tests` | the tests of the first two |
 | `GRPC-Server-Tests` | the tests of the server |
 
@@ -17,11 +17,53 @@ The baseline has these groups:
 - `tests`: the tests, with what they test;
 - `all`: everything.
 
+HTTP/2 itself is in [pharo-http2](https://github.com/Gabriel-Darbord/pharo-http2): frames,
+HPACK, flow control, the processes of a connection, and TLS. Each group loads only what it
+needs of it:
+
+| Group here | Group of pharo-http2 |
+|---|---|
+| `default` | `client`, which has TLS and HPACK too |
+| `server` | also `server` |
+| `tests` | also `tests`, whose helpers make certificates and wrong peers |
+
 ```smalltalk
 Metacello new
 	baseline: 'GRPC';
 	repository: 'tonel:///path/to/grpc-pharo/src';
 	load: 'all'.
+```
+
+## What belongs where
+
+What HTTP/2 or TLS asks for belongs in pharo-http2, with its test, so that one repair serves
+both libraries. Here is only what gRPC adds: messages and their compression, status,
+metadata, deadlines, and how a call or a connection ends.
+
+- `GRPCHTTP2Connection` is an `H2ClientConnection`, and `GRPCHTTP2ClientStream` an
+  `H2ClientStream`. They keep the rule of one call at a time, and turn what goes wrong into
+  the errors of gRPC.
+- `GRPCHTTP2ServerConnection` is an `H2ServerConnection`. `GRPCServer` accepts the
+  connections itself, and does not use `H2Server`: that one is made for the requests of
+  Zinc, and gRPC ends an answer with trailers that depend on the handler.
+- `GRPCHTTP2StreamTransport` lets a stream of a `streamFactory:` carry a connection of
+  pharo-http2.
+
+`BaselineOfGRPC>>http2Repository` names the commit of pharo-http2. To take another one,
+change it there, load the group `all` in a new image, run the tests on each version of
+Pharo, then run [the interoperability cases](interoperability.md). To change both libraries
+together, load pharo-http2 from your checkout, lock it, then load this library, which
+leaves a locked project as it is:
+
+```smalltalk
+Metacello new
+	baseline: 'HTTP2';
+	repository: 'tonel:///path/to/pharo-http2/src';
+	load: #( client server tests ).
+Metacello new
+	baseline: 'HTTP2';
+	repository: 'tonel:///path/to/pharo-http2/src';
+	lock.
 ```
 
 ## Tests
@@ -43,8 +85,10 @@ Three classes stand for a server without TLS, in the tests of the client:
 Two more are for TLS. `GRPCTLSTestServer` is the server side of OpenSSL on a real
 socket, with certificates that the test makes in the image, right or wrong ones.
 `GRPCHTTP2SecureSocketPeer` is `GRPCHTTP2SocketPeer` over it: `GRPCHTTP2SecureStreamingTest`
-runs all tests of streaming calls again over TLS. `GRPCTLSSessionTest` needs no socket: it
-carries the bytes between the two sides itself.
+runs all tests of streaming calls again over TLS, and `GRPCHTTP2SecureStreamFactoryTest`
+once more with a `GRPCHTTP2SecureStream` from a `streamFactory:`.
+
+The tests of frames, HPACK, flow control, and of TLS without a call, are in pharo-http2.
 
 `GRPCHTTP2SocketTest` uses real sockets, for what only a socket shows, such as a
 wait that a deadline stops.
@@ -57,8 +101,8 @@ behind.
 
 The trait `TGRPCSecureServer` gives this server a certificate, and the client the authority
 to trust. A class that uses it runs the tests of its superclass again over TLS. A server over TLS must also leave no session of OpenSSL behind. The
-certificates are made in the image, by `GRPCTLSTestCertificate`. No certificate and no key
-is in the repository.
+certificates are made in the image, by `H2TestCertificate`, which is in the tests of
+pharo-http2. No certificate and no key is in the repository.
 
 `GRPCTestClock` takes the place of the clock of Pharo for the time of a block, for what
 happens only after days.
@@ -75,22 +119,18 @@ services, as `protoc` writes them, for reflection to show. The comment of each m
 
 ## OpenSSL
 
-The client and the server share one TLS. `GRPCTLSContext` holds what connections have in
-common, and `GRPCTLSSession` is one connection. Each has a subclass for the server.
-`GRPCTLSCertificate` and `GRPCTLSPrivateKey` read what is in a certificate and a key.
-These classes use OpenSSL through `GRPCLibSSL` and `GRPCLibCrypto`, and are all in the
-tag `TLS` of `GRPC-HTTP2`. `GRPCHTTP2SecureStream` moves the bytes and knows nothing of
-OpenSSL. To use another TLS, replace the classes of the tag, and keep the messages of
-the contexts and the sessions.
+The classes that use OpenSSL are in pharo-http2, in its package `HTTP2-TLS`, and their
+comments say what to watch. Here are:
+
+- `GRPCTLSSettings` and `GRPCTLSServerSettings`, the settings that a user of this library
+  sees. The superclasses do the work.
+- `GRPCHTTP2SecureStream`, for a `streamFactory:`. It moves the bytes of an
+  `H2TLSTransport`.
+- `GRPCTLSError`, which such a stream and the server signal.
 
 A method that has a key or a password among its arguments signals no error: Pharo writes
 the stack of an error to `PharoDebug.log`, with the arguments. Such a method keeps what
-went wrong, and `obstacle` tells it later.
-
-A block given to `GRPCOpenSSLLibrary class>>critical:` has OpenSSL for itself. It never
-waits for the network and signals no error. The comments of these classes say why.
-The lock is a `GRPCHTTP2Mutex`, not a `Mutex` of Pharo: a deadline can stop a process that
-waits for it, and a `Mutex` would then let two processes in.
+went wrong, and the start of the server tells it later.
 
 The tests run with the OpenSSL that the library finds. On macOS, Pharo 12 and 13 show
 OpenSSL 1.1, and Pharo 14 and 15 show OpenSSL 3. An error can have another text, or none,

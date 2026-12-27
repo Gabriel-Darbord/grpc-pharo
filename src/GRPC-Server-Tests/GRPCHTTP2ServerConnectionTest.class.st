@@ -13,8 +13,8 @@ GRPCHTTP2ServerConnectionTest >> assert: aGRPCHTTP2RawClient isClosedWith: codeI
 
 	| last |
 	last := aGRPCHTTP2RawClient lastFrame.
-	self assert: last class equals: GRPCHTTP2GoAwayFrame.
-	self assert: last errorCode equals: codeInteger
+	self assert: last class equals: H2GoAwayFrame.
+	self assert: last code equals: codeInteger
 ]
 
 { #category : 'helpers' }
@@ -22,9 +22,9 @@ GRPCHTTP2ServerConnectionTest >> assert: aGRPCHTTP2RawClient isReset: streamInte
 	"The connection goes on."
 
 	| frame |
-	frame := aGRPCHTTP2RawClient next: GRPCHTTP2RstStreamFrame.
+	frame := aGRPCHTTP2RawClient next: H2ResetFrame.
 	self assert: frame streamId equals: streamInteger.
-	self assert: frame errorCode equals: codeInteger.
+	self assert: frame code equals: codeInteger.
 	aGRPCHTTP2RawClient ping
 ]
 
@@ -38,10 +38,10 @@ GRPCHTTP2ServerConnectionTest >> assertHeaders: associations resetWith: codeInte
 ]
 
 { #category : 'helpers' }
-GRPCHTTP2ServerConnectionTest >> assertStatus: anInteger in: aGRPCHTTP2HeadersFrame [
+GRPCHTTP2ServerConnectionTest >> assertStatus: anInteger in: anH2HeadersFrame [
 
-	self assert: aGRPCHTTP2HeadersFrame endStream.
-	self assert: (aGRPCHTTP2HeadersFrame headers detect: [ :each | each key = 'grpc-status' ]) value equals: anInteger printString
+	self assert: anH2HeadersFrame isEndOfStream.
+	self assert: (anH2HeadersFrame headers detect: [ :each | each name = 'grpc-status' ]) value equals: anInteger printString
 ]
 
 { #category : 'helpers' }
@@ -65,7 +65,7 @@ GRPCHTTP2ServerConnectionTest >> testAnswerBeforeEndOfRequest [
 	| client |
 	client := self rawClient.
 	client openStream: 1 path: '/demo.Test/None' endStream: false.
-	self assertStatus: 12 in: (client next: GRPCHTTP2HeadersFrame).
+	self assertStatus: 12 in: (client next: H2HeadersFrame).
 	self assert: client isReset: 1 with: 0.
 	client
 		sendMessage: #[ 1 ] onStream: 1 endStream: false;
@@ -97,11 +97,12 @@ GRPCHTTP2ServerConnectionTest >> testClientThatLeavesEndsItsCalls [
 
 { #category : 'tests - start' }
 GRPCHTTP2ServerConnectionTest >> testClientThatSaysNothing [
+	"4 is SETTINGS_TIMEOUT."
 
 	| client |
 	server limits handshakeSeconds: 0.1.
 	client := self newRawClient.
-	self assert: client lastFrame class equals: GRPCHTTP2SettingsFrame
+	self assert: client isClosedWith: 4
 ]
 
 { #category : 'tests - start' }
@@ -109,7 +110,7 @@ GRPCHTTP2ServerConnectionTest >> testClientThatStartsWithoutSettings [
 
 	| client |
 	client := self newRawClient.
-	client sendBytes: GRPCHTTP2FrameWriter connectionPreface asByteArray.
+	client sendBytes: H2Connection preface.
 	client
 		sendFrameOfType: 6
 		flags: 0
@@ -133,14 +134,19 @@ GRPCHTTP2ServerConnectionTest >> testDataAfterEndOfRequest [
 GRPCHTTP2ServerConnectionTest >> testDataPastTheWindow [
 	"The handler does not read, so the server gives nothing back."
 
-	| client |
+	| client left |
 	client := self rawClient.
 	client openStream: 1 path: '/demo.Test/Wait' endStream: false.
-	5 timesRepeat: [ client send: (GRPCHTTP2DataFrame streamId: 1 payload: (ByteArray new: 13107) endStream: false) ].
+	left := (client next: H2SettingsFrame) entries asDictionary at: 4.
+	[ left > 0 ] whileTrue: [
+			| size |
+			size := left min: 16384.
+			client send: (H2DataFrame streamId: 1 bytes: (ByteArray new: size) endStream: false).
+			left := left - size ].
 	client ping.
-	self assertEmpty: (client framesOf: GRPCHTTP2RstStreamFrame).
-	self assertEmpty: ((client framesOf: GRPCHTTP2WindowUpdateFrame) select: [ :each | each streamId = 1 ]).
-	client send: (GRPCHTTP2DataFrame streamId: 1 payload: #[ 1 ] endStream: false).
+	self assertEmpty: (client framesOf: H2ResetFrame).
+	self assertEmpty: ((client framesOf: H2WindowUpdateFrame) select: [ :each | each streamId = 1 ]).
+	client send: (H2DataFrame streamId: 1 bytes: #[ 1 ] endStream: false).
 	self assert: client isReset: 1 with: 3
 ]
 
@@ -153,7 +159,7 @@ GRPCHTTP2ServerConnectionTest >> testEmptyDataWithoutEnd [
 		resetsPerSecond: 0.
 	client := self rawClient.
 	client openStream: 1 path: '/demo.Test/Wait' endStream: false.
-	11 timesRepeat: [ client send: (GRPCHTTP2DataFrame streamId: 1 payload: #[  ] endStream: false) ].
+	11 timesRepeat: [ client send: (H2DataFrame streamId: 1 bytes: #[  ] endStream: false) ].
 	self assert: client isClosedWith: 11
 ]
 
@@ -172,12 +178,29 @@ GRPCHTTP2ServerConnectionTest >> testFrameThatDoesNotEnd [
 GRPCHTTP2ServerConnectionTest >> testFramesOnStreamThatIsNotOpen [
 
 	{
-		(GRPCHTTP2DataFrame streamId: 1 payload: #[ 1 ] endStream: false).
-		(GRPCHTTP2RstStreamFrame streamId: 1 errorCode: 8).
-		(GRPCHTTP2WindowUpdateFrame streamId: 1 increment: 1) } do: [ :each |
+		(H2DataFrame streamId: 1 bytes: #[ 1 ] endStream: false).
+		(H2ResetFrame streamId: 1 code: 8).
+		(H2WindowUpdateFrame streamId: 1 increment: 1) } do: [ :each |
 			| client |
 			client := self rawClient.
 			client send: each.
+			self assert: client isClosedWith: 1 ]
+]
+
+{ #category : 'tests - headers' }
+GRPCHTTP2ServerConnectionTest >> testFramesThatNoClientMaySend [
+	"CONTINUATION without HEADERS before it, and PUSH_PROMISE"
+
+	{
+		(9 -> #[  ]).
+		(5 -> #[ 0 0 0 2 ]) } do: [ :each |
+			| client |
+			client := self rawClient.
+			client
+				sendFrameOfType: each key
+				flags: 4
+				streamId: 1
+				payload: each value.
 			self assert: client isClosedWith: 1 ]
 ]
 
@@ -189,10 +212,27 @@ GRPCHTTP2ServerConnectionTest >> testGoAwayOfClient [
 	client := self rawClient.
 	client
 		openStream: 1 path: '/demo.Test/Echo' endStream: false;
-		send: (GRPCHTTP2GoAwayFrame lastStreamId: 0 errorCode: 0 debugData: #[  ]);
+		send: (H2GoAwayFrame lastStreamId: 0 code: 0 text: '');
 		sendMessage: #[ 1 ] onStream: 1 endStream: true.
-	client next: GRPCHTTP2DataFrame.
-	self assertStatus: 0 in: (client next: GRPCHTTP2HeadersFrame)
+	client next: H2DataFrame.
+	self assertStatus: 0 in: (client next: H2HeadersFrame)
+]
+
+{ #category : 'tests - headers' }
+GRPCHTTP2ServerConnectionTest >> testHeadersInterruptedByAnotherStream [
+
+	| client |
+	client := self rawClient.
+	client
+		sendFrameOfType: 1
+		flags: 0
+		streamId: 1
+		payload: #[  ];
+		sendFrameOfType: 9
+		flags: 4
+		streamId: 3
+		payload: #[  ].
+	self assert: client isClosedWith: 1
 ]
 
 { #category : 'tests - streams' }
@@ -203,10 +243,23 @@ GRPCHTTP2ServerConnectionTest >> testHeadersOnStreamThatHasEnded [
 	client
 		openStream: 1 path: '/demo.Test/Echo' endStream: false;
 		sendMessage: #[ 1 ] onStream: 1 endStream: true.
-	client next: GRPCHTTP2DataFrame.
-	client next: GRPCHTTP2HeadersFrame.
+	client next: H2DataFrame.
+	client next: H2HeadersFrame.
 	client openStream: 1 path: '/demo.Test/Echo' endStream: true.
 	self assert: client isClosedWith: 5
+]
+
+{ #category : 'tests - headers' }
+GRPCHTTP2ServerConnectionTest >> testHeadersThatDependOnThemselves [
+
+	| client |
+	client := self rawClient.
+	client
+		sendFrameOfType: 1
+		flags: 16r25
+		streamId: 3
+		payload: #[ 0 0 0 3 10 ] , (HPACKEncoder new encode: (GRPCHTTP2HeaderFields fromAssociations: self headers)).
+	self assert: client isReset: 3 with: 1
 ]
 
 { #category : 'tests - headers' }
@@ -216,55 +269,45 @@ GRPCHTTP2ServerConnectionTest >> testHeadersTooLarge [
 	server limits maximumHeaderListSize: 1000.
 	client := self rawClient.
 	client openStream: 1 headers: (self headers copyWith: 'x-large' -> (String new: 1000 withAll: $a)) endStream: true.
-	self assertStatus: 8 in: (client next: GRPCHTTP2HeadersFrame).
+	self assertStatus: 8 in: (client next: H2HeadersFrame).
 	client ping
 ]
 
 { #category : 'tests - life' }
 GRPCHTTP2ServerConnectionTest >> testIdleConnectionIsClosed [
-	"The client may just have sent a request, so the server first says that it wants to close, and then until which stream it has listened."
+	"The server says until which stream it has listened, so the client knows that it can send a later request again."
 
-	| client first last ping |
+	| client |
 	server limits idleSeconds: 0.1.
 	client := self rawClient.
-	first := client next: GRPCHTTP2GoAwayFrame.
-	self assert: first errorCode equals: 0.
-	self assert: first lastStreamId equals: 16r7FFFFFFF.
-	ping := client next: GRPCHTTP2PingFrame.
-	client
-		openStream: 1 path: '/demo.Test/Echo' endStream: false;
-		send: (GRPCHTTP2PingFrame ack: true payload1: ping payload1 payload2: ping payload2);
-		openStream: 3 path: '/demo.Test/Echo' endStream: false.
-	last := client next: GRPCHTTP2GoAwayFrame.
-	self assert: last lastStreamId equals: 1.
-	self assert: client isReset: 3 with: 7.
-	client sendMessage: #[ 1 2 3 ] onStream: 1 endStream: true.
-	self assert: client lastFrame class equals: GRPCHTTP2HeadersFrame.
-	self assertStatus: 0 in: client frames last
+	self assert: client isClosedWith: 0.
+	self assert: client frames last lastStreamId equals: 0
 ]
 
 { #category : 'tests - headers' }
 GRPCHTTP2ServerConnectionTest >> testMissingHeaders [
 
-	#( ':method' ':scheme' ':path' ) do: [ :name |
+	#( ':method' ':scheme' ':path' ':authority' ) do: [ :name |
 		self assertHeaders: (self headers reject: [ :each | each key = name ]) resetWith: 1 ]
 ]
 
 { #category : 'tests - headers' }
 GRPCHTTP2ServerConnectionTest >> testNotGRPC [
 
-	| client headers |
+	| client answer |
 	client := self rawClient.
 	client
 		openStream: 1
 		headers: {
 				(':method' -> 'GET').
 				(':scheme' -> 'http').
-				(':path' -> '/') }
+				(':path' -> '/').
+				(':authority' -> 'localhost') }
 		endStream: true.
-	headers := client next: GRPCHTTP2HeadersFrame.
-	self assert: headers headers first equals: ':status' -> '415'.
-	self assert: ((client next: GRPCHTTP2DataFrame) payload asString includesSubstring: 'gRPC')
+	answer := client next: H2HeadersFrame.
+	self assert: answer headers first name equals: ':status'.
+	self assert: answer headers first value equals: '415'.
+	self assert: ((client next: H2DataFrame) bytes asString includesSubstring: 'gRPC')
 ]
 
 { #category : 'tests - life' }
@@ -272,11 +315,10 @@ GRPCHTTP2ServerConnectionTest >> testPing [
 
 	| client frame |
 	client := self rawClient.
-	client send: (GRPCHTTP2PingFrame ack: false payload1: 123 payload2: 456).
-	frame := client next: GRPCHTTP2PingFrame.
-	self assert: frame acknowledgment.
-	self assert: frame payload1 equals: 123.
-	self assert: frame payload2 equals: 456
+	client send: (GRPCHTTP2TestFrames ping: 123456).
+	frame := client next: H2PingFrame.
+	self assert: frame isAcknowledgment.
+	self assert: frame payload equals: (123456 asByteArrayOfSize: 8)
 ]
 
 { #category : 'tests - life' }
@@ -285,8 +327,8 @@ GRPCHTTP2ServerConnectionTest >> testQuietClientIsAsked [
 	| client ping |
 	server limits keepAliveSeconds: 0.1.
 	client := self rawClient.
-	ping := client next: GRPCHTTP2PingFrame.
-	self deny: ping acknowledgment.
+	ping := client next: H2PingFrame.
+	self deny: ping isAcknowledgment.
 	self assert: server connectionCount equals: 1
 ]
 
@@ -307,10 +349,10 @@ GRPCHTTP2ServerConnectionTest >> testSettings [
 
 	| client settings |
 	client := self rawClient.
-	settings := (client next: GRPCHTTP2SettingsFrame) settings.
+	settings := (client next: H2SettingsFrame) entries asDictionary.
 	self assert: (settings at: 3 ifAbsent: [ ]) equals: server limits maximumCallsPerConnection.
 	self assert: (settings at: 6 ifAbsent: [ ]) equals: server limits maximumHeaderListSize.
-	self assert: (client next: GRPCHTTP2SettingsFrame) acknowledgment
+	self assert: (client next: H2SettingsFrame) isAcknowledgment
 ]
 
 { #category : 'tests - flow control' }
@@ -322,14 +364,14 @@ GRPCHTTP2ServerConnectionTest >> testSmallWindowOfClient [
 		greetWith: { (4 -> 10) };
 		openStream: 1 path: '/demo.Test/Echo' endStream: false;
 		sendMessage: (ByteArray new: 20) onStream: 1 endStream: true.
-	self assert: (client next: GRPCHTTP2DataFrame) payload size equals: 10.
+	self assert: (client next: H2DataFrame) bytes size equals: 10.
 	client ping.
-	self assert: (client framesOf: GRPCHTTP2DataFrame) size equals: 1.
-	client send: (GRPCHTTP2WindowUpdateFrame streamId: 1 increment: 5).
-	self assert: (client next: GRPCHTTP2DataFrame) payload size equals: 5.
-	client send: (GRPCHTTP2SettingsFrame settings: (GRPCHTTP2Settings withAssociation: 4 -> 100)).
-	self assert: (client next: GRPCHTTP2DataFrame) payload size equals: 10.
-	self assertStatus: 0 in: (client next: GRPCHTTP2HeadersFrame)
+	self assert: (client framesOf: H2DataFrame) size equals: 1.
+	client send: (H2WindowUpdateFrame streamId: 1 increment: 5).
+	self assert: (client next: H2DataFrame) bytes size equals: 5.
+	client send: (GRPCHTTP2TestFrames settings: { (4 -> 100) }).
+	self assert: (client next: H2DataFrame) bytes size equals: 10.
+	self assertStatus: 0 in: (client next: H2HeadersFrame)
 ]
 
 { #category : 'tests - streams' }
@@ -365,7 +407,7 @@ GRPCHTTP2ServerConnectionTest >> testStreamsThatAreCancelledWithoutEnd [
 	1 to: 21 by: 2 do: [ :each |
 			client
 				openStream: each path: '/demo.Test/Wait' endStream: false;
-				send: (GRPCHTTP2RstStreamFrame streamId: each errorCode: 8) ].
+				send: (H2ResetFrame streamId: each code: 8) ].
 	self assert: client isClosedWith: 11
 ]
 
@@ -394,10 +436,10 @@ GRPCHTTP2ServerConnectionTest >> testTooManyStreams [
 		openStream: 1 path: '/demo.Test/Wait' endStream: false;
 		openStream: 3 path: '/demo.Test/Wait' endStream: false.
 	self assert: client isReset: 3 with: 7.
-	client send: (GRPCHTTP2RstStreamFrame streamId: 1 errorCode: 8).
+	client send: (H2ResetFrame streamId: 1 code: 8).
 	self waitUntil: [ server runningCallCount = 0 ].
 	client openStream: 5 path: '/demo.Test/Echo' endStream: true.
-	self assertStatus: 12 in: (client next: GRPCHTTP2HeadersFrame)
+	self assertStatus: 12 in: (client next: H2HeadersFrame)
 ]
 
 { #category : 'tests - headers' }
@@ -416,7 +458,8 @@ GRPCHTTP2ServerConnectionTest >> testUppercaseHeader [
 	"Written by hand, because the encoder of the client puts names in lowercase"
 
 	| block client |
-	block := (GRPCHPACKEncoder new encodeHeaderBlock: self headers) , #[ 0 1 ] , 'A' asByteArray , #[ 1 ] , 'b' asByteArray.
+	block := (HPACKEncoder new encode: (GRPCHTTP2HeaderFields fromAssociations: self headers)) , #[ 0 1 ] , 'A' asByteArray , #[ 1 ]
+	         , 'b' asByteArray.
 	client := self rawClient.
 	client
 		sendFrameOfType: 1
@@ -435,14 +478,14 @@ GRPCHTTP2ServerConnectionTest >> testWindowThatShrinksBelowZero [
 		greetWith: { (4 -> 10) };
 		openStream: 1 path: '/demo.Test/Echo' endStream: false;
 		sendMessage: (ByteArray new: 20) onStream: 1 endStream: true.
-	client next: GRPCHTTP2DataFrame.
+	client next: H2DataFrame.
 	client
-		send: (GRPCHTTP2SettingsFrame settings: (GRPCHTTP2Settings withAssociation: 4 -> 3));
-		send: (GRPCHTTP2WindowUpdateFrame streamId: 1 increment: 7);
+		send: (GRPCHTTP2TestFrames settings: { (4 -> 3) });
+		send: (H2WindowUpdateFrame streamId: 1 increment: 7);
 		ping.
-	self assert: (client framesOf: GRPCHTTP2DataFrame) size equals: 1.
-	client send: (GRPCHTTP2WindowUpdateFrame streamId: 1 increment: 1).
-	self assert: (client next: GRPCHTTP2DataFrame) payload size equals: 1
+	self assert: (client framesOf: H2DataFrame) size equals: 1.
+	client send: (H2WindowUpdateFrame streamId: 1 increment: 1).
+	self assert: (client next: H2DataFrame) bytes size equals: 1
 ]
 
 { #category : 'tests - flow control' }
@@ -452,9 +495,9 @@ GRPCHTTP2ServerConnectionTest >> testWindowTooLarge [
 	client := self rawClient.
 	client
 		openStream: 1 path: '/demo.Test/Wait' endStream: false;
-		send: (GRPCHTTP2WindowUpdateFrame streamId: 1 increment: 16r7FFFFFFF).
+		send: (H2WindowUpdateFrame streamId: 1 increment: 16r7FFFFFFF).
 	self assert: client isReset: 1 with: 3.
-	client send: (GRPCHTTP2WindowUpdateFrame streamId: 0 increment: 16r7FFFFFFF).
+	client send: (H2WindowUpdateFrame streamId: 0 increment: 16r7FFFFFFF).
 	self assert: client isClosedWith: 3
 ]
 
@@ -465,9 +508,9 @@ GRPCHTTP2ServerConnectionTest >> testWindowUpdateOfZero [
 	client := self rawClient.
 	client
 		openStream: 1 path: '/demo.Test/Wait' endStream: false;
-		send: (GRPCHTTP2WindowUpdateFrame streamId: 1 increment: 0).
+		send: (H2WindowUpdateFrame streamId: 1 increment: 0).
 	self assert: client isReset: 1 with: 1.
-	client send: (GRPCHTTP2WindowUpdateFrame streamId: 0 increment: 0).
+	client send: (H2WindowUpdateFrame streamId: 0 increment: 0).
 	self assert: client isClosedWith: 1
 ]
 

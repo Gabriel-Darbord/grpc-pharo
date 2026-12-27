@@ -128,7 +128,7 @@ GRPCServerTestCase >> server [
 { #category : 'helpers' }
 GRPCServerTestCase >> serverProcesses [
 
-	^ Process allSubInstances select: [ :each | (each name beginsWith: 'gRPC server') and: [ each isTerminated not ] ]
+	^ Process allSubInstances select: [ :each | (#( 'gRPC server' 'HTTP/2 ' ) anySatisfy: [ :prefix | each name beginsWith: prefix ]) and: [ each isTerminated not ] ]
 ]
 
 { #category : 'running' }

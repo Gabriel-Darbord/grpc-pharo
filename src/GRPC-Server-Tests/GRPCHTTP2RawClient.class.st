@@ -5,7 +5,7 @@ I am an HTTP/2 client that a test drives frame by frame. I also send what no goo
 	client
 		greet;
 		openStream: 1 path: '/demo.Echo/Say' endStream: true;
-		next: GRPCHTTP2HeadersFrame.
+		next: H2HeadersFrame.
 	client close
 
 I answer nothing on my own, so a test sees each frame of the server, and frames keeps them all.
@@ -15,9 +15,8 @@ Class {
 	#superclass : 'Object',
 	#instVars : [
 		'stream',
-		'reader',
-		'writer',
-		'frames'
+		'frames',
+		'codec'
 	],
 	#category : 'GRPC-Server-Tests',
 	#package : 'GRPC-Server-Tests'
@@ -55,9 +54,7 @@ GRPCHTTP2RawClient class >> onSocket: aSocket [
 { #category : 'reading' }
 GRPCHTTP2RawClient >> answerNextPing [
 
-	| frame |
-	frame := self next: GRPCHTTP2PingFrame.
-	self send: (GRPCHTTP2PingFrame ack: true payload1: frame payload1 payload2: frame payload2)
+	self send: (self next: H2PingFrame) asAcknowledgment
 ]
 
 { #category : 'connecting' }
@@ -117,8 +114,8 @@ GRPCHTTP2RawClient >> greet [
 GRPCHTTP2RawClient >> greetWith: associations [
 	"The settings are a number and a value each (RFC 9113, 6.5.2)."
 
-	writer writeClientConnectionPrefaceOn: stream.
-	self send: (GRPCHTTP2SettingsFrame settings: (GRPCHTTP2Settings withAssociations: associations))
+	stream nextPutAll: H2Connection preface.
+	self send: (GRPCHTTP2TestFrames settings: associations)
 ]
 
 { #category : 'accessing' }
@@ -137,8 +134,7 @@ GRPCHTTP2RawClient >> headersFor: aString [
 GRPCHTTP2RawClient >> initialize [
 
 	super initialize.
-	reader := GRPCHTTP2FrameReader new.
-	writer := GRPCHTTP2FrameWriter new.
+	codec := GRPCHTTP2TestFrames new.
 	frames := OrderedCollection new
 ]
 
@@ -165,7 +161,7 @@ GRPCHTTP2RawClient >> nextFrame [
 	"Waits for the server. Answers nil when it has closed the connection."
 
 	| frame |
-	frame := [ reader readNextFrameFrom: stream ]
+	frame := [ codec nextFrom: stream ]
 		         on: ConnectionClosed , GRPCProtocolError
 		         do: [ nil ].
 	frame ifNotNil: [ frames add: frame ].
@@ -175,7 +171,7 @@ GRPCHTTP2RawClient >> nextFrame [
 { #category : 'sending' }
 GRPCHTTP2RawClient >> openStream: streamInteger headers: associations endStream: aBoolean [
 
-	self send: (GRPCHTTP2HeadersFrame streamId: streamInteger headers: associations endStream: aBoolean)
+	self send: (GRPCHTTP2TestFrames headers: associations streamId: streamInteger endStream: aBoolean)
 ]
 
 { #category : 'sending' }
@@ -188,8 +184,8 @@ GRPCHTTP2RawClient >> openStream: streamInteger path: aString endStream: aBoolea
 GRPCHTTP2RawClient >> ping [
 	"Returns once the server has read all that I sent before."
 
-	self send: (GRPCHTTP2PingFrame ack: false payload1: 1 payload2: 2).
-	[ (self next: GRPCHTTP2PingFrame) acknowledgment ] whileFalse
+	self send: (GRPCHTTP2TestFrames ping: 1).
+	[ (self next: H2PingFrame) isAcknowledgment ] whileFalse
 ]
 
 { #category : 'reading' }
@@ -205,10 +201,9 @@ GRPCHTTP2RawClient >> readFor: milliseconds [
 ]
 
 { #category : 'sending' }
-GRPCHTTP2RawClient >> send: aGRPCHTTP2Frame [
+GRPCHTTP2RawClient >> send: anH2Frame [
 
-	writer writeFrame: aGRPCHTTP2Frame on: stream.
-	stream flush
+	self sendBytes: (codec bytesOf: anH2Frame)
 ]
 
 { #category : 'sending' }
@@ -233,10 +228,8 @@ GRPCHTTP2RawClient >> sendFrameOfType: typeInteger flags: flagsInteger streamId:
 { #category : 'sending' }
 GRPCHTTP2RawClient >> sendMessage: aByteArray onStream: streamInteger endStream: aBoolean [
 
-	self send: (GRPCHTTP2DataFrame
-			 streamId: streamInteger
-			 payload: (GRPCMessageFramer frameMessage: aByteArray compressed: false)
-			 endStream: aBoolean)
+	self send:
+		(H2DataFrame streamId: streamInteger bytes: (GRPCMessageFramer frameMessage: aByteArray compressed: false) endStream: aBoolean)
 ]
 
 { #category : 'initialization' }

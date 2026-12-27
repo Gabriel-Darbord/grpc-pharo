@@ -32,12 +32,12 @@ GRPCInteropEchoService >> serviceName [
 ]
 
 { #category : 'private' }
-GRPCInteropEchoService >> textOf: aGRPCTLSCertificateOrNil [
+GRPCInteropEchoService >> textOf: anH2TLSCertificateOrNil [
 	"As callerCase in interop/tls/clients.go writes it"
 
-	aGRPCTLSCertificateOrNil ifNil: [ ^ 'nobody' ].
+	anH2TLSCertificateOrNil ifNil: [ ^ 'nobody' ].
 	^ '{1}, {2}, {3}' format: {
-			  aGRPCTLSCertificateOrNil subject.
-			  (' ' join: aGRPCTLSCertificateOrNil dnsNames).
-			  aGRPCTLSCertificateOrNil fingerprint }
+			  anH2TLSCertificateOrNil subject.
+			  (' ' join: anH2TLSCertificateOrNil dnsNames).
+			  anH2TLSCertificateOrNil fingerprint }
 ]

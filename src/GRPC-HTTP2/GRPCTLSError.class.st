@@ -12,3 +12,12 @@ Class {
 	#package : 'GRPC-HTTP2',
 	#tag : 'TLS'
 }
+
+{ #category : 'instance creation' }
+GRPCTLSError class >> from: anH2TLSError [
+	"The same problem, for who knows only the errors of this library"
+
+	^ self new
+		  messageText: anH2TLSError messageText;
+		  yourself
+]

@@ -2,7 +2,7 @@
 I am one call that GRPCHTTP2FakeServer has received: what came of the request, and what is left to send of the response.
 
 	call := GRPCHTTP2FakeCall streamId: 1 windowSize: 65535.
-	call receiveData: aGRPCHTTP2DataFrame.
+	call receiveData: anH2DataFrame.
 	call answerWith: [ :message | GRPCMessageFramer frameMessage: message compressed: false ].
 	call nextResponsePart: 16384
 "
@@ -85,11 +85,11 @@ GRPCHTTP2FakeCall >> nextResponsePart: anInteger [
 ]
 
 { #category : 'request' }
-GRPCHTTP2FakeCall >> receiveData: aGRPCHTTP2DataFrame [
+GRPCHTTP2FakeCall >> receiveData: anH2DataFrame [
 
-	windows spendRequest: aGRPCHTTP2DataFrame payload size.
-	requestBytes nextPutAll: aGRPCHTTP2DataFrame payload.
-	requestEnded := aGRPCHTTP2DataFrame endStream
+	windows spendRequest: anH2DataFrame bytes size.
+	requestBytes nextPutAll: anH2DataFrame bytes.
+	requestEnded := anH2DataFrame isEndOfStream
 ]
 
 { #category : 'initialization' }

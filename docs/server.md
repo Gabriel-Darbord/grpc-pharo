@@ -128,9 +128,9 @@ When the caller does not read, the buffer fills up, and `send:` waits. The buffe
 has at most `sendBufferSize` bytes and one message.
 
 In the other direction, the caller may send as many bytes as the window of HTTP/2
-allows, 65,535 for a connection and for each of its calls. It gets room for more
-when the handler receives. So a call holds at most this much, and the one message
-that is being put together.
+allows, 262,144 for each call. It gets room for more when the handler receives. So a
+call holds at most this much, and the one message that is being put together. To hold
+less in all calls together, lower `maximumCalls`.
 
 ## Compression
 
@@ -260,8 +260,7 @@ Set them before the start.
 | `maximumMessageSize` | 4 MiB | the call ends with `RESOURCE_EXHAUSTED` |
 | `maximumHeaderListSize` | 64 KiB | the call ends with `RESOURCE_EXHAUSTED`. The connection ends when the headers go on without an end |
 | `sendBufferSize` | 64 KiB | `send:` waits |
-| `maximumWaitingFrames` | 1,000 | the server reads no more from a client that does not read its answers to PING and SETTINGS |
-| `resetAllowance` | 1,000 | streams that a client opened and wasted, by a reset or an error. The connection ends with `ENHANCE_YOUR_CALM` |
+| `resetAllowance` | 1,000 | frames of a client that lead to nothing: a stream that it opens and resets, a stream with an error, an empty frame, more PINGs than answers. The connection ends with `ENHANCE_YOUR_CALM` |
 | `resetsPerSecond` | 100 | how fast this allowance comes back |
 | `handshakeSeconds` | 10 | the client has not said hello in HTTP/2, which comes after the handshake of TLS: the connection is closed |
 | `transferSeconds` | 20 | a frame does not end, or the client does not read what the server writes: the connection is closed |
@@ -270,6 +269,9 @@ Set them before the start.
 | `keepAliveSeconds` | 60 | a client that says nothing gets a PING |
 | `keepAliveAnswerSeconds` | 20 | it has not answered the PING: the connection is closed |
 | `cleanupSeconds` | 10 | `stop` does not wait longer for the handlers |
+
+`maximumWaitingFrames` is deprecated and has no effect. A client that asks for answers
+and does not read them now meets `resetAllowance`.
 
 With TLS, the connection of a client that says nothing counts too, for at most
 `handshakeSeconds`.
@@ -282,7 +284,9 @@ handler that waits for something else, as a watch does, is not concerned.
 
 What a client does wrong in HTTP/2 ends its stream or its connection with the error
 that [RFC 9113](https://www.rfc-editor.org/rfc/rfc9113) names. It never reaches the
-other connections.
+other connections. [pharo-http2](https://github.com/Gabriel-Darbord/pharo-http2) checks
+this, and has [some more limits](https://github.com/Gabriel-Darbord/pharo-http2/blob/main/docs/limits.md),
+such as how many frames the headers of a call can have. These always have their defaults.
 
 A handler has no limit of its own when the caller gave no deadline.
 
@@ -299,9 +303,9 @@ The system has limits of its own:
 ## Processes
 
 Each call runs in a process of its own, with the priority `handlerPriority`. It is
-the one of user processes, unless you change it. The processes that read and write a
-connection have the next one, and the timer and the process that accepts connections
-the one after that.
+the one of user processes, unless you change it. Each connection has two processes, one
+that reads and one that writes. They have the next priority, and the timer and the process
+that accepts connections have the one after that.
 
 A Pharo image runs one process at a time. A handler that computes for long, without
 waiting for anything, slows the others down: they share its priority. Let it send
@@ -322,14 +326,14 @@ bytes:
 
 | Calls | Per second | Half of the calls within | 99% within |
 |---|---:|---:|---:|
-| one at a time | 8,500 | 0.11 ms | 0.2 ms |
-| 100 at once, on 1 connection | 25,100 | 4.0 ms | 4.6 ms |
-| 100 at once, on 20 connections | 20,300 | 4.9 ms | 6.7 ms |
+| one at a time | 8,900 | 0.11 ms | 0.2 ms |
+| 100 at once, on 1 connection | 26,700 | 3.8 ms | 4.6 ms |
+| 100 at once, on 20 connections | 19,300 | 4.7 ms | 6.5 ms |
 
 [TLS in the server](server-tls.md#speed) has the same with TLS, and with large messages.
 
 It then opened 10,000 connections and cut each at a random moment, 100 at once.
-This took 25 seconds. In all of this, no answer was wrong and no call failed that
+This took 26 seconds. In all of this, no answer was wrong and no call failed that
 was not cut. Afterwards the server had no connection, no call and no process left
 of them.
 

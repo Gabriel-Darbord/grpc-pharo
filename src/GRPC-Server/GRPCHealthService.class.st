@@ -72,7 +72,7 @@ GRPCHealthService >> forget: aString [
 GRPCHealthService >> initialize [
 
 	super initialize.
-	mutex := GRPCHTTP2Mutex new.
+	mutex := H2Lock new.
 	watchers := IdentitySet new.
 	statuses := Dictionary new.
 	isStopping := false.

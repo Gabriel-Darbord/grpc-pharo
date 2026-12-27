@@ -6,8 +6,9 @@
 grpc-pharo is a [gRPC](https://grpc.io) client and server written in Pharo. The
 client calls a method of a server with one message and gets one message back, or
 keeps the call open and streams messages in both directions. The server lets clients
-in any language call a Pharo image in the same ways. HTTP/2 and the compression of
-its headers are written in Pharo too. TLS is the one of OpenSSL, which the virtual
+in any language call a Pharo image in the same ways. HTTP/2 is that of
+[pharo-http2](https://github.com/Gabriel-Darbord/pharo-http2), which is written in Pharo
+too and is loaded with this library. TLS is the one of OpenSSL, which the virtual
 machine of Pharo brings, so there is no native library to install.
 
 The messages are bytes. A protobuf library makes them and reads them.
@@ -26,7 +27,11 @@ changed, and what is on `main` but in no release yet. Streaming calls, the serve
 the checked TLS below are not in a release yet: replace `v0.1.0` with `main` to have
 them.
 
-This loads the client only. For the server, end with `load: 'server'`.
+This loads the client only. For the server, end with `load: 'server'`. From `main`, both
+also load the part of pharo-http2 that they need, and nothing else of it.
+
+An image that already has an older version needs
+[one more step](docs/versioning.md#upgrade-an-image-that-has-an-older-version).
 
 ## Example: offer a service
 
@@ -184,10 +189,14 @@ See [TLS](docs/connections.md#tls), also for what is known of each platform.
   the server of Go, with and without TLS, h2spec, and a load of calls, with their
   [report](interop/REPORT.md).
 - [Development](docs/development.md): the packages, the tests and the CI.
-- [Versioning](docs/versioning.md): what a version number promises.
+- [Versioning](docs/versioning.md): what a version number promises, and how to upgrade an
+  image that has an older version.
 
 ## Related projects
 
+- [pharo-http2](https://github.com/Gabriel-Darbord/pharo-http2) is the HTTP/2 under this
+  library: frames, HPACK, flow control and TLS. Use it alone for requests that are not
+  gRPC.
 - [PharoProtoBuf](https://github.com/NicolasAnquetil/PharoProtoBuf) encodes and
   decodes protobuf messages, which are the bytes this library sends. Connect and
   gRPC-Web over HTTP/1.1 are on its
@@ -201,9 +210,8 @@ See [TLS](docs/connections.md#tls), also for what is known of each platform.
   in Smalltalk.
 - [pharo-openssl](https://github.com/pharo-cig/pharo-openssl) has generated bindings
   for all of OpenSSL, and [OpenSSL-Pharo](https://github.com/PierceNg/OpenSSL-Pharo)
-  wraps parts of it. grpc-pharo depends on neither. It needs a few dozen functions,
-  has to choose the file of the library itself, for OpenSSL 1.1 and 3, and must read
-  the reason of an error before another connection uses OpenSSL.
+  wraps parts of it. grpc-pharo depends on neither: pharo-http2 has bindings of its own
+  for the few dozen functions that TLS needs.
 
 ## Licence
 

@@ -96,7 +96,7 @@ GRPCServerTest >> testHandlerThatComputesDoesNotStopTheConnection [
 	client
 		openStream: 1 path: '/demo.Test/Loop' endStream: false;
 		ping;
-		send: (GRPCHTTP2RstStreamFrame streamId: 1 errorCode: 8).
+		send: (H2ResetFrame streamId: 1 code: 8).
 	self waitUntil: [ server runningCallCount = 0 ]
 ]
 
@@ -251,9 +251,9 @@ GRPCServerTest >> testStopAfterCallsRefusesNewOnes [
 	port := server port.
 	self inBackground: [ server stopAfterCallsWithin: 1 second ].
 	self should: [ GRPCHTTP2RawClient connectTo: port ] raise: NetworkError.
-	self assert: (client next: GRPCHTTP2GoAwayFrame) lastStreamId equals: 16r7FFFFFFF.
+	self assert: (client next: H2GoAwayFrame) lastStreamId equals: 16r7FFFFFFF.
 	client answerNextPing.
-	self assert: (client next: GRPCHTTP2GoAwayFrame) lastStreamId equals: 1.
+	self assert: (client next: H2GoAwayFrame) lastStreamId equals: 1.
 	self waitUntil: [ cleaned ]
 ]
 
@@ -443,10 +443,10 @@ GRPCServerTest >> testUnreadAnswersCountAsCalls [
 		second } do: [ :each | self callEchoOn: 1 of: each ].
 	self waitUntil: [ server openCallCount = 2 and: [ server runningCallCount = 0 ] ].
 	self callEchoOn: 1 of: third.
-	self assert: (third next: GRPCHTTP2RstStreamFrame) errorCode equals: GRPCHTTP2ErrorCode refusedStream.
+	self assert: (third next: H2ResetFrame) code equals: H2ErrorCode refusedStream.
 	"One is read, one is cancelled."
-	first send: (GRPCHTTP2WindowUpdateFrame streamId: 1 increment: 100).
-	second send: (GRPCHTTP2RstStreamFrame streamId: 1 errorCode: GRPCHTTP2ErrorCode cancel).
+	first send: (H2WindowUpdateFrame streamId: 1 increment: 100).
+	second send: (H2ResetFrame streamId: 1 code: H2ErrorCode cancel).
 	self waitUntil: [ server openCallCount = 0 ].
 	"One is cut."
 	self callEchoOn: 3 of: first.
@@ -454,5 +454,5 @@ GRPCServerTest >> testUnreadAnswersCountAsCalls [
 	first close.
 	self waitUntil: [ server openCallCount = 0 ].
 	self callEchoOn: 3 of: third.
-	self assert: (third next: GRPCHTTP2DataFrame) payload equals: #[ 0 0 0 0 1 7 ]
+	self assert: (third next: H2DataFrame) bytes equals: #[ 0 0 0 0 1 7 ]
 ]

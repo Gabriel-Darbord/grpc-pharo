@@ -107,7 +107,7 @@ GRPCInteropReport >> openSSLVersion [
 	"The one that the library found on this computer. Each of its numbers has its own bits, and the last one moved in OpenSSL 3."
 
 	| number major |
-	number := GRPCOpenSSLLibrary critical: [ GRPCLibCrypto uniqueInstance versionNumber ].
+	number := H2OpenSSLLibrary critical: [ H2LibCrypto uniqueInstance versionNumber ].
 	major := number >> 28.
 	^ '{1}.{2}.{3}' format: {
 			  major.
@@ -153,8 +153,8 @@ GRPCInteropReport >> uploadSizeOf: aCase [
 
 	| size |
 	size := aCase envelopedRequestSize asStringWithCommas.
-	^ aCase isInOneWrite
-		  ifTrue: [ size , ', in one write' ]
+	^ aCase isOverStreams
+		  ifTrue: [ size , ', over a stream' ]
 		  ifFalse: [ size ]
 ]
 
@@ -593,7 +593,7 @@ GRPCInteropReport >> writeUploadsOf: aRunner [
 	self
 		writeParagraph: '### Upload size';
 		writeParagraph:
-			'A request with a body of the size given, whose answer is empty. "Past the window" is the most bytes that were sent beyond what the server had allowed. "In one write" gives TCP the same bytes in fewer pieces.';
+			'A request with a body of the size given, whose answer is empty. "Past the window" is the most bytes that were sent beyond what the server had allowed. "Over a stream" opens the connection as a block of `streamFactory:` does.';
 		writeTableOf: #( 'Enveloped' 'Message' 'Body' 'Past the window' 'Expected' 'Happened' 'Result' )
 		aligned: '|---:|---:|---:|---:|---|---|---|'.
 	aRunner uploadCases do: [ :each |

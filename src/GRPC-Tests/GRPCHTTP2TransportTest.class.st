@@ -13,13 +13,22 @@ Class {
 }
 
 { #category : 'helpers' }
+GRPCHTTP2TransportTest >> clientFrame: aClass [
+	"The only one of this type"
+
+	^ (self clientFrames select: [ :each | each class = aClass ]) in: [ :found |
+			  self assert: found size equals: 1.
+			  found first ]
+]
+
+{ #category : 'helpers' }
 GRPCHTTP2TransportTest >> clientFrames [
 
-	| input reader |
-	reader := GRPCHTTP2FrameReader new.
+	| input codec |
+	codec := GRPCHTTP2TestFrames new.
 	input := stream writtenBytes readStream.
-	reader readClientConnectionPrefaceFrom: input.
-	^ Array streamContents: [ :frames | [ input atEnd ] whileFalse: [ frames nextPut: (reader readNextFrameFrom: input) ] ]
+	codec skipPrefaceFrom: input.
+	^ Array streamContents: [ :frames | [ input atEnd ] whileFalse: [ frames nextPut: (codec nextFrom: input) ] ]
 ]
 
 { #category : 'helpers' }
@@ -32,13 +41,13 @@ GRPCHTTP2TransportTest >> execute: aGRPCRequest against: frames [
 { #category : 'helpers' }
 GRPCHTTP2TransportTest >> headers: associations endStream: aBoolean [
 
-	^ GRPCHTTP2HeadersFrame streamId: 1 headers: associations endStream: aBoolean
+	^ GRPCHTTP2TestFrames headers: associations streamId: 1 endStream: aBoolean
 ]
 
 { #category : 'helpers' }
 GRPCHTTP2TransportTest >> message: aByteArray [
 
-	^ GRPCHTTP2DataFrame streamId: 1 payload: (GRPCMessageFramer frameMessage: aByteArray compressed: false) endStream: false
+	^ H2DataFrame streamId: 1 bytes: (GRPCMessageFramer frameMessage: aByteArray compressed: false) endStream: false
 ]
 
 { #category : 'helpers' }
@@ -60,20 +69,17 @@ GRPCHTTP2TransportTest >> responseHeaders [
 { #category : 'helpers' }
 GRPCHTTP2TransportTest >> serve: frames [
 
-	self serve: frames settings: #[ 0 5 0 0 128 0 ]
+	self serve: frames settings: { (5 -> 32768) }
 ]
 
 { #category : 'helpers' }
-GRPCHTTP2TransportTest >> serve: frames settings: aByteArray [
-	"The server starts with SETTINGS that have these bytes, and sends the frames after them."
+GRPCHTTP2TransportTest >> serve: frames settings: associations [
 
-	| writer |
-	writer := GRPCHTTP2FrameWriter new.
+	| codec |
+	codec := GRPCHTTP2TestFrames new.
 	stream := GRPCHTTP2MockStream readingBytes: (ByteArray streamContents: [ :output |
-		           output
-			           nextPutAll: (GRPCHTTP2FrameHeader type: GRPCHTTP2SettingsFrame type streamId: 0 length: aByteArray size) asByteArray;
-			           nextPutAll: aByteArray.
-		           frames do: [ :each | writer writeFrame: each on: output ] ])
+				           output nextPutAll: (codec bytesOf: (GRPCHTTP2TestFrames settings: associations)).
+				           frames do: [ :each | output nextPutAll: (codec bytesOf: each) ] ])
 ]
 
 { #category : 'running' }
@@ -94,7 +100,7 @@ GRPCHTTP2TransportTest >> testAllowsGracefulGoAwayWhileActiveStreamStillComplete
 	response := self execute: (self request: 'trace-payload' asByteArray) against: {
 		            self responseHeaders.
 		            (self message: 'trace-response' asByteArray).
-		            (GRPCHTTP2GoAwayFrame lastStreamId: 1 errorCode: 0 debugData: #[  ]).
+		            (H2GoAwayFrame lastStreamId: 1 code: 0 text: '').
 		            self trailers }.
 	self assert: response status isOk.
 	self assert: response payload equals: 'trace-response' asByteArray.
@@ -148,10 +154,12 @@ GRPCHTTP2TransportTest >> testFollowsEachValueOfASettingThatComesTwice [
 
 	self
 		serve: {
-			self responseHeaders.
-			(self message: #[ 1 ]).
-			self trailers }
-		settings: #[ 0 1 0 0 0 0 0 1 0 0 16 0 ].
+				self responseHeaders.
+				(self message: #[ 1 ]).
+				self trailers }
+		settings: {
+				(1 -> 0).
+				(1 -> 4096) }.
 	self assert: (channel executeUnaryRequest: (self request: #[  ])) payload equals: #[ 1 ].
 	self
 		assert: (stream writtenBytes indexOfSubCollection: #[ 0 0 0 1 16r20 16r3F 16rE1 16r1F ] startingAt: 1) > 0
@@ -171,7 +179,7 @@ GRPCHTTP2TransportTest >> testGivesTheStatusOfACallThatFailedWhateverItsMessage 
 		| response |
 		response := self execute: (self request: #[  ]) against: {
 			            self responseHeaders.
-			            (GRPCHTTP2DataFrame streamId: 1 payload: bytes endStream: false).
+			            (H2DataFrame streamId: 1 bytes: bytes endStream: false).
 			            (self
 				             headers: {
 					             ('grpc-status' -> '14').
@@ -195,7 +203,7 @@ GRPCHTTP2TransportTest >> testMakesTheStatusOfAProxyWhateverItsBody [
 						             (':status' -> each first).
 						             ('content-type' -> each second) }
 					             endStream: false).
-				            (GRPCHTTP2DataFrame streamId: 1 payload: '<html>Sorry</html>' asByteArray endStream: bodyIsLast).
+				            (H2DataFrame streamId: 1 bytes: '<html>Sorry</html>' asByteArray endStream: bodyIsLast).
 				            (self headers: { ('x-proxy' -> 'edge') } endStream: true) }.
 			self assert: response status codeName equals: each third.
 			self
@@ -245,7 +253,7 @@ GRPCHTTP2TransportTest >> testRefusesAResponseThatIsOutOfOrder [
 		{
 			self responseHeaders.
 			(self headers: { ('grpc-status' -> '0') } endStream: false).
-			(GRPCHTTP2DataFrame streamId: 1 payload: (GRPCMessageFramer frameMessage: #[ 77 ] compressed: false) endStream: true) }.
+			(H2DataFrame streamId: 1 bytes: (GRPCMessageFramer frameMessage: #[ 77 ] compressed: false) endStream: true) }.
 		{ self trailers }.
 		{ (self headers: { (':status' -> '103') } endStream: true) }.
 		{
@@ -262,7 +270,7 @@ GRPCHTTP2TransportTest >> testRejectsGracefulGoAwayWhenItDoesNotCoverActiveStrea
 		should: [
 			self
 				execute: (self request: 'trace-payload' asByteArray)
-				against: { (GRPCHTTP2GoAwayFrame lastStreamId: 0 errorCode: 0 debugData: #[  ]) } ]
+				against: { (H2GoAwayFrame lastStreamId: 0 code: 0 text: '') } ]
 		raise: GRPCTransportError
 ]
 
@@ -281,46 +289,43 @@ GRPCHTTP2TransportTest >> testRunsACallThatWasMadeBefore [
 { #category : 'tests' }
 GRPCHTTP2TransportTest >> testSendsRequestThatIsAlreadyCompressed [
 
-	| frames request |
+	| request |
 	request := self request: (ByteArray streamContents: [ :output |
-		            (GZipWriteStream on: output)
-			            nextPutAll: 'compressed-request' asByteArray;
-			            close ]).
+				            (GZipWriteStream on: output)
+					            nextPutAll: 'compressed-request' asByteArray;
+					            close ]).
 	request messageEncoding: 'gzip'.
 	self execute: request against: {
-		self responseHeaders.
-		(self message: #[  ]).
-		self trailers }.
-	frames := self clientFrames.
-	self assertCollection: frames third headers includesAll: { ('grpc-encoding' -> 'gzip') }.
-	self assert: frames fourth payload equals: (GRPCMessageFramer frameMessage: request payload compressed: true)
+			self responseHeaders.
+			(self message: #[  ]).
+			self trailers }.
+	self
+		assertCollection: (GRPCHTTP2HeaderFields associationsFrom: (self clientFrame: H2HeadersFrame) headers)
+		includesAll: { ('grpc-encoding' -> 'gzip') }.
+	self assert: (self clientFrame: H2DataFrame) bytes equals: (GRPCMessageFramer frameMessage: request payload compressed: true)
 ]
 
 { #category : 'tests' }
 GRPCHTTP2TransportTest >> testSendsSettingsHeadersAndPayload [
 	"Two and a half seconds of deadline make three for the socket, which counts whole seconds."
 
-	| frames request |
+	| settings request data |
 	request := self request: 'trace-payload' asByteArray.
 	request timeoutNanos: 2500000000.
 	request metadata addKey: 'x-request-id' value: 'abc123'.
 	self execute: request against: {
-		self responseHeaders.
-		(self message: #[  ]).
-		self trailers }.
-	frames := self clientFrames.
-	self assert: (frames collect: [ :each | each class ]) equals: {
-		GRPCHTTP2SettingsFrame.
-		GRPCHTTP2SettingsFrame.
-		GRPCHTTP2HeadersFrame.
-		GRPCHTTP2DataFrame }.
-	self assert: (frames first settings at: 2 ifAbsent: [ nil ]) equals: 0.
-	self assert: frames second acknowledgment.
-	self assertCollection: frames third headers includesAll: {
-		('grpc-timeout' -> '2500000u').
-		('x-request-id' -> 'abc123') }.
-	self assert: frames fourth payload equals: request framedPayload.
-	self assert: frames fourth endStream.
+			self responseHeaders.
+			(self message: #[  ]).
+			self trailers }.
+	settings := self clientFrames select: [ :each | each class = H2SettingsFrame ].
+	self assert: (settings collect: [ :each | each isAcknowledgment ]) equals: #( false true ).
+	self assertCollection: settings first entries includesAll: { (2 -> 0) }.
+	self assertCollection: (GRPCHTTP2HeaderFields associationsFrom: (self clientFrame: H2HeadersFrame) headers) includesAll: {
+			('grpc-timeout' -> '2500000u').
+			('x-request-id' -> 'abc123') }.
+	data := self clientFrame: H2DataFrame.
+	self assert: data bytes equals: request framedPayload.
+	self assert: data isEndOfStream.
 	self assert: stream timeoutSeconds equals: 3
 ]
 

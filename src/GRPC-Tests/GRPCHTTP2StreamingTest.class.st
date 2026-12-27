@@ -73,9 +73,17 @@ GRPCHTTP2StreamingTest >> channel [
 
 { #category : 'helpers' }
 GRPCHTTP2StreamingTest >> clientProcesses [
-	"Those of a call"
+	"Those that wait for the deadline of a call"
 
-	^ Process allSubInstances select: [ :each | (each name endsWith: 'of /test.Service/Stream') and: [ each isTerminated not ] ]
+	^ Process allSubInstances select: [ :each |
+		  (each name isString and: [ each name endsWith: 'of /test.Service/Stream' ]) and: [ each isTerminated not ] ]
+]
+
+{ #category : 'helpers' }
+GRPCHTTP2StreamingTest >> clientSockets [
+	"Those that are still open to my peer, of any connection"
+
+	^ Socket allSubInstances select: [ :each | each isConnected and: [ each remotePort = peer endpoint port ] ]
 ]
 
 { #category : 'accessing' }
@@ -164,7 +172,9 @@ GRPCHTTP2StreamingTest >> setUp [
 GRPCHTTP2StreamingTest >> tearDown [
 
 	call ifNotNil: [ call cancel ].
-	connection ifNotNil: [ connection close ].
+	connection ifNotNil: [
+			connection close.
+			self waitUntil: [ connection isOver ] ].
 	peer close.
 	self assertEmpty: self clientProcesses.
 	super tearDown
@@ -183,7 +193,7 @@ GRPCHTTP2StreamingTest >> testAnswerThatIsNotGRPCGivesItsStatus [
 		sendData: 'Try later' asByteArray.
 	self assert: call receive equals: nil.
 	self assert: call status codeName equals: 'UNAVAILABLE'.
-	self assert: (peer nextFrameOf: GRPCHTTP2RstStreamFrame) streamId equals: 1.
+	self assert: (peer nextFrameOf: H2ResetFrame) streamId equals: 1.
 	self assertTakesAnotherCall
 ]
 
@@ -212,39 +222,9 @@ GRPCHTTP2StreamingTest >> testAnswersPingWhileASenderWaits [
 	self open.
 	self inBackground: [ call send: #[ 1 ] ].
 	peer waitForCall.
-	peer send: (GRPCHTTP2PingFrame ack: false payload1: 3 payload2: 4).
-	self assert: (peer nextFrameOf: GRPCHTTP2PingFrame) payload1 equals: 3.
-	self assertEmpty: (peer framesOf: GRPCHTTP2DataFrame)
-]
-
-{ #category : 'tests - both directions' }
-GRPCHTTP2StreamingTest >> testAnswersThatNobodyReadsDoNotPileUp [
-	"The server asks without end and does not read. The client stops reading too, and can still end the call."
-
-	| pings sent seen answers start |
-	self open.
-	peer waitForCall.
-	pings := ByteArray streamContents: [ :output |
-		         100 timesRepeat: [
-			         GRPCHTTP2FrameWriter new writeFrame: (GRPCHTTP2PingFrame ack: false payload1: 3 payload2: 4) on: output ] ].
-	sent := 0.
-	peer inBackground: [
-			[
-				[
-					peer sendBytes: pings.
-					sent := sent + 1 ] repeat ]
-				on: NetworkError
-				do: [ :error | error return ] ].
-	answers := call instVarNamed: 'controlFrames'.
-	seen := -1.
-	"The system can also pause for a moment, before it takes no more."
-	[ seen = sent and: [ answers isFull ] ] whileFalse: [
-			seen := sent.
-			self wait: 500 milliSeconds ].
-	start := Time millisecondClockValue.
-	call cancel.
-	self assert: (Time millisecondsSince: start) < 3000.
-	self assert: connection isClosed
+	peer send: (GRPCHTTP2TestFrames ping: 34).
+	self assert: (peer nextFrameOf: H2PingFrame) payload equals: (34 asByteArrayOfSize: 8).
+	self assertEmpty: (peer framesOf: H2DataFrame)
 ]
 
 { #category : 'tests - ending' }
@@ -276,6 +256,19 @@ GRPCHTTP2StreamingTest >> testCancelDropsWhatWasNotReceived [
 ]
 
 { #category : 'tests - ending' }
+GRPCHTTP2StreamingTest >> testCancelInTheMiddleOfAFrame [
+
+	self open.
+	peer sendHeaders.
+	peer sendData: (ByteArray new: 16000) pausingFor: [
+			self wait: 100 milliSeconds.
+			self inBackground: [ call cancel ].
+			self wait: 100 milliSeconds ].
+	call cancel.
+	self assertTakesAnotherCall
+]
+
+{ #category : 'tests - ending' }
 GRPCHTTP2StreamingTest >> testCancelWakesThoseWhoWait [
 
 	| received sent |
@@ -291,7 +284,7 @@ GRPCHTTP2StreamingTest >> testCancelWakesThoseWhoWait [
 	self deny: (self resultOf: sent).
 	self assert: call status codeName equals: 'CANCELLED'.
 	self assertEmpty: call trailingMetadata.
-	self assert: (peer nextFrameOf: GRPCHTTP2RstStreamFrame) errorCode equals: 8.
+	self assert: (peer nextFrameOf: H2ResetFrame) code equals: 8.
 	peer changeInitialWindowSizeTo: 65535.
 	self assertTakesAnotherCall
 ]
@@ -366,6 +359,33 @@ GRPCHTTP2StreamingTest >> testChannelEndsTheCallWithItsBlock [
 	peer waitUntilDisconnected
 ]
 
+{ #category : 'tests - channel' }
+GRPCHTTP2StreamingTest >> testChannelLeavesNoSocketOpenAfterAStream [
+	"The sockets of many calls would pile up. The peer does not close its side."
+
+	peer accept.
+	self channel openStream: self request during: [ :stream |
+			self denyEmpty: self clientSockets.
+			peer
+				sendHeaders;
+				sendOk.
+			self assert: stream receive isNil.
+			self assert: stream status isOk ].
+	self assertEmpty: self clientSockets
+]
+
+{ #category : 'tests - channel' }
+GRPCHTTP2StreamingTest >> testChannelLeavesNoSocketOpenAfterAUnaryCall [
+	"The sockets of many calls would pile up. The peer does not close its side."
+
+	| response |
+	peer accept.
+	peer inBackground: [ peer answerUnaryCall ].
+	response := self channel executeUnaryRequest: (GRPCRequest service: 'test.Service' method: 'Call' payload: #[ 1 2 3 ]).
+	self assertEmpty: self clientSockets.
+	self assert: response payload equals: #[ 1 2 3 ]
+]
+
 { #category : 'tests - ending' }
 GRPCHTTP2StreamingTest >> testClosedConnectionEndsAUnaryCall [
 	"The program closes it from another process. The call runs before that process, in turns with it, and after it."
@@ -396,22 +416,6 @@ GRPCHTTP2StreamingTest >> testClosedConnectionEndsItsCall [
 	connection close.
 	self assert: (self resultOf: result) equals: GRPCTransportError.
 	self assertEmpty: self clientProcesses
-]
-
-{ #category : 'tests - flow control' }
-GRPCHTTP2StreamingTest >> testCreditOfTheLastFrameIsWritten [
-	"The client cancels in the middle of a frame, whose bytes make the connection give credit. A server that never gets it could not answer the next calls."
-
-	self open.
-	peer sendHeaders.
-	2 timesRepeat: [ peer sendData: (ByteArray new: 16000) ].
-	peer sendData: (ByteArray new: 16000) pausingFor: [
-			self wait: 100 milliSeconds.
-			self inBackground: [ call cancel ].
-			self wait: 100 milliSeconds ].
-	call cancel.
-	self assertTakesAnotherCall.
-	self assert: peer responseCreditOfConnection > 48000
 ]
 
 { #category : 'tests - ending' }
@@ -509,7 +513,7 @@ GRPCHTTP2StreamingTest >> testEndsOnlyItsOwnSide [
 	self assert: call receive equals: #[ 3 ].
 	self assert: call receive equals: nil.
 	self assertTakesAnotherCall.
-	self assertEmpty: (peer framesOf: GRPCHTTP2RstStreamFrame)
+	self assertEmpty: (peer framesOf: H2ResetFrame)
 ]
 
 { #category : 'tests - sending' }
@@ -535,34 +539,28 @@ GRPCHTTP2StreamingTest >> testFollowsAWindowThatTheServerChanges [
 	peer changeInitialWindowSizeTo: 1000.
 	self assert: peer nextMessage equals: (self bytes: 200).
 	self assert: (self resultOf: result).
-	self assert: ((peer framesOf: GRPCHTTP2SettingsFrame) count: [ :each | each acknowledgment ]) >= 3
+	self assert: ((peer framesOf: H2SettingsFrame) count: [ :each | each isAcknowledgment ]) >= 3
 ]
 
 { #category : 'tests - flow control' }
 GRPCHTTP2StreamingTest >> testGivesNoRoomForWhatNobodyReceives [
-	"The server can fill the window of the stream, and no more. The connection has its room back, and the server its answers."
+	"The server can fill the window of the stream, and no more. The connection has room for others, and the server its answers."
 
 	self open.
 	peer sendHeaders.
-	15 timesRepeat: [ peer sendMessage: (ByteArray new: 4091) ].
-	peer sendData: ((peer envelopeOf: (ByteArray new: 4091)) first: 4095).
+	64 timesRepeat: [ peer sendMessage: (ByteArray new: 4091) ].
 	peer
-		send: (GRPCHTTP2PingFrame ack: false payload1: 1 payload2: 2);
-		readUntil: [ (peer framesOf: GRPCHTTP2PingFrame) isNotEmpty ].
+		send: (GRPCHTTP2TestFrames ping: 12);
+		readUntil: [ (peer framesOf: H2PingFrame) isNotEmpty ].
 	peer readFor: 50.
 	self assert: peer responseCreditOfStream equals: 0.
-	self assert: peer responseCreditOfConnection > 32767.
-	8 timesRepeat: [ call receive ].
-	peer
-		readUntil: [ peer responseCreditOfStream >= 32768 ];
-		readFor: 50.
-	self assert: peer responseCreditOfStream equals: 32768.
-	peer sendData: #[ 0 ].
-	8 timesRepeat: [ call receive ].
-	peer
-		readUntil: [ peer responseCreditOfStream >= 65535 ];
-		readFor: 50.
-	self assert: peer responseCreditOfStream equals: 65535
+	self assert: peer responseCreditOfConnection > 500000.
+	#( 131072 262144 ) do: [ :credit |
+			32 timesRepeat: [ call receive ].
+			peer
+				readUntil: [ peer responseCreditOfStream >= credit ];
+				readFor: 50.
+			self assert: peer responseCreditOfStream equals: credit ]
 ]
 
 { #category : 'tests - flow control' }
@@ -572,6 +570,7 @@ GRPCHTTP2StreamingTest >> testGivesPaddingBack [
 	self open.
 	peer sendHeaders.
 	600 timesRepeat: [ peer sendPadding: 255 ].
+	peer readUntil: [ peer responseCreditOfStream > 200000 ].
 	peer sendMessage: #[ 1 ].
 	self assert: call receive equals: #[ 1 ]
 ]
@@ -582,7 +581,7 @@ GRPCHTTP2StreamingTest >> testGoAwayLetsTheCallEnd [
 	self open.
 	peer
 		waitForCall;
-		send: (GRPCHTTP2GoAwayFrame lastStreamId: 1 errorCode: 0 debugData: #[  ]);
+		send: (H2GoAwayFrame lastStreamId: 1 code: 0 text: '');
 		sendHeaders;
 		sendMessage: #[ 1 ];
 		sendOk.
@@ -597,7 +596,7 @@ GRPCHTTP2StreamingTest >> testGoAwayThatDoesNotCoverTheCallEndsIt [
 	self open.
 	peer
 		waitForCall;
-		send: (GRPCHTTP2GoAwayFrame lastStreamId: 0 errorCode: 0 debugData: #[  ]).
+		send: (H2GoAwayFrame lastStreamId: 0 code: 0 text: '').
 	self assertReceiveFailsWith: GRPCTransportError saying: 'GOAWAY' usable: false
 ]
 
@@ -728,7 +727,7 @@ GRPCHTTP2StreamingTest >> testMessageThatIsTooLarge [
 		sendData: #[ 0 0 0 0 11 ].
 	self assert: call receive size equals: 10.
 	self assertReceiveFailsWith: GRPCMessageTooLarge saying: '11 bytes' usable: true.
-	self assert: (peer nextFrameOf: GRPCHTTP2RstStreamFrame) errorCode equals: 8.
+	self assert: (peer nextFrameOf: H2ResetFrame) code equals: 8.
 	self assertTakesAnotherCall
 ]
 
@@ -805,6 +804,23 @@ GRPCHTTP2StreamingTest >> testOneProcessSendsWhileAnotherReceives [
 	self assert: (self messagesOf: call) equals: messages.
 	self assert: (self resultOf: result).
 	self assertTakesAnotherCall
+]
+
+{ #category : 'tests - both directions' }
+GRPCHTTP2StreamingTest >> testPingsWithoutEndCloseTheConnection [
+	"Each write has many of them. A peer that writes them one by one hardly lets the client run, for both are in one image."
+
+	| pings |
+	self open.
+	peer waitForCall.
+	pings := ByteArray streamContents: [ :output |
+		         100 timesRepeat: [ output nextPutAll: (GRPCHTTP2TestFrames new bytesOf: (GRPCHTTP2TestFrames ping: 34)) ] ].
+	peer inBackground: [
+			[ [ peer sendBytes: pings ] repeat ]
+				on: NetworkError
+				do: [ :error | error return ] ].
+	self waitUntil: [ connection isClosed ].
+	self assertReceiveFailsWith: GRPCProtocolError saying: 'ENHANCE_YOUR_CALM' usable: false
 ]
 
 { #category : 'tests - ending' }
@@ -983,7 +999,7 @@ GRPCHTTP2StreamingTest >> testRefusesDataPastTheWindow [
 
 	self open.
 	peer sendHeaders.
-	4 timesRepeat: [ peer send: (GRPCHTTP2DataFrame streamId: 1 payload: (ByteArray new: 16384 withAll: 1) endStream: false) ].
+	17 timesRepeat: [ peer send: (H2DataFrame streamId: 1 bytes: (ByteArray new: 16384 withAll: 1) endStream: false) ].
 	self waitUntil: [ connection isClosed ].
 	self assertReceiveFailsWith: GRPCProtocolError saying: 'FLOW_CONTROL_ERROR' usable: false
 ]
@@ -1025,6 +1041,26 @@ GRPCHTTP2StreamingTest >> testSaysThatItsMessagesAreCompressed [
 	call send: #[ 1 2 ].
 	self assert: peer nextMessage equals: #[ 1 2 ].
 	self assert: peer lastMessageIsCompressed
+]
+
+{ #category : 'tests - ending' }
+GRPCHTTP2StreamingTest >> testSendsAUnaryCallOnlyToAServerThatIsThere [
+	"With TLS 1.3 a server refuses the certificate of the client after the handshake. It must not have the metadata of the call then."
+
+	| result |
+	peer acceptInSilence.
+	connection := peer transport connectTo: peer endpoint.
+	result := self inBackground: [
+			          (connection
+				           executeUnaryRequest: (GRPCRequest service: 'test.Service' method: 'Call' payload: #[ 7 ])
+				           defaultMetadata: GRPCMetadata new
+				           userAgent: nil) payload ].
+	peer readFor: 50.
+	self assertEmpty: (peer framesOf: H2HeadersFrame).
+	peer
+		send: (GRPCHTTP2TestFrames settings: {  });
+		answerUnaryCall.
+	self assert: (self resultOf: result) equals: #[ 7 ]
 ]
 
 { #category : 'tests - both directions' }
@@ -1131,7 +1167,7 @@ GRPCHTTP2StreamingTest >> testServerCanAnswerBeforeItHasEverything [
 	self deny: (call send: #[ 1 ]).
 	self assert: call receive equals: nil.
 	self assert: call status codeName equals: 'RESOURCE_EXHAUSTED'.
-	self assert: (peer nextFrameOf: GRPCHTTP2RstStreamFrame) streamId equals: 1.
+	self assert: (peer nextFrameOf: H2ResetFrame) streamId equals: 1.
 	self assertTakesAnotherCall
 ]
 
@@ -1182,16 +1218,18 @@ GRPCHTTP2StreamingTest >> testTwoProcessesThatSendTakeTurns [
 
 { #category : 'tests - ending' }
 GRPCHTTP2StreamingTest >> testWhatComesAfterACancelIsForNobody [
-	"The server learns late that the call is over. Its bytes still count for the connection."
+	"The server learns late that the call is over. Its bytes still count for the connection, so ten calls take more than its window."
 
-	self open.
-	peer sendHeaders.
-	call initialMetadata.
-	call cancel.
-	3 timesRepeat: [ peer sendData: (ByteArray new: 16000) ].
-	peer sendOk.
+	10 timesRepeat: [
+			self open.
+			peer
+				waitForNextCall;
+				sendHeaders.
+			call initialMetadata.
+			call cancel.
+			10 timesRepeat: [ peer sendData: (ByteArray new: 16000) ].
+			peer sendOk ].
 	self assertTakesAnotherCall.
-	self assert: peer responseCreditOfConnection > 48000.
 	self assert: call status codeName equals: 'CANCELLED'
 ]
 

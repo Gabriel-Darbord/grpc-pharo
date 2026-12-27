@@ -36,9 +36,9 @@ GRPCHTTP2SocketTest >> assertServerDidItsPart [
 ]
 
 { #category : 'helpers' }
-GRPCHTTP2SocketTest >> bytesOf: aGRPCHTTP2Frame [
+GRPCHTTP2SocketTest >> bytesOf: anH2Frame [
 
-	^ ByteArray streamContents: [ :stream | GRPCHTTP2FrameWriter new writeFrame: aGRPCHTTP2Frame on: stream ]
+	^ GRPCHTTP2TestFrames new bytesOf: anH2Frame
 ]
 
 { #category : 'helpers' }
@@ -93,25 +93,24 @@ GRPCHTTP2SocketTest >> tearDown [
 GRPCHTTP2SocketTest >> testClockThatStartsAgainWhileItWaitsToWrite [
 	"See GRPCTestClock. The server reads nothing for 200 ms, which is far less than the timeout."
 
-	| bytes sent stream |
+	| bytes sent socket |
 	bytes := ByteArray new: 32 * 1024 * 1024.
-	self serve: [ :socket |
+	self serve: [ :accepted |
 			| buffer |
 			(Delay forMilliseconds: 200) wait.
 			buffer := ByteArray new: 1024 * 1024.
-			[ (socket receiveDataTimeout: 5 into: buffer) = 0 ] whileFalse ].
-	stream := transport
-		          openDefaultStreamTo: (GRPCEndpoint scheme: 'http' host: '127.0.0.1' port: listener localPort)
-		          timeoutSeconds: 5.
+			[ (accepted receiveDataTimeout: 5 into: buffer) = 0 ] whileFalse ].
+	socket := GRPCHTTP2Socket newTCP.
 	[
+		socket connectTo: NetNameResolver loopBackAddress port: listener localPort waitForConnectionFor: 5.
 		GRPCTestClock during: [
 				sent := 0.
 				[ sent < bytes size ] whileTrue: [
-						sent := sent + (stream socket
+						sent := sent + (socket
 							         sendSomeData: bytes
 							         startIndex: sent + 1
 							         count: bytes size - sent
-							         for: 5) ] ] ] ensure: [ stream close ].
+							         for: 5) ] ] ] ensure: [ socket destroy ].
 	self assert: sent equals: bytes size
 ]
 
@@ -124,7 +123,7 @@ GRPCHTTP2SocketTest >> testClosesTheSocketOfTheCallItStops [
 	stream := ZdcSocketStream openConnectionToHost: NetNameResolver loopBackAddress port: listener localPort.
 	connection := GRPCHTTP2Connection
 		              endpoint: (GRPCEndpoint scheme: 'http' host: '127.0.0.1' port: listener localPort)
-		              stream: stream.
+		              stream: stream timeoutSeconds: 30.
 	self
 		should: [ connection executeUnaryRequest: (self request: #[ 1 ]) defaultMetadata: GRPCMetadata new userAgent: nil ]
 		raise: GRPCDeadlineExceeded.
@@ -142,12 +141,13 @@ GRPCHTTP2SocketTest >> testClosesTheSocketOfTheCallItStops [
 GRPCHTTP2SocketTest >> testDoesNotHoldSmallWritesBack [
 	"On Windows the virtual machine sets this option, but signals an error when it is asked for it."
 
-	| stream |
+	| socket |
 	OSPlatform current isWindows ifTrue: [ ^ self skip ].
-	stream := transport
-		          openDefaultStreamTo: (GRPCEndpoint scheme: 'http' host: '127.0.0.1' port: listener localPort)
-		          timeoutSeconds: 5.
-	[ self deny: (stream socket getOption: 'TCP_NODELAY') second equals: 0 ] ensure: [ stream close ]
+	socket := GRPCHTTP2Socket newTCP.
+	[
+		socket connectTo: NetNameResolver loopBackAddress port: listener localPort waitForConnectionFor: 5.
+		socket sendWithoutDelay.
+		self deny: (socket getOption: 'TCP_NODELAY') second equals: 0 ] ensure: [ socket destroy ]
 ]
 
 { #category : 'tests' }
@@ -156,19 +156,19 @@ GRPCHTTP2SocketTest >> testReadsAnEmptyFrameThatComesAlone [
 
 	| response |
 	self serve: [ :socket |
-		{
-			(GRPCHTTP2SettingsFrame settings: GRPCHTTP2Settings new).
-			GRPCHTTP2SettingsFrame acknowledgment.
-			(GRPCHTTP2HeadersFrame
-				 streamId: 1
-				 headers: {
-					 (':status' -> '200').
-					 ('content-type' -> 'application/grpc').
-					 ('grpc-status' -> '5') }
-				 endStream: true) } do: [ :each |
-				socket sendData: (self bytesOf: each).
-				(Delay forMilliseconds: 100) wait ].
-		(Delay forSeconds: 10) wait ].
+			{
+				(GRPCHTTP2TestFrames settings: {  }).
+				H2SettingsFrame acknowledgment.
+				(GRPCHTTP2TestFrames
+					 headers: {
+							 (':status' -> '200').
+							 ('content-type' -> 'application/grpc').
+							 ('grpc-status' -> '5') }
+					 streamId: 1
+					 endStream: true) } do: [ :each |
+					socket sendData: (self bytesOf: each).
+					(Delay forMilliseconds: 100) wait ].
+			(Delay forSeconds: 10) wait ].
 	response := (self channelWithScheme: 'http') executeUnaryRequest:
 		            (GRPCRequest service: 'test.Service' method: 'Call' payload: #[ 1 ]).
 	self assert: response status codeName equals: 'NOT_FOUND'.
@@ -201,8 +201,8 @@ GRPCHTTP2SocketTest >> testStopsACallThatWaitsToWrite [
 	"The server gives all the credit there is, then does not read. The request is too large for the buffers of the system."
 
 	| credit settings |
-	settings := self bytesOf: (GRPCHTTP2SettingsFrame settings: (GRPCHTTP2Settings withAssociation: 4 -> 16r7FFFFFFF)).
-	credit := self bytesOf: (GRPCHTTP2WindowUpdateFrame streamId: 0 increment: 16r7FFF0000).
+	settings := self bytesOf: (GRPCHTTP2TestFrames settings: { 4 -> 16r7FFFFFFF }).
+	credit := self bytesOf: (H2WindowUpdateFrame streamId: 0 increment: 16r7FFF0000).
 	self serve: [ :socket |
 		socket
 			sendData: settings;
@@ -216,8 +216,8 @@ GRPCHTTP2SocketTest >> testStopsACallWhoseServerKeepsTalking [
 	"Each wait for the server is short, but the call as a whole is not. The client then leaves while the server still sends."
 
 	| ping settings |
-	settings := self bytesOf: (GRPCHTTP2SettingsFrame settings: GRPCHTTP2Settings new).
-	ping := self bytesOf: (GRPCHTTP2PingFrame ack: true payload1: 0 payload2: 0).
+	settings := self bytesOf: (GRPCHTTP2TestFrames settings: {  }).
+	ping := self bytesOf: (GRPCHTTP2TestFrames ping: 0) asAcknowledgment.
 	self serve: [ :socket |
 		socket sendData: settings.
 		[

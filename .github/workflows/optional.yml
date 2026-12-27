@@ -63,12 +63,28 @@ jobs:
         run: |
           $src = "$env:GITHUB_WORKSPACE/src".Replace('\', '/')
           & "$env:RUNNER_TEMP/vm/PharoConsole.exe" --headless ci.image eval --save "Metacello new baseline: 'GRPC'; repository: 'tonel://$src'; load: 'all'" | Out-Host
-          & "$env:RUNNER_TEMP/vm/PharoConsole.exe" --headless ci.image eval "GRPCLibSSL uniqueInstance libraryName -> GRPCTLSSettings new context isVerifying" | Out-Host
+          & "$env:RUNNER_TEMP/vm/PharoConsole.exe" --headless ci.image eval "H2LibSSL uniqueInstance libraryName -> GRPCTLSSettings new context isVerifying" | Out-Host
       # Three tests of plain connections ask for what Windows does not do: it takes a
-      # large write at once, and tries a refused connection again. So only those of TLS.
+      # large write at once, and tries a refused connection again. So only those of TLS,
+      # and of how the client closes a socket, which differs there.
       - name: Test TLS
         shell: pwsh
         working-directory: ${{ runner.temp }}/pharo
         run: |
-          & "$env:RUNNER_TEMP/vm/PharoConsole.exe" --headless ci.image eval "| suite result | suite := TestSuite named: 'TLS'. { GRPCOpenSSLLibraryTest. GRPCTLSSettingsTest. GRPCTLSSessionTest. GRPCHTTP2SecureStreamTest. GRPCSecureServerTest. GRPCServerCertificatesTest. GRPCServerClientCertificateTest } do: [ :each | suite addTests: each suite tests ]. result := suite run. result hasPassed ifFalse: [ self error: result printString , (result failures asArray , result errors asArray) printString ]. result" | Out-Host
+          # A test that fails is run again, to print its error with the stack.
+          $code = @'
+          | suite result out |
+          out := VTermOutputDriver stdout.
+          suite := TestSuite named: 'TLS'.
+          { H2OpenSSLLibraryTest. H2TLSSettingsTest. H2TLSSessionTest. GRPCTLSSettingsTest. GRPCHTTP2SecureStreamTest. GRPCHTTP2SocketTransportTest. GRPCSecureServerTest. GRPCServerCertificatesTest. GRPCServerClientCertificateTest } do: [ :each | suite addTests: each suite tests ].
+          result := suite run.
+          out << result printString; lf.
+          result failures asArray , result errors asArray do: [ :each |
+            [ each runCase. out << each printString << ' passes when it runs again'; lf ] on: Error do: [ :error |
+              out << each printString << ' ' << error description; lf.
+              (error signalerContext stackOfSize: 15) do: [ :context | out << '  ' << context printString; lf ] ] ].
+          Smalltalk exit: (result hasPassed ifTrue: [ 0 ] ifFalse: [ 1 ])
+          '@
+          $code | Set-Content "$env:RUNNER_TEMP/tests.st"
+          & "$env:RUNNER_TEMP/vm/PharoConsole.exe" --headless ci.image st "$env:RUNNER_TEMP/tests.st" | Out-Host
           exit $LASTEXITCODE

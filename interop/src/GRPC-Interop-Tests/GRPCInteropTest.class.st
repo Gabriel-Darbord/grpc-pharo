@@ -362,7 +362,7 @@ GRPCInteropTest >> testWireFollowsTheWindowsOfTheServer [
 	| wire |
 	wire := GRPCInteropWire on: nil.
 	wire
-		noteSent: GRPCHTTP2FrameWriter connectionPreface asByteArray;
+		noteSent: GRPCInteropWire preface;
 		noteReceived: (self settingsWithInitialWindow: 100);
 		noteSent: (self dataOfSize: 100 stream: 1);
 		noteReceived: (self windowUpdateBy: 5 stream: 1);

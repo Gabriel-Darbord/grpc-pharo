@@ -29,7 +29,7 @@ GRPCSecureServerTest >> clientHello [
 	"What a client says first"
 
 	| bytes count session |
-	session := (GRPCTLSTestClientContext settings: self clientSettings with: [ :new |  ]) newSessionFor: 'localhost'.
+	session := (H2TestClientTLSContext settings: self clientSettings with: [ :new |  ]) newSessionFor: 'localhost' speaking: 'h2'.
 	session handshake.
 	bytes := ByteArray new: 4096.
 	count := session takeOutputInto: bytes.
@@ -39,7 +39,7 @@ GRPCSecureServerTest >> clientHello [
 
 { #category : 'helpers' }
 GRPCSecureServerTest >> denyReachable: aString from: anObject [
-	"Follows the instance variables and elements of what belongs to this library."
+	"Follows the instance variables and elements of what belongs to this library and to pharo-http2."
 
 	| seen toVisit |
 	seen := IdentitySet new.
@@ -48,7 +48,7 @@ GRPCSecureServerTest >> denyReachable: aString from: anObject [
 			| each |
 			each := toVisit removeLast.
 			(each isString or: [ each isKindOf: ByteArray ]) ifTrue: [ self deny: (each asByteArray asString includesSubstring: aString) ].
-			((each class name beginsWith: 'GRPC') or: [ each isArray ]) ifTrue: [
+			((#( 'GRPC' 'H2' ) anySatisfy: [ :prefix | each class name beginsWith: prefix ]) or: [ each isArray ]) ifTrue: [
 					1 to: each class instSize + each basicSize do: [ :index |
 							| value |
 							value := index <= each class instSize
@@ -82,10 +82,12 @@ GRPCSecureServerTest >> testCall [
 { #category : 'tests' }
 GRPCSecureServerTest >> testCallInEachVersion [
 
-	#( 16r0303 16r0304 ) do: [ :version |
+	{
+		(16r0303 -> 'TLSv1.2').
+		(16r0304 -> 'TLSv1.3') } do: [ :version |
 			| stream |
-			stream := self connectWith: [ :context | context onlyVersion: version ].
-			self assert: stream session version equals: version.
+			stream := self connectWith: [ :context | context onlyVersion: version key ].
+			self assert: stream session version equals: version value.
 			self assert: stream session applicationProtocol equals: 'h2' ]
 ]
 
@@ -142,17 +144,16 @@ GRPCSecureServerTest >> testCertificateThatIsMissing [
 
 { #category : 'tests - attacks' }
 GRPCSecureServerTest >> testChangesOfKeysThatNobodyReads [
-	"The server answers each change with one of its own, which must not fill its memory."
+	"The server answers each change with one of its own, which must not fill its memory. The network can take all of them before it knows that the server has left."
 
 	| stream |
 	server limits transferSeconds: 60.
 	stream := self connectWith: [ :context | context onlyVersion: 16r0304 ].
 	self waitUntil: [ server connectionCount = 1 ].
-	self
-		should: [
-				200000 timesRepeat: [ stream session updateKeys ].
-				stream sendAll ]
-		raise: NetworkError.
+	200000 timesRepeat: [ stream session updateKeys ].
+	[ stream transport sendAllWithin: 5 ]
+		on: H2TransportError
+		do: [ :error | error return ].
 	self waitUntil: [ server connectionCount = 0 ].
 	self assertCallsWork
 ]
@@ -168,9 +169,9 @@ GRPCSecureServerTest >> testChangesOfKeysWithoutEnd [
 		should: [
 				100000 timesRepeat: [
 						stream session updateKeys.
-						stream sendAll.
-						stream socket receiveNowInto: buffer ] ]
-		raise: NetworkError.
+						stream transport sendAllWithin: 5.
+						stream transport transport receiveInto: buffer startingAt: 1 ] ]
+		raise: H2TransportError.
 	self waitUntil: [ server connectionCount = 0 ].
 	self assertCallsWork
 ]
@@ -213,7 +214,7 @@ GRPCSecureServerTest >> testClientWithoutProtocol [
 	"The handshake succeeds, and then the server says that it ends."
 
 	self should: [ self connectWith: [ :context | context offeredProtocols: #(  ) ] ] raise: GRPCTLSError.
-	self assertHandshakeErrorIncludes: 'did not offer HTTP/2'.
+	self assertHandshakeErrorIncludes: 'does not ask for HTTP/2'.
 	self assertCallsWork
 ]
 
@@ -225,10 +226,10 @@ GRPCSecureServerTest >> testDamagedCertificateFromMemory [
 	damaged := (certificate file contents lines allButLast copyWith: '') joinUsing: String lf.
 	settings := GRPCTLSServerSettings certificatePem: damaged , certificate keyFile contents keyPem: certificate keyFile contents.
 	self denyReachable: 'PRIVATE KEY' from: settings.
-	self assertStartFailsWith: settings because: 'The certificate of the server cannot be read from memory'.
+	self assertStartFailsWith: settings because: 'The certificate cannot be read from memory'.
 	self
 		assertStartFailsWith: (GRPCTLSServerSettings certificatePem: certificate keyFile contents keyPem: certificate keyFile contents)
-		because: 'The certificate of the server cannot be read from memory'
+		because: 'The certificate cannot be read from memory'
 ]
 
 { #category : 'tests - attacks' }
@@ -323,13 +324,14 @@ GRPCSecureServerTest >> testOldVersion [
 
 { #category : 'tests - refused' }
 GRPCSecureServerTest >> testOtherProtocol [
+	"The server answers with the alert of RFC 7301."
 
 	self
 		should: [ self connectWith: [ :context | context offeredProtocols: #( 'http/1.1' 'h2c' 'h' ) ] ]
 		raise: GRPCTLSError
-		whoseDescriptionIncludes: 'no application protocol'
-		description: 'The alert of RFC 7301'.
-	self assertHandshakeErrorIncludes: 'no application protocol'.
+		whoseDescriptionIncludes: 'does not speak HTTP/2'
+		description: 'The client says what is wrong'.
+	self assertHandshakeErrorIncludes: 'does not ask for HTTP/2'.
 	self assertCallsWork
 ]
 
@@ -372,12 +374,13 @@ GRPCSecureServerTest >> testStopAfterCalls [
 
 { #category : 'tests - attacks' }
 GRPCSecureServerTest >> testStopDuringHandshakes [
-	"A handshake that is stopped in the middle, while OpenSSL asks the image to choose a protocol, must leave nothing behind."
+	"A handshake that is stopped in the middle, while OpenSSL asks the image to choose a protocol, must leave nothing behind. Each stop takes a second, for the clients do not close."
 
 	| hello random |
+	self timeLimit: 40 seconds.
 	hello := self clientHello.
 	random := Random seed: 7.
-	20 timesRepeat: [
+	8 timesRepeat: [
 			| sockets |
 			server start.
 			sockets := (1 to: 10) collect: [ :each | self connectedSocket ].
@@ -423,7 +426,7 @@ GRPCSecureServerTest >> testWrongPassword [
 	keyFile := certificate keyFileWithPassword: 'open sesame'.
 	self
 		assertStartFailsWith: (GRPCTLSServerSettings certificateFile: certificate file keyFile: keyFile password: 'open')
-		because: 'The key of the server cannot be read from'.
+		because: 'The key cannot be read from'.
 	self
 		assertStartFailsWith:
 		(GRPCTLSServerSettings certificatePem: certificate file contents keyPem: keyFile contents password: 'open')

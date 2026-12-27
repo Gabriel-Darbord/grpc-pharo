@@ -41,13 +41,12 @@ GRPCSecureServerTestCase >> assertHandshakeErrorIncludes: aString [
 
 { #category : 'helpers' }
 GRPCSecureServerTestCase >> connectWith: aBlock [
-	"Answers the stream of a client whose GRPCTLSTestClientContext the block has changed."
+	"Answers the stream of a client whose H2TestClientTLSContext the block has changed."
 
 	| stream |
 	stream := GRPCHTTP2SecureStream
 		          on: self connectedSocket
-		          context: (GRPCTLSTestClientContext settings: self clientSettings with: aBlock)
-		          host: 'localhost'.
+		          session: ((H2TestClientTLSContext settings: self clientSettings with: aBlock) newSessionFor: 'localhost' speaking: 'h2').
 	stream
 		timeout: 5;
 		connect.

@@ -14,9 +14,9 @@ GRPCServerCallTest >> assert: aGRPCHTTP2RawClient endsWith: anInteger [
 
 	| headers |
 	[
-		headers := (aGRPCHTTP2RawClient next: GRPCHTTP2HeadersFrame) headers.
-		headers anySatisfy: [ :each | each key = 'grpc-status' ] ] whileFalse.
-	self assert: (headers detect: [ :each | each key = 'grpc-status' ]) value equals: anInteger printString
+		headers := (aGRPCHTTP2RawClient next: H2HeadersFrame) headers.
+		headers anySatisfy: [ :each | each name = 'grpc-status' ] ] whileFalse.
+	self assert: (headers detect: [ :each | each name = 'grpc-status' ]) value equals: anInteger printString
 ]
 
 { #category : 'helpers' }
@@ -180,7 +180,7 @@ GRPCServerCallTest >> testDamagedRequest [
 		#[ 1 0 0 0 1 1 ] } do: [ :each |
 			| client |
 			client := self clientCalling: 'Echo' with: {  }.
-			client send: (GRPCHTTP2DataFrame streamId: 1 payload: each endStream: true).
+			client send: (H2DataFrame streamId: 1 bytes: each endStream: true).
 			self assert: client endsWith: 13 ].
 	self assertEmpty: errors
 ]
@@ -275,7 +275,7 @@ GRPCServerCallTest >> testHaltWhileCleaningUp [
 	client := self rawClient.
 	client openStream: 1 path: '/demo.Test/Wait' endStream: false.
 	started wait.
-	client send: (GRPCHTTP2RstStreamFrame streamId: 1 errorCode: 8).
+	client send: (H2ResetFrame streamId: 1 code: 8).
 	self waitUntil: [ server openCallCount = 0 ].
 	self assert: errors size equals: 1
 ]
@@ -338,7 +338,7 @@ GRPCServerCallTest >> testMessageTooLarge [
 	self serve: 'Echo' unary: [ :message :call | message ].
 	self assert: (self call: 'Echo' with: (ByteArray new: 100)) status isOk.
 	client := self clientCalling: 'Echo' with: {  }.
-	client send: (GRPCHTTP2DataFrame streamId: 1 payload: #[ 0 0 0 0 101 ] endStream: false).
+	client send: (H2DataFrame streamId: 1 bytes: #[ 0 0 0 0 101 ] endStream: false).
 	self assert: client endsWith: 8
 ]
 
@@ -496,10 +496,10 @@ GRPCServerCallTest >> testSlowReaderMakesHandlerWait [
 					sent := sent + 10005 ] ].
 	client := self clientCalling: 'Pour' with: {  }.
 	client readFor: 300.
-	size := (client framesOf: GRPCHTTP2DataFrame) sum: [ :each | each payload size ].
+	size := (client framesOf: H2DataFrame) sum: [ :each | each bytes size ].
 	self assert: size equals: 65535.
 	self assert: (sent between: size and: size + server limits sendBufferSize + 10005).
-	client send: (GRPCHTTP2RstStreamFrame streamId: 1 errorCode: 8).
+	client send: (H2ResetFrame streamId: 1 code: 8).
 	self waitUntil: [ server runningCallCount = 0 ]
 ]
 
@@ -554,8 +554,8 @@ GRPCServerCallTest >> testUnknownEncodingOfRequest [
 	self serve: 'Echo' unary: [ :message :call | message ].
 	client := self clientCalling: 'Echo' with: { ('grpc-encoding' -> 'snappy') }.
 	self assert: client endsWith: 12.
-	self assert: ((client framesOf: GRPCHTTP2HeadersFrame) last headers anySatisfy: [ :each |
-			 each key = 'grpc-accept-encoding' and: [ each value includesSubstring: 'gzip' ] ])
+	self assert: ((client framesOf: H2HeadersFrame) last headers anySatisfy: [ :each |
+			 each name = 'grpc-accept-encoding' and: [ each value includesSubstring: 'gzip' ] ])
 ]
 
 { #category : 'tests - status' }

@@ -51,6 +51,10 @@ The client gives its own credit back to the server while it reads a response. A
 response can be larger than the window. In a streaming call the credit of the call
 comes back when the program receives, see [Memory](streaming.md#memory).
 
+All of this is the work of [pharo-http2](https://github.com/Gabriel-Darbord/pharo-http2),
+which this library loads. Each connection has two processes of it: one reads, and one
+writes. So the server gets its answers also while your program does something else.
+
 ## TLS
 
 This is about the client. For the other side, see [TLS in the server](server-tls.md).
@@ -120,7 +124,7 @@ failed: ... certificate required". No headers of the call were sent then either.
 
 ### Which OpenSSL
 
-The library calls OpenSSL through the FFI of Pharo. The virtual machine of Pharo
+The library calls OpenSSL through the FFI of Pharo, with the classes of pharo-http2. The virtual machine of Pharo
 brings it, so there is nothing to install:
 
 | Platform | Library | Authorities of the system |
@@ -129,7 +133,7 @@ brings it, so there is nothing to install:
 | Linux | OpenSSL 3 of the system. Without it, OpenSSL 1.1, which is in the virtual machine for x86-64 of each Pharo version | the file of the distribution, such as `/etc/ssl/certs/ca-certificates.crt` |
 | Windows | OpenSSL 1.1, in the directory of the virtual machine | the `ROOT` store of Windows |
 
-`GRPCLibSSL uniqueInstance libraryName` answers the file that is used.
+`H2LibSSL uniqueInstance libraryName` answers the file that is used.
 
 - On Windows only the tests of the library about TLS have run, in Pharo 14, with the
   client and the server in the same image. OpenSSL is found and the authorities of
@@ -176,10 +180,11 @@ transport closes the stream. The stream is binary, and understands:
 
 The streams of Zodiac understand all of them.
 
-In a streaming call one process reads the stream while another one writes it. A
-`Socket` of Pharo can then leave the one that writes waiting without end, because
-the virtual machine keeps only one wait for each socket. Use a `GRPCHTTP2Socket`,
-as above. For the same reason use `GRPCHTTP2SecureStream` for TLS:
+One process reads the stream while another one writes it. A `Socket` of Pharo cannot
+do both at once, because the virtual machine keeps only one wait for each socket. The
+library then lets only one of the two use the stream at a time. Nothing is read while a
+write waits for the network, so a streaming call can stop when both sides send much. Use
+a `GRPCHTTP2Socket`, as above. For the same reason use `GRPCHTTP2SecureStream` for TLS:
 `ZdcSecureSocketStream` has one buffer for both directions. It also does not check
 the certificate, and does not offer `h2`, so that grpc-go closes the connection.
 
@@ -203,5 +208,5 @@ the factory, and the settings above change nothing. This is so for the OTLP expo
 a `ZdcSecureSocketStream`. As long as they do, they check no certificate, and an
 OpenTelemetry Collector whose receiver uses TLS closes their connection.
 
-A stream whose `socket` is `nil` works too, but `cancel` cannot wake it while it
-waits for the server. The connection is then closed.
+A stream whose `socket` is `nil` works too. The library then has only `close` to end a
+wait in `next:`, so your `close` must wake up the process that waits there.

@@ -72,8 +72,9 @@ publishes for its tests.
 `GRPCInteropServer` is the program in Pharo. It has the test service and the health
 service, and the harness drives it as it does `interop/health`.
 
-`GRPCInteropTimings` measures how long calls take. It is not part of the script, and
-[its numbers](../interop/TIMINGS.md) compare the TLS of the client with the one before.
+`GRPCInteropTimings` measures how long calls take. It is not part of the script.
+[Its numbers](../interop/TIMINGS.md) compare the client with the ones before, when the TLS
+changed and when HTTP/2 moved to pharo-http2.
 
 ## Load
 

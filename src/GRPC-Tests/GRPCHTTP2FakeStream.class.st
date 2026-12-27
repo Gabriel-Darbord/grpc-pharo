@@ -1,23 +1,28 @@
 "
 I am the stream that a client uses to talk with a GRPCHTTP2FakeServer, in place of a socket.
 
-What the client writes stays in my buffer until it is flushed or grows large, as with a real one. I then give the server each frame that is whole. When the client waits for bytes and there are none, I let the server act.
+What the client writes stays in my buffer until it is flushed or grows large, as with a real one. I then give the server each frame that is whole. When the client waits for bytes and there are none, I let the server act. When the server has nothing to do either, the client has to write first, in its other process.
 
 	server := GRPCHTTP2FakeServer new.
-	connection := GRPCHTTP2Connection endpoint: aGRPCEndpoint stream: server stream
+	connection := GRPCHTTP2Connection endpoint: aGRPCEndpoint stream: server stream timeoutSeconds: 30
+
+- lock: held while the server receives or acts, for the client writes and reads in two processes;
+- arrived: signaled when the client has written something or has closed me.
 "
 Class {
 	#name : 'GRPCHTTP2FakeStream',
 	#superclass : 'Object',
 	#instVars : [
 		'server',
-		'reader',
-		'writer',
 		'frames',
 		'buffer',
 		'output',
 		'ended',
-		'closed'
+		'closed',
+		'codec',
+		'lock',
+		'arrived',
+		'isStarted'
 	],
 	#category : 'GRPC-Tests',
 	#package : 'GRPC-Tests'
@@ -29,10 +34,17 @@ GRPCHTTP2FakeStream class >> server: aGRPCHTTP2FakeServer [
 	^ self new setServer: aGRPCHTTP2FakeServer
 ]
 
+{ #category : 'private' }
+GRPCHTTP2FakeStream >> canGive: anInteger [
+
+	^ lock critical: [ ended or: [ closed or: [ output size - output position >= anInteger ] ] ]
+]
+
 { #category : 'client' }
 GRPCHTTP2FakeStream >> close [
 
-	closed := true
+	closed := true.
+	arrived signal
 ]
 
 { #category : 'server' }
@@ -45,14 +57,16 @@ GRPCHTTP2FakeStream >> end [
 { #category : 'client' }
 GRPCHTTP2FakeStream >> flush [
 
-	| bytes input preface |
-	preface := GRPCHTTP2FrameWriter connectionPreface asByteArray.
-	bytes := buffer contents.
-	(bytes beginsWith: preface) ifTrue: [ bytes := bytes allButFirst: preface size ].
-	input := bytes readStream.
-	buffer reset.
-	[ self hasWholeFrame: input ] whileTrue: [ self receiveFrame: (reader readNextFrameFrom: input) ].
-	buffer nextPutAll: input upToEnd
+	lock critical: [
+			| input |
+			input := buffer contents readStream.
+			buffer reset.
+			(isStarted or: [ input atEnd ]) ifFalse: [
+					isStarted := true.
+					codec skipPrefaceFrom: input ].
+			[ self hasWholeFrame: input ] whileTrue: [ self receiveFrame: (codec nextFrom: input) ].
+			buffer nextPutAll: input upToEnd ].
+	arrived signal
 ]
 
 { #category : 'server' }
@@ -65,24 +79,24 @@ GRPCHTTP2FakeStream >> frames [
 { #category : 'private' }
 GRPCHTTP2FakeStream >> hasWholeFrame: aReadStream [
 
-	| headerBytes start |
+	| header start |
 	start := aReadStream position.
-	headerBytes := aReadStream next: GRPCHTTP2FrameHeader byteCount.
+	header := aReadStream next: H2Frame headerSize.
 	aReadStream position: start.
-	^ headerBytes size = GRPCHTTP2FrameHeader byteCount and: [
-		  aReadStream size - start - headerBytes size >= (GRPCHTTP2FrameHeader fromBytes: headerBytes) length ]
+	^ header size = H2Frame headerSize and: [ aReadStream size - start - header size >= (codec sizeIn: header) ]
 ]
 
 { #category : 'initialization' }
 GRPCHTTP2FakeStream >> initialize [
 
 	super initialize.
-	reader := GRPCHTTP2FrameReader new.
-	writer := GRPCHTTP2FrameWriter new.
+	codec := GRPCHTTP2TestFrames new.
+	lock := Mutex new.
+	arrived := Semaphore new.
 	frames := OrderedCollection new.
 	buffer := WriteStream on: #[  ].
 	output := #[  ] readStream.
-	ended := closed := false
+	ended := closed := isStarted := false
 ]
 
 { #category : 'testing' }
@@ -97,22 +111,12 @@ GRPCHTTP2FakeStream >> isDataAvailable [
 	^ output atEnd not
 ]
 
-{ #category : 'server' }
-GRPCHTTP2FakeStream >> maxFrameSize: anInteger [
-	"The largest frame that the client may send"
-
-	reader maxFrameSize: anInteger
-]
-
 { #category : 'client' }
 GRPCHTTP2FakeStream >> next: anInteger [
+	"Waits as a socket does."
 
-	| bytes |
-	bytes := output next: anInteger.
-	[ bytes size = anInteger or: [ ended and: [ output atEnd ] ] ] whileFalse: [
-		server act.
-		bytes := bytes , (output next: anInteger - bytes size) ].
-	^ bytes
+	[ self canGive: anInteger ] whileFalse: [ (lock critical: [ server act ]) ifFalse: [ self waitForClient ] ].
+	^ lock critical: [ output next: anInteger ]
 ]
 
 { #category : 'client' }
@@ -130,16 +134,16 @@ GRPCHTTP2FakeStream >> nextPutAll: aByteArray [
 ]
 
 { #category : 'private' }
-GRPCHTTP2FakeStream >> receiveFrame: aGRPCHTTP2Frame [
+GRPCHTTP2FakeStream >> receiveFrame: anH2Frame [
 
-	frames add: aGRPCHTTP2Frame.
-	aGRPCHTTP2Frame receivedBy: server
+	frames add: anH2Frame.
+	anH2Frame receivedBy: server
 ]
 
 { #category : 'server' }
-GRPCHTTP2FakeStream >> send: aGRPCHTTP2Frame [
+GRPCHTTP2FakeStream >> send: anH2Frame [
 
-	self sendBytes: (ByteArray streamContents: [ :stream | writer writeFrame: aGRPCHTTP2Frame on: stream ])
+	self sendBytes: (codec bytesOf: anH2Frame)
 ]
 
 { #category : 'server' }
@@ -162,7 +166,13 @@ GRPCHTTP2FakeStream >> socket [
 
 { #category : 'client' }
 GRPCHTTP2FakeStream >> timeout: anInteger [
-	"Nobody waits in these tests."
+	"I wait as long as I like."
 
 	
+]
+
+{ #category : 'private' }
+GRPCHTTP2FakeStream >> waitForClient [
+
+	(arrived waitTimeoutSeconds: 5) ifTrue: [ TestResult failure signal: 'The client waits, but the server has nothing to send' ]
 ]

@@ -61,6 +61,25 @@ GRPCServerLimits >> clientWaitSeconds: aNumberOrNil [
 	clientWaitSeconds := aNumberOrNil
 ]
 
+{ #category : 'converting' }
+GRPCServerLimits >> connectionLimits [
+	"What one connection may ask, as its H2Limits. The server itself counts the calls of all, and the time that a call waits for its client."
+
+	^ H2Limits new
+		  maximumStreams: maximumCallsPerConnection;
+		  maximumHeaderListSize: maximumHeaderListSize;
+		  sendBufferSize: sendBufferSize;
+		  nuisances: resetAllowance;
+		  nuisancesPerSecond: resetsPerSecond;
+		  handshakeSeconds: handshakeSeconds;
+		  transferSeconds: transferSeconds;
+		  stallSeconds: transferSeconds;
+		  idleSeconds: idleSeconds;
+		  keepAliveSeconds: keepAliveSeconds;
+		  keepAliveAnswerSeconds: keepAliveAnswerSeconds;
+		  yourself
+]
+
 { #category : 'accessing' }
 GRPCServerLimits >> handshakeSeconds [
 	"How long a client has to finish the handshake of TLS, if there is one, and to send its preface and its SETTINGS"
@@ -200,22 +219,23 @@ GRPCServerLimits >> maximumMessageSize: anInteger [
 	maximumMessageSize := anInteger
 ]
 
-{ #category : 'accessing' }
+{ #category : 'deprecated' }
 GRPCServerLimits >> maximumWaitingFrames [
-	"How many answers to PING, SETTINGS and the like wait for a client that does not read. The server then stops reading too."
 
+	self deprecated: 'It has no effect any more. A client that asks for answers and does not read them counts for resetAllowance.'.
 	^ maximumWaitingFrames
 ]
 
-{ #category : 'accessing' }
+{ #category : 'deprecated' }
 GRPCServerLimits >> maximumWaitingFrames: anInteger [
 
+	self deprecated: 'It has no effect any more. A client that asks for answers and does not read them counts for resetAllowance.'.
 	maximumWaitingFrames := anInteger
 ]
 
 { #category : 'accessing' }
 GRPCServerLimits >> resetAllowance [
-	"How many streams a client can waste in a row, by a reset or an error, before its connection ends"
+	"How many frames that lead to nothing a client can send in a row, such as a stream that it resets at once, before its connection ends"
 
 	^ resetAllowance
 ]
@@ -228,7 +248,7 @@ GRPCServerLimits >> resetAllowance: anInteger [
 
 { #category : 'accessing' }
 GRPCServerLimits >> resetsPerSecond [
-	"How fast the allowance for wasted streams comes back"
+	"How fast the allowance for such frames comes back"
 
 	^ resetsPerSecond
 ]

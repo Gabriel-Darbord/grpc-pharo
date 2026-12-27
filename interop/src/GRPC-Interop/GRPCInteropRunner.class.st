@@ -282,12 +282,12 @@ GRPCInteropRunner >> makeStandardCases [
 { #category : 'cases' }
 GRPCInteropRunner >> makeUploadCases [
 
-	| inOneWrite |
-	inOneWrite := self uploadSizesInOneWrite collect: [ :each |
-		              (self uploadOfEnvelopedSize: each)
-			              beInOneWrite;
-			              yourself ].
-	^ (self uploadSizes collect: [ :each | self uploadOfEnvelopedSize: each ]) , inOneWrite
+	| overStreams |
+	overStreams := self uploadSizesOverStreams collect: [ :each |
+		               (self uploadOfEnvelopedSize: each)
+			               beOverStreams;
+			               yourself ].
+	^ (self uploadSizes collect: [ :each | self uploadOfEnvelopedSize: each ]) , overStreams
 ]
 
 { #category : 'testing' }
@@ -521,8 +521,8 @@ GRPCInteropRunner >> uploadSizes [
 ]
 
 { #category : 'cases' }
-GRPCInteropRunner >> uploadSizesInOneWrite [
-	"The server forgives most of the clients that write past its window, for it widens the window as soon as it reads the envelope. It does not when all bytes come at once, so these cases show such a client best."
+GRPCInteropRunner >> uploadSizesOverStreams [
+	"One that is larger than the window, and one that needs it several times"
 
 	^ #( 65536 271841 )
 ]

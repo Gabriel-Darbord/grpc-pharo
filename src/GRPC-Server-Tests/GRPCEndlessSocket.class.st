@@ -2,7 +2,7 @@
 I am a socket whose other side never stops sending. A real one cannot show this in a test: the client would be in the same image, and wait while the server reads.
 
 	socket := GRPCEndlessSocket new.
-	socket receiveAvailableDataInto: buffer.
+	(H2SocketTransport on: socket) receiveInto: buffer startingAt: 1.
 	socket readCount ""1""
 "
 Class {
@@ -21,6 +21,12 @@ GRPCEndlessSocket >> dataAvailable [
 	^ true
 ]
 
+{ #category : 'closing' }
+GRPCEndlessSocket >> destroy [
+
+	
+]
+
 { #category : 'initialization' }
 GRPCEndlessSocket >> initialize [
 
@@ -34,22 +40,33 @@ GRPCEndlessSocket >> isConnected [
 	^ true
 ]
 
+{ #category : 'receiving' }
+GRPCEndlessSocket >> primSocket: aHandle receiveDataInto: aByteArray startingAt: anInteger count: count [
+
+	readCount := readCount + 1.
+	^ count
+]
+
 { #category : 'accessing' }
 GRPCEndlessSocket >> readCount [
 
 	^ readCount
 ]
 
-{ #category : 'receiving' }
-GRPCEndlessSocket >> receiveAvailableDataInto: aByteArray [
+{ #category : 'accessing' }
+GRPCEndlessSocket >> remoteAddress [
 
-	readCount := readCount + 1.
-	^ aByteArray size
+	^ #[ 127 0 0 1 ]
 ]
 
 { #category : 'accessing' }
-GRPCEndlessSocket >> socket [
-	"I stand for the stream too."
+GRPCEndlessSocket >> setOption: aString value: anObject [
 
-	^ self
+	
+]
+
+{ #category : 'accessing' }
+GRPCEndlessSocket >> socketHandle [
+
+	^ nil
 ]

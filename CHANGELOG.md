@@ -53,6 +53,26 @@ with the interoperability programs of grpc-go, with and without TLS.
 
 These can need a change in a program:
 
+- **HTTP/2 now comes from [pharo-http2](https://github.com/Gabriel-Darbord/pharo-http2)**,
+  which the baseline loads at a fixed commit. A program that uses the messages of the
+  documentation changes nothing. But:
+  - Loading the library now also reads the repository of pharo-http2. A build without a
+    network, or with a mirror, needs that one too.
+  - In an image that already has an older grpc-pharo, `onConflictUseIncoming; load` is not
+    enough: Metacello keeps the old baseline and does not load pharo-http2, and each call
+    then fails. Load the new version in a new image, or as
+    [Upgrade an image](docs/versioning.md#upgrade-an-image-that-has-an-older-version) shows.
+  - The classes for frames, HPACK and flow control are gone, such as `GRPCHPACKDecoder`,
+    `GRPCHTTP2FrameReader`, `GRPCHTTP2DataFrame` and `GRPCHTTP2ResponseAccumulator`. They
+    were never public. pharo-http2 has the same as `HPACKDecoder`, `H2FrameReader` and
+    `H2DataFrame`.
+  - For who used `main`: `GRPCLibSSL` is deprecated, use `H2LibSSL`.
+    `GRPCServerLimits>>maximumWaitingFrames:` is deprecated and has no effect, because
+    `resetAllowance` now also counts frames that only cost time, such as PING.
+    `GRPCServerCall>>clientCertificate` answers an `H2TLSCertificate`, which understands
+    the same messages. The other classes for TLS now have names with `H2`, except
+    `GRPCTLSSettings`, `GRPCTLSServerSettings`, `GRPCTLSError` and
+    `GRPCHTTP2SecureStream`.
 - **`https` checks the certificate of the server**: its authority, its dates and its
   name. Before, any certificate was accepted. When a server has an authority of its
   own, or signed its certificate itself, give the file to
@@ -88,12 +108,18 @@ These can need a change in a program:
   signal `GRPCProtocolError`. Before, the first message was answered, or `nil`.
 - The `payload` of a call that failed is `nil`, even if the server also sent a
   message.
-- `GRPCHTTP2ResponseAccumulator>>consume:` is gone. So are the messages of
-  `GRPCHTTP2FrameWriter` and `GRPCMessageFramer` that wrote a frame header or a
-  number: `GRPCHTTP2FrameHeader` now holds the header of a frame.
+- The messages of `GRPCMessageFramer` that wrote a number are gone.
+- The headers of a response are checked as RFC 9113 asks. A name with a capital letter, or
+  a header that belongs to HTTP/1.1, such as `connection`, signals `GRPCProtocolError`.
+- The server may send 262,144 bytes before the program has read them, and not 65,535. So
+  large messages are faster, and a streaming call can hold more in memory.
+- Some errors have another text. Their classes are the same.
 
 ### Fixed
 
+- `https` with a server that sends very much at once. The client could take full records of
+  TLS for records without data, and close the connection after about a hundred of them.
+  This was so on `main` only.
 - Flow control. The client sent requests past the window of the server, which
   could end the connection or make a call wait until its timeout. A response
   larger than the window never arrived. The client now respects the windows of the call and of the

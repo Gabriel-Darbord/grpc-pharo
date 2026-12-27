@@ -1,13 +1,13 @@
 "
 I am an HTTP/2 server without a socket, for the tests of the client. The client talks with me through my stream.
 
-I act when the client waits for bytes and there are none: I do the next step a test gave me, send what I can of the response, or give credit for the rest of a request. When there is nothing to do, a real client would wait forever, so I fail the test at once.
+I act when the client waits for bytes and there are none: I do the next step a test gave me, send what I can of the response, or give credit for the rest of a request. When there is nothing to do, the client has to write first. The test fails when that takes too long.
 
 I also fail the test when the client sends more than its windows allow. By default I answer the message of a request with the same message.
 
 	server := GRPCHTTP2FakeServer new.
 	server initialWindowSize: 10; credit: 7.
-	connection := GRPCHTTP2Connection endpoint: aGRPCEndpoint stream: server stream
+	connection := GRPCHTTP2Connection endpoint: aGRPCEndpoint stream: server stream timeoutSeconds: 30
 "
 Class {
 	#name : 'GRPCHTTP2FakeServer',
@@ -21,7 +21,8 @@ Class {
 		'dataBlock',
 		'stream',
 		'call',
-		'windows'
+		'windows',
+		'responseWindowSize'
 	],
 	#category : 'GRPC-Tests',
 	#package : 'GRPC-Tests'
@@ -29,12 +30,18 @@ Class {
 
 { #category : 'acting' }
 GRPCHTTP2FakeServer >> act [
-	"The client waits for me."
+	"The client waits for me. Answers false when I wait for the client."
 
-	steps ifNotEmpty: [ ^ steps removeFirst value: self ].
-	self canSendResponse ifTrue: [ ^ self sendResponse ].
-	self isClientOutOfCredit ifTrue: [ ^ self grant ].
-	TestResult failure signal: 'The client waits, but the server has nothing to send'
+	steps ifNotEmpty: [
+			steps removeFirst value: self.
+			^ true ].
+	self canSendResponse ifTrue: [
+			self sendResponse.
+			^ true ].
+	self isClientOutOfCredit ifTrue: [
+			self grant.
+			^ true ].
+	^ false
 ]
 
 { #category : 'configuring' }
@@ -56,7 +63,7 @@ GRPCHTTP2FakeServer >> changeInitialWindowSizeTo: anInteger [
 	call windows extendRequestBy: anInteger - self initialWindowSize.
 	self
 		initialWindowSize: anInteger;
-		send: (GRPCHTTP2SettingsFrame settings: (GRPCHTTP2Settings withAssociation: 4 -> anInteger))
+		send: (GRPCHTTP2TestFrames settings: { 4 -> anInteger })
 ]
 
 { #category : 'configuring' }
@@ -69,7 +76,7 @@ GRPCHTTP2FakeServer >> credit: anInteger [
 { #category : 'accessing' }
 GRPCHTTP2FakeServer >> dataFrames [
 
-	^ self framesOf: GRPCHTTP2DataFrame
+	^ self framesOf: H2DataFrame
 ]
 
 { #category : 'steps' }
@@ -79,10 +86,10 @@ GRPCHTTP2FakeServer >> endConnection [
 ]
 
 { #category : 'configuring' }
-GRPCHTTP2FakeServer >> firstFrame: aGRPCHTTP2Frame [
+GRPCHTTP2FakeServer >> firstFrame: anH2Frame [
 	"In place of my SETTINGS"
 
-	steps at: 1 put: [ :peer | peer send: aGRPCHTTP2Frame ]
+	steps at: 1 put: [ :peer | peer send: anH2Frame ]
 ]
 
 { #category : 'accessing' }
@@ -104,7 +111,7 @@ GRPCHTTP2FakeServer >> grant [
 GRPCHTTP2FakeServer >> grant: anInteger onStream: streamId [
 
 	(self windowsOfStream: streamId) extendRequestBy: anInteger.
-	self send: (GRPCHTTP2WindowUpdateFrame streamId: streamId increment: anInteger)
+	self send: (H2WindowUpdateFrame streamId: streamId increment: anInteger)
 ]
 
 { #category : 'accessing' }
@@ -124,10 +131,11 @@ GRPCHTTP2FakeServer >> initialize [
 
 	super initialize.
 	stream := GRPCHTTP2FakeStream server: self.
-	settings := GRPCHTTP2Settings new.
+	settings := Dictionary new.
 	windows := GRPCHTTP2FakeWindows new.
+	responseWindowSize := 65535.
 	credit := 65535.
-	steps := OrderedCollection with: [ :peer | peer send: (GRPCHTTP2SettingsFrame settings: settings) ].
+	steps := OrderedCollection with: [ :peer | peer send: (GRPCHTTP2TestFrames settings: settings associations) ].
 	responseHeaders := {
 		                   (':status' -> '200').
 		                   ('content-type' -> 'application/grpc+proto') }.
@@ -156,51 +164,66 @@ GRPCHTTP2FakeServer >> onData: aBlock [
 ]
 
 { #category : 'receiving' }
-GRPCHTTP2FakeServer >> receiveData: aGRPCHTTP2DataFrame [
+GRPCHTTP2FakeServer >> receiveData: anH2DataFrame [
 
-	windows spendRequest: aGRPCHTTP2DataFrame payload size.
-	call receiveData: aGRPCHTTP2DataFrame.
+	windows spendRequest: anH2DataFrame bytes size.
+	call receiveData: anH2DataFrame.
 	dataBlock cull: self
 ]
 
 { #category : 'receiving' }
-GRPCHTTP2FakeServer >> receiveGoAway: aGRPCHTTP2GoAwayFrame [
+GRPCHTTP2FakeServer >> receiveGoAway: anH2GoAwayFrame [
+	"The client leaves."
+
+	self endConnection
+]
+
+{ #category : 'receiving' }
+GRPCHTTP2FakeServer >> receiveHeaders: anH2HeadersFrame [
+
+	call := GRPCHTTP2FakeCall streamId: anH2HeadersFrame streamId windowSize: self initialWindowSize.
+	call windows extendResponseBy: responseWindowSize - call windows responseSize
+]
+
+{ #category : 'receiving' }
+GRPCHTTP2FakeServer >> receivePing: anH2PingFrame [
 	"A test finds it with framesOf:."
 
 	
 ]
 
 { #category : 'receiving' }
-GRPCHTTP2FakeServer >> receiveHeaders: aGRPCHTTP2HeadersFrame [
-
-	call := GRPCHTTP2FakeCall streamId: aGRPCHTTP2HeadersFrame streamId windowSize: self initialWindowSize
-]
-
-{ #category : 'receiving' }
-GRPCHTTP2FakeServer >> receivePing: aGRPCHTTP2PingFrame [
+GRPCHTTP2FakeServer >> receivePingAcknowledgment: anH2PingFrame [
 	"A test finds it with framesOf:."
 
 	
 ]
 
 { #category : 'receiving' }
-GRPCHTTP2FakeServer >> receiveReset: aGRPCHTTP2RstStreamFrame [
+GRPCHTTP2FakeServer >> receiveReset: anH2ResetFrame [
 	"A test finds it with framesOf:."
 
 	
 ]
 
 { #category : 'receiving' }
-GRPCHTTP2FakeServer >> receiveSettings: aGRPCHTTP2SettingsFrame [
-	"A test finds it with framesOf:."
+GRPCHTTP2FakeServer >> receiveSettings: anH2SettingsFrame [
+	"They come before the first call, so no open stream changes its window."
+
+	responseWindowSize := (Dictionary newFrom: anH2SettingsFrame entries) at: 4 ifAbsent: [ 65535 ]
+]
+
+{ #category : 'receiving' }
+GRPCHTTP2FakeServer >> receiveSettingsAcknowledgment [
+	"I change nothing before the client knows it."
 
 	
 ]
 
 { #category : 'receiving' }
-GRPCHTTP2FakeServer >> receiveWindowUpdate: aGRPCHTTP2WindowUpdateFrame [
+GRPCHTTP2FakeServer >> receiveWindowUpdate: anH2WindowUpdateFrame [
 
-	(self windowsOfStream: aGRPCHTTP2WindowUpdateFrame streamId) extendResponseBy: aGRPCHTTP2WindowUpdateFrame increment
+	(self windowsOfStream: anH2WindowUpdateFrame streamId) extendResponseBy: anH2WindowUpdateFrame increment
 ]
 
 { #category : 'accessing' }
@@ -216,9 +239,9 @@ GRPCHTTP2FakeServer >> responseHeaders: associations [
 ]
 
 { #category : 'steps' }
-GRPCHTTP2FakeServer >> send: aGRPCHTTP2Frame [
+GRPCHTTP2FakeServer >> send: anH2Frame [
 
-	stream send: aGRPCHTTP2Frame
+	stream send: anH2Frame
 ]
 
 { #category : 'steps' }
@@ -234,10 +257,10 @@ GRPCHTTP2FakeServer >> sendResponse [
 	| part |
 	call hasAnswer ifFalse: [
 		call answerWith: answerBlock.
-		self send: (GRPCHTTP2HeadersFrame streamId: call streamId headers: responseHeaders endStream: false) ].
+		self send: (GRPCHTTP2TestFrames headers: responseHeaders streamId: call streamId endStream: false) ].
 	part := call nextResponsePart: (windows responseSize min: 16384).
 	windows spendResponse: part size.
-	part ifNotEmpty: [ self send: (GRPCHTTP2DataFrame streamId: call streamId payload: part endStream: false) ].
+	part ifNotEmpty: [ self send: (H2DataFrame streamId: call streamId bytes: part endStream: false) ].
 	call hasNothingLeftToSend ifTrue: [ self sendTrailers: { ('grpc-status' -> '0') } ]
 ]
 
@@ -245,15 +268,14 @@ GRPCHTTP2FakeServer >> sendResponse [
 GRPCHTTP2FakeServer >> sendTrailers: associations [
 
 	call finish.
-	self send: (GRPCHTTP2HeadersFrame streamId: call streamId headers: associations endStream: true)
+	self send: (GRPCHTTP2TestFrames headers: associations streamId: call streamId endStream: true)
 ]
 
 { #category : 'configuring' }
 GRPCHTTP2FakeServer >> setting: idInteger to: anInteger [
 	"For the SETTINGS I start with"
 
-	settings at: idInteger put: anInteger.
-	idInteger = 5 ifTrue: [ stream maxFrameSize: anInteger ]
+	settings at: idInteger put: anInteger
 ]
 
 { #category : 'configuring' }

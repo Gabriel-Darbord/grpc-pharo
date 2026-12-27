@@ -11,10 +11,10 @@ Class {
 	#superclass : 'Object',
 	#instVars : [
 		'wire',
-		'holdsWrites',
 		'bytesBeyondWindow',
 		'tlsSettings',
-		'headersSent'
+		'headersSent',
+		'usesStreams'
 	],
 	#category : 'GRPC-Interop',
 	#package : 'GRPC-Interop'
@@ -43,24 +43,11 @@ GRPCInteropRecorder >> headersSent [
 	^ headersSent
 ]
 
-{ #category : 'recording' }
-GRPCInteropRecorder >> holdWrites [
-	"Give the bytes of each request to TCP in one piece, see GRPCInteropWire>>#holdWrites."
-
-	holdsWrites := true
-]
-
-{ #category : 'testing' }
-GRPCInteropRecorder >> holdsWrites [
-
-	^ holdsWrites
-]
-
 { #category : 'initialization' }
 GRPCInteropRecorder >> initialize [
 
 	super initialize.
-	holdsWrites := false.
+	usesStreams := false.
 	bytesBeyondWindow := 0.
 	headersSent := 0
 ]
@@ -76,13 +63,11 @@ GRPCInteropRecorder >> progressText [
 ]
 
 { #category : 'recording' }
-GRPCInteropRecorder >> record: aSocketStream [
-	"Answer the stream to use in its place."
+GRPCInteropRecorder >> record: anH2Transport [
+	"Answer the transport to use in its place."
 
 	self finishWire.
-	wire := GRPCInteropWire on: aSocketStream.
-	holdsWrites ifTrue: [ wire holdWrites ].
-	^ wire
+	^ wire := GRPCInteropWire on: anH2Transport
 ]
 
 { #category : 'recording' }
@@ -96,10 +81,21 @@ GRPCInteropRecorder >> tlsSettings: aGRPCTLSSettings [
 GRPCInteropRecorder >> transport [
 
 	| transport |
-	transport := GRPCHTTP2Transport new.
+	transport := GRPCInteropTransport recorder: self.
 	tlsSettings ifNotNil: [ transport tlsSettings: tlsSettings ].
+	usesStreams ifTrue: [ transport useStreams ].
 	^ transport
-		  streamFactory: [ :endpoint |
-			  self record: (transport openDefaultStreamTo: endpoint timeoutSeconds: transport defaultSocketTimeoutSeconds) ];
-		  yourself
+]
+
+{ #category : 'recording' }
+GRPCInteropRecorder >> useStreams [
+	"Open the connections over streams, see GRPCInteropTransport>>#useStreams."
+
+	usesStreams := true
+]
+
+{ #category : 'testing' }
+GRPCInteropRecorder >> usesStreams [
+
+	^ usesStreams
 ]

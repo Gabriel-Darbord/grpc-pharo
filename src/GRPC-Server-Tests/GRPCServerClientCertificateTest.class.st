@@ -24,19 +24,19 @@ GRPCServerClientCertificateTest >> ask [
 ]
 
 { #category : 'helpers' }
-GRPCServerClientCertificateTest >> assertRefuses: aGRPCTLSTestCertificate because: aString [
+GRPCServerClientCertificateTest >> assertRefuses: aH2TestCertificate because: aString [
 
-	self should: [ self callAs: aGRPCTLSTestCertificate ] raise: GRPCTransportError.
+	self should: [ self callAs: aH2TestCertificate ] raise: GRPCTransportError.
 	self assertHandshakeErrorIncludes: aString.
 	self assertEmpty: callers
 ]
 
 { #category : 'helpers' }
-GRPCServerClientCertificateTest >> callAs: aGRPCTLSTestCertificate [
+GRPCServerClientCertificateTest >> callAs: aH2TestCertificate [
 	"Answers what the handler has read."
 
 	(self channelWith: (self clientSettings
-			  clientCertificateFile: aGRPCTLSTestCertificate file keyFile: aGRPCTLSTestCertificate keyFile;
+			  clientCertificateFile: aH2TestCertificate file keyFile: aH2TestCertificate keyFile;
 			  yourself)) executeUnaryRequest: (self request: 'Who' with: #[  ]).
 	^ callers last
 ]
@@ -69,7 +69,7 @@ GRPCServerClientCertificateTest >> testAlternativeNames [
 
 	| caller |
 	self require.
-	caller := self callAs: (self clientNamed: 'billing' extensions: { (GRPCTLSTestCertificate namesExtension:
+	caller := self callAs: (self clientNamed: 'billing' extensions: { (H2TestCertificate namesExtension:
 				            'DNS:billing.example.com,URI:spiffe://example.com/billing,email:billing@example.com,IP:10.1.2.3,IP:::1,DNS:other.example.com,RID:1.2.3') }).
 	self assert: caller dnsNames equals: #( 'billing.example.com' 'other.example.com' ).
 	self assert: caller uris equals: #( 'spiffe://example.com/billing' ).
@@ -96,7 +96,7 @@ GRPCServerClientCertificateTest >> testAskedRefusesABadOne [
 
 	self ask.
 	self
-		assertRefuses: ((GRPCTLSTestCertificate authorityIn: directory) issueNamed: 'billing' extensions: #(  ))
+		assertRefuses: ((H2TestCertificate authorityIn: directory) issueNamed: 'billing' extensions: #(  ))
 		because: 'certificate'
 ]
 
@@ -135,7 +135,7 @@ GRPCServerClientCertificateTest >> testMadeForServersOnly [
 
 	self require.
 	self
-		assertRefuses: (self clientNamed: 'billing' extensions: { GRPCTLSTestCertificate serverOnlyExtension })
+		assertRefuses: (self clientNamed: 'billing' extensions: { H2TestCertificate serverOnlyExtension })
 		because: 'certificate purpose'
 ]
 
@@ -193,7 +193,7 @@ GRPCServerClientCertificateTest >> testOtherAuthority [
 
 	self require.
 	self
-		assertRefuses: ((GRPCTLSTestCertificate authorityIn: directory) issueNamed: 'billing' extensions: #(  ))
+		assertRefuses: ((H2TestCertificate authorityIn: directory) issueNamed: 'billing' extensions: #(  ))
 		because: 'unable to get local issuer certificate'
 ]
 
@@ -202,7 +202,7 @@ GRPCServerClientCertificateTest >> testRequired [
 
 	self require.
 	self
-		assert: (self callAs: (self clientNamed: 'billing' extensions: { GRPCTLSTestCertificate clientOnlyExtension })) subject
+		assert: (self callAs: (self clientNamed: 'billing' extensions: { H2TestCertificate clientOnlyExtension })) subject
 		equals: 'CN=billing'
 ]
 
@@ -235,7 +235,7 @@ GRPCServerClientCertificateTest >> testRequiredInEachVersion [
 GRPCServerClientCertificateTest >> testSelfSigned [
 
 	self require.
-	self assertRefuses: (GRPCTLSTestCertificate authorityIn: directory) because: 'self'
+	self assertRefuses: (H2TestCertificate authorityIn: directory) because: 'self'
 ]
 
 { #category : 'tests - identity' }
@@ -260,6 +260,6 @@ GRPCServerClientCertificateTest >> testZeroInName [
 	der := #[ 16r30 ] , { der size } asByteArray , der.
 	self
 		assert:
-		(self callAs: (self clientNamed: 'billing' extensions: { (GRPCTLSTestCertificate namesExtension: 'DER:' , der hex) })) dnsNames
+		(self callAs: (self clientNamed: 'billing' extensions: { (H2TestCertificate namesExtension: 'DER:' , der hex) })) dnsNames
 		equals: { name }
 ]
