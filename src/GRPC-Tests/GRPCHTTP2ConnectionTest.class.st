@@ -352,6 +352,26 @@ GRPCHTTP2ConnectionTest >> testRefusesASuccessWithoutAMessage [
 	self assert: self connection isUsable
 ]
 
+{ #category : 'tests - frames' }
+GRPCHTTP2ConnectionTest >> testRefusesFramesAServerMayNotSend [
+	"PUSH_PROMISE, a CONTINUATION on its own, DATA on stream 0, SETTINGS on stream 1, more padding than payload, the CONTINUATION of another stream, and a frame larger than allowed, whose payload never comes"
+
+	{
+		#[ 0 0 4 5 4 0 0 0 1 0 0 0 2 ].
+		#[ 0 0 0 9 4 0 0 0 1 ].
+		#[ 0 0 0 0 0 0 0 0 0 ].
+		#[ 0 0 0 4 0 0 0 0 1 ].
+		#[ 0 0 2 0 8 0 0 0 1 2 0 ].
+		#[ 0 0 2 1 12 0 0 0 1 2 0 ].
+		(#[ 0 0 1 1 0 0 0 0 1 16r88 ] , #[ 0 0 0 9 4 0 0 0 3 ]).
+		#[ 0 64 1 0 0 0 0 0 1 ] } do: [ :each |
+			self setUp.
+			server step: [ :peer | peer sendBytes: each ].
+			self assertCallFailsWith: GRPCProtocolError saying: { 'server.local:50051' }.
+			self assert: server isClosed.
+			connection := nil ]
+]
+
 { #category : 'tests - compression' }
 GRPCHTTP2ConnectionTest >> testRefusesSeveralMessagesBeforeItReadsThem [
 	"Each one keeps to the limit, but not all of them together."
@@ -436,6 +456,14 @@ GRPCHTTP2ConnectionTest >> testServerMustStartWithItsSettings [
 	server firstFrame: (GRPCHTTP2TestFrames ping: 0).
 	self assertCallFailsWith: GRPCProtocolError saying: { 'The first frame is not SETTINGS' }.
 	self assert: server isClosed
+]
+
+{ #category : 'tests - frames' }
+GRPCHTTP2ConnectionTest >> testSkipsFramesWithoutUse [
+	"PRIORITY, then a type nobody knows"
+
+	server step: [ :peer | peer sendBytes: #[ 0 0 5 2 0 0 0 0 1 0 0 0 0 1 ] , #[ 0 0 2 16rEE 0 0 0 0 0 7 7 ] ].
+	self assertEchoes: #[ 1 2 3 ]
 ]
 
 { #category : 'tests - errors' }
