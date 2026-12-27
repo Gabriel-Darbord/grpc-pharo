@@ -333,7 +333,7 @@ bytes:
 [TLS in the server](server-tls.md#speed) has the same with TLS, and with large messages.
 
 It then opened 10,000 connections and cut each at a random moment, 100 at once.
-This took 25 seconds. In all of this, no answer was wrong and no call failed that
+This took 26 seconds. In all of this, no answer was wrong and no call failed that
 was not cut. Afterwards the server had no connection, no call and no process left
 of them.
 
