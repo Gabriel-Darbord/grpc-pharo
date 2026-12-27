@@ -85,11 +85,11 @@ GRPCHTTP2FakeCall >> nextResponsePart: anInteger [
 ]
 
 { #category : 'request' }
-GRPCHTTP2FakeCall >> receiveData: aGRPCHTTP2DataFrame [
+GRPCHTTP2FakeCall >> receiveData: anH2DataFrame [
 
-	windows spendRequest: aGRPCHTTP2DataFrame payload size.
-	requestBytes nextPutAll: aGRPCHTTP2DataFrame payload.
-	requestEnded := aGRPCHTTP2DataFrame endStream
+	windows spendRequest: anH2DataFrame bytes size.
+	requestBytes nextPutAll: anH2DataFrame bytes.
+	requestEnded := anH2DataFrame isEndOfStream
 ]
 
 { #category : 'initialization' }

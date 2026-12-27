@@ -23,8 +23,6 @@ Class {
 		'stream',
 		'socket',
 		'accepting',
-		'reader',
-		'writer',
 		'frames',
 		'assembler',
 		'received',
@@ -36,7 +34,9 @@ Class {
 		'isRequestEnded',
 		'lastStreamId',
 		'helpers',
-		'errors'
+		'errors',
+		'codec',
+		'windowSize'
 	],
 	#category : 'GRPC-Tests',
 	#package : 'GRPC-Tests'
@@ -47,7 +47,7 @@ GRPCHTTP2SocketPeer >> accept [
 	"Waits for the next client in the background, and sends it my settings."
 
 	self inBackground: [
-		self acceptWith: [ self send: (GRPCHTTP2SettingsFrame settings: (GRPCHTTP2Settings withAssociation: 4 -> initialWindowSize)) ] ]
+		self acceptWith: [ self send: (GRPCHTTP2TestFrames settings: { 4 -> initialWindowSize }) ] ]
 ]
 
 { #category : 'connecting' }
@@ -85,7 +85,7 @@ GRPCHTTP2SocketPeer >> changeInitialWindowSizeTo: anInteger [
 	self waitForCall.
 	requestCredit at: lastStreamId put: (requestCredit at: lastStreamId) + anInteger - initialWindowSize.
 	initialWindowSize := anInteger.
-	self send: (GRPCHTTP2SettingsFrame settings: (GRPCHTTP2Settings withAssociation: 4 -> anInteger))
+	self send: (GRPCHTTP2TestFrames settings: { 4 -> anInteger })
 ]
 
 { #category : 'connecting' }
@@ -133,14 +133,14 @@ GRPCHTTP2SocketPeer >> forgetClient [
 
 	socket ifNotNil: [ socket destroy ].
 	accepting := Semaphore new.
-	reader := GRPCHTTP2FrameReader new.
-	writer := GRPCHTTP2FrameWriter new.
+	codec := GRPCHTTP2TestFrames new.
 	frames := OrderedCollection new.
-	received := GRPCByteQueue new.
+	received := H2ByteQueue new.
 	assembler := GRPCMessageAssembler maximumSize: nil.
 	isRequestEnded := false.
 	isStarted := false.
 	lastStreamId := 0.
+	windowSize := 65535.
 	requestCredit := Dictionary with: 0 -> 65535.
 	responseCredit := Dictionary with: 0 -> 65535
 ]
@@ -165,7 +165,7 @@ GRPCHTTP2SocketPeer >> grant: anInteger [
 GRPCHTTP2SocketPeer >> grant: anInteger onStream: streamId [
 
 	requestCredit at: streamId put: (requestCredit at: streamId) + anInteger.
-	self send: (GRPCHTTP2WindowUpdateFrame streamId: streamId increment: anInteger)
+	self send: (H2WindowUpdateFrame streamId: streamId increment: anInteger)
 ]
 
 { #category : 'sending' }
@@ -294,10 +294,13 @@ GRPCHTTP2SocketPeer >> readFrameOrNil [
 	"Answers nil when the client has left."
 
 	self waitForClient.
-	isStarted ifFalse: [
-			isStarted := true.
-			reader readClientConnectionPrefaceFrom: stream ].
-	^ reader readNextFrameFrom: stream
+	^ [
+		  isStarted ifFalse: [
+				  isStarted := true.
+				  codec skipPrefaceFrom: stream ].
+		  codec nextFrom: stream ]
+		  on: ConnectionClosed
+		  do: [ nil ]
 ]
 
 { #category : 'reading' }
@@ -311,63 +314,81 @@ GRPCHTTP2SocketPeer >> readUntil: aBlock [
 ]
 
 { #category : 'receiving' }
-GRPCHTTP2SocketPeer >> receiveData: aGRPCHTTP2DataFrame [
+GRPCHTTP2SocketPeer >> receiveData: anH2DataFrame [
 
-	#( 0 ) , { aGRPCHTTP2DataFrame streamId } do: [ :id |
-			requestCredit at: id put: (requestCredit at: id) - aGRPCHTTP2DataFrame payload size.
-			(aGRPCHTTP2DataFrame payload isNotEmpty and: [ (requestCredit at: id) < 0 ]) ifTrue: [
+	| bytes |
+	bytes := anH2DataFrame bytes.
+	#( 0 ) , { anH2DataFrame streamId } do: [ :id |
+			requestCredit at: id put: (requestCredit at: id) - bytes size.
+			(bytes isNotEmpty and: [ (requestCredit at: id) < 0 ]) ifTrue: [
 				TestResult failure signal: 'The client sends more than its window allows' ] ].
-	received nextPutAll: aGRPCHTTP2DataFrame payload.
-	isRequestEnded := aGRPCHTTP2DataFrame endStream
+	received nextPutAll: bytes startingAt: 1 count: bytes size.
+	isRequestEnded := anH2DataFrame isEndOfStream
 ]
 
 { #category : 'receiving' }
-GRPCHTTP2SocketPeer >> receiveGoAway: aGRPCHTTP2GoAwayFrame [
+GRPCHTTP2SocketPeer >> receiveGoAway: anH2GoAwayFrame [
 	"A test finds it with framesOf:."
 
 	
 ]
 
 { #category : 'receiving' }
-GRPCHTTP2SocketPeer >> receiveHeaders: aGRPCHTTP2HeadersFrame [
+GRPCHTTP2SocketPeer >> receiveHeaders: anH2HeadersFrame [
 
-	lastStreamId := aGRPCHTTP2HeadersFrame streamId.
+	lastStreamId := anH2HeadersFrame streamId.
 	requestCredit at: lastStreamId put: initialWindowSize.
-	responseCredit at: lastStreamId put: 65535.
-	received := GRPCByteQueue new.
+	responseCredit at: lastStreamId put: windowSize.
+	received := H2ByteQueue new.
 	assembler := GRPCMessageAssembler maximumSize: nil.
-	isRequestEnded := aGRPCHTTP2HeadersFrame endStream
+	isRequestEnded := anH2HeadersFrame isEndOfStream
 ]
 
 { #category : 'receiving' }
-GRPCHTTP2SocketPeer >> receivePing: aGRPCHTTP2PingFrame [
+GRPCHTTP2SocketPeer >> receivePing: anH2PingFrame [
 	"A test finds it with framesOf:."
 
 	
 ]
 
 { #category : 'receiving' }
-GRPCHTTP2SocketPeer >> receiveReset: aGRPCHTTP2RstStreamFrame [
+GRPCHTTP2SocketPeer >> receivePingAcknowledgment: anH2PingFrame [
 	"A test finds it with framesOf:."
 
 	
 ]
 
 { #category : 'receiving' }
-GRPCHTTP2SocketPeer >> receiveSettings: aGRPCHTTP2SettingsFrame [
+GRPCHTTP2SocketPeer >> receiveReset: anH2ResetFrame [
 	"A test finds it with framesOf:."
 
 	
 ]
 
 { #category : 'receiving' }
-GRPCHTTP2SocketPeer >> receiveWindowUpdate: aGRPCHTTP2WindowUpdateFrame [
+GRPCHTTP2SocketPeer >> receiveSettings: anH2SettingsFrame [
+	"They come before the first call, so no open stream changes its window."
 
-	responseCredit
-		at: aGRPCHTTP2WindowUpdateFrame streamId
-		put: (responseCredit at: aGRPCHTTP2WindowUpdateFrame streamId) + aGRPCHTTP2WindowUpdateFrame increment.
-	(responseCredit at: aGRPCHTTP2WindowUpdateFrame streamId) > 65535 ifTrue: [
-		TestResult failure signal: 'The client gives back more than it was sent' ]
+	windowSize := (Dictionary newFrom: anH2SettingsFrame entries) at: 4 ifAbsent: [ 65535 ]
+]
+
+{ #category : 'receiving' }
+GRPCHTTP2SocketPeer >> receiveSettingsAcknowledgment [
+	"A test finds it with framesOf:."
+
+	
+]
+
+{ #category : 'receiving' }
+GRPCHTTP2SocketPeer >> receiveWindowUpdate: anH2WindowUpdateFrame [
+	"The client makes the window of the connection larger before the first call."
+
+	| id |
+	id := anH2WindowUpdateFrame streamId.
+	responseCredit at: id put: (responseCredit at: id) + anH2WindowUpdateFrame increment.
+	(responseCredit at: id) > (id = 0
+		 ifTrue: [ H2Limits new connectionWindow ]
+		 ifFalse: [ windowSize ]) ifTrue: [ TestResult failure signal: 'The client gives back more than it was sent' ]
 ]
 
 { #category : 'accessing' }
@@ -381,7 +402,7 @@ GRPCHTTP2SocketPeer >> receivedSize [
 GRPCHTTP2SocketPeer >> reset: anInteger [
 
 	self waitForCall.
-	self send: (GRPCHTTP2RstStreamFrame streamId: lastStreamId errorCode: anInteger)
+	self send: (H2ResetFrame streamId: lastStreamId code: anInteger)
 ]
 
 { #category : 'accessing' }
@@ -405,10 +426,9 @@ GRPCHTTP2SocketPeer >> responseCreditOfStream [
 ]
 
 { #category : 'sending' }
-GRPCHTTP2SocketPeer >> send: aGRPCHTTP2Frame [
+GRPCHTTP2SocketPeer >> send: anH2Frame [
 
-	writer writeFrame: aGRPCHTTP2Frame on: stream.
-	stream flush
+	self sendBytes: (codec bytesOf: anH2Frame)
 ]
 
 { #category : 'sending' }
@@ -424,7 +444,7 @@ GRPCHTTP2SocketPeer >> sendData: aByteArray [
 	"In one frame. Waits for credit first."
 
 	self takeCredit: aByteArray size.
-	self send: (GRPCHTTP2DataFrame streamId: lastStreamId payload: aByteArray endStream: false)
+	self send: (H2DataFrame streamId: lastStreamId bytes: aByteArray endStream: false)
 ]
 
 { #category : 'sending' }
@@ -433,8 +453,7 @@ GRPCHTTP2SocketPeer >> sendData: aByteArray pausingFor: aBlock [
 
 	| bytes |
 	self takeCredit: aByteArray size.
-	bytes := ByteArray streamContents: [ :output |
-		         writer writeFrame: (GRPCHTTP2DataFrame streamId: lastStreamId payload: aByteArray endStream: false) on: output ].
+	bytes := codec bytesOf: (H2DataFrame streamId: lastStreamId bytes: aByteArray endStream: false).
 	self sendBytes: (bytes first: bytes size // 2).
 	aBlock value.
 	self sendBytes: (bytes allButFirst: bytes size // 2)
@@ -461,7 +480,7 @@ GRPCHTTP2SocketPeer >> sendHeaders: associations [
 GRPCHTTP2SocketPeer >> sendHeaders: associations endStream: aBoolean [
 
 	self waitForCall.
-	self send: (GRPCHTTP2HeadersFrame streamId: lastStreamId headers: associations endStream: aBoolean)
+	self send: (GRPCHTTP2TestFrames headers: associations streamId: lastStreamId endStream: aBoolean)
 ]
 
 { #category : 'sending' }
@@ -486,7 +505,7 @@ GRPCHTTP2SocketPeer >> sendPadding: anInteger [
 	self sendBytes: (ByteArray streamContents: [ :output |
 				 output
 					 nextNumber: 3 put: anInteger + 1;
-					 nextPut: GRPCHTTP2DataFrame type;
+					 nextPut: H2DataFrame typeCode;
 					 nextPut: 8;
 					 nextNumber: 4 put: lastStreamId;
 					 nextPut: anInteger;

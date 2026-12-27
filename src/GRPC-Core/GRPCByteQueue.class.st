@@ -66,6 +66,17 @@ GRPCByteQueue >> next: anInteger [
 ]
 
 { #category : 'accessing' }
+GRPCByteQueue >> next: count into: aByteArray startingAt: anInteger [
+	"Send me only when I have so many bytes."
+
+	aByteArray
+		replaceFrom: anInteger
+		to: anInteger + count - 1
+		with: (self next: count)
+		startingAt: 1
+]
+
+{ #category : 'accessing' }
 GRPCByteQueue >> nextPutAll: aByteArray [
 
 	start + size + aByteArray size - 1 > bytes size ifTrue: [ self makeRoomFor: aByteArray size ].

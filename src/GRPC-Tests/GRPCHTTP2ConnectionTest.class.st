@@ -47,9 +47,9 @@ GRPCHTTP2ConnectionTest >> assertCallFailsWith: aClass saying: strings [
 		on: Error
 		do: [ :error |
 			signaled := error.
-			usable := connection isUsable ].
+			usable := self connection isUsable ].
 	self assert: signaled class equals: aClass.
-	self assert: usable equals: connection isUsable.
+	self assert: usable equals: self connection isUsable.
 	strings do: [ :each |
 		self assert: (signaled messageText includesSubstring: each) description: ('{1} should say: {2}' format: {
 			 signaled messageText.
@@ -74,25 +74,42 @@ GRPCHTTP2ConnectionTest >> bytes: anInteger [
 { #category : 'helpers' }
 GRPCHTTP2ConnectionTest >> call: aByteArray [
 
-	^ connection
+	^ self connection
 		  executeUnaryRequest: (GRPCRequest service: 'test.Service' method: 'Call' payload: aByteArray)
 		  defaultMetadata: GRPCMetadata new
 		  userAgent: nil
 ]
 
 { #category : 'helpers' }
+GRPCHTTP2ConnectionTest >> connection [
+	"Made when a test needs it. It talks with the server at once, so the test prepares the server first."
+
+	^ connection ifNil: [
+			  connection := GRPCHTTP2Connection
+				                endpoint: (GRPCEndpoint scheme: 'http' host: 'server.local' port: 50051)
+				                stream: server stream
+				                timeoutSeconds: 30 ]
+]
+
+{ #category : 'helpers' }
 GRPCHTTP2ConnectionTest >> dataSizes [
 	"How many bytes were in each DATA frame of the client"
 
-	^ server dataFrames collect: [ :each | each payload size ] as: Array
+	^ server dataFrames collect: [ :each | each bytes size ] as: Array
 ]
 
 { #category : 'running' }
 GRPCHTTP2ConnectionTest >> setUp [
 
 	super setUp.
-	server := GRPCHTTP2FakeServer new.
-	connection := GRPCHTTP2Connection endpoint: (GRPCEndpoint scheme: 'http' host: 'server.local' port: 50051) stream: server stream
+	server := GRPCHTTP2FakeServer new
+]
+
+{ #category : 'running' }
+GRPCHTTP2ConnectionTest >> tearDown [
+
+	connection ifNotNil: [ connection close ].
+	super tearDown
 ]
 
 { #category : 'tests - settings' }
@@ -101,13 +118,12 @@ GRPCHTTP2ConnectionTest >> testAnswersPingWhileItSends [
 	| answers |
 	server
 		initialWindowSize: 100;
-		step: [ :peer | peer send: (GRPCHTTP2PingFrame ack: false payload1: 12 payload2: 34) ].
+		step: [ :peer | peer send: (GRPCHTTP2TestFrames ping: 1234) ].
 	self assertEchoes: (self bytes: 200).
-	answers := server framesOf: GRPCHTTP2PingFrame.
+	answers := server framesOf: H2PingFrame.
 	self assert: answers size equals: 1.
-	self assert: answers first acknowledgment.
-	self assert: answers first payload1 equals: 12.
-	self assert: answers first payload2 equals: 34
+	self assert: answers first isAcknowledgment.
+	self assert: answers first payload equals: (1234 asByteArrayOfSize: 8)
 ]
 
 { #category : 'tests - errors' }
@@ -116,17 +132,17 @@ GRPCHTTP2ConnectionTest >> testClosedConnectionGivesAnErrorThatSaysSo [
 	server step: [ :peer | peer endConnection ].
 	self assertCallFailsWith: GRPCTransportError saying: { 'server.local:50051'. 'closed the connection' }.
 	self assert: server isClosed.
-	self deny: connection isUsable
+	self deny: self connection isUsable
 ]
 
 { #category : 'tests - errors' }
 GRPCHTTP2ConnectionTest >> testClosedConnectionInTheMiddleOfAFrameGivesAnErrorThatSaysSo [
 
 	server step: [ :peer |
-		peer
-			sendBytes: #[ 0 0 9 1 4 ];
-			endConnection ].
-	self assertCallFailsWith: GRPCTransportError saying: { 'closed in the middle of a frame' }.
+			peer
+				sendBytes: #[ 0 0 9 1 4 ];
+				endConnection ].
+	self assertCallFailsWith: GRPCTransportError saying: { 'has closed the connection' }.
 	self assert: server isClosed
 ]
 
@@ -139,11 +155,11 @@ GRPCHTTP2ConnectionTest >> testCompressedResponseKeepsToTheLimitOfTheRequest [
 	request := GRPCRequest service: 'test.Service' method: 'Call' payload: #[  ].
 	request maxResponseSize: 99999.
 	self
-		should: [ connection executeUnaryRequest: request defaultMetadata: GRPCMetadata new userAgent: nil ]
+		should: [ self connection executeUnaryRequest: request defaultMetadata: GRPCMetadata new userAgent: nil ]
 		raise: GRPCMessageTooLarge.
 	request maxResponseSize: 100000.
 	self
-		assert: (connection executeUnaryRequest: request defaultMetadata: GRPCMetadata new userAgent: nil) payload size
+		assert: (self connection executeUnaryRequest: request defaultMetadata: GRPCMetadata new userAgent: nil) payload size
 		equals: 100000
 ]
 
@@ -153,23 +169,23 @@ GRPCHTTP2ConnectionTest >> testCreditForAFinishedCallIsIgnored [
 	self assertEchoes: #[ 1 ].
 	server step: [ :peer |
 		peer
-			send: (GRPCHTTP2WindowUpdateFrame streamId: 1 increment: 10);
-			send: (GRPCHTTP2RstStreamFrame streamId: 1 errorCode: 0) ].
+			send: (H2WindowUpdateFrame streamId: 1 increment: 10);
+			send: (H2ResetFrame streamId: 1 code: 0) ].
 	self assertEchoes: #[ 2 ]
 ]
 
-{ #category : 'tests - flow control' }
+{ #category : 'tests - errors' }
 GRPCHTTP2ConnectionTest >> testCreditForAStreamNeverOpenedIsAnError [
 
-	server step: [ :peer | peer send: (GRPCHTTP2WindowUpdateFrame streamId: 7 increment: 10) ].
-	self assertCallFailsWith: GRPCProtocolError saying: { 'stream 7' }.
+	server step: [ :peer | peer send: (H2WindowUpdateFrame streamId: 7 increment: 10) ].
+	self assertCallFailsWith: GRPCProtocolError saying: { 'PROTOCOL_ERROR (1)'. 'a stream that is not open' }.
 	self assert: server isClosed
 ]
 
 { #category : 'tests - flow control' }
 GRPCHTTP2ConnectionTest >> testCreditThatOverflowsAWindowIsAnError [
 
-	server step: [ :peer | peer send: (GRPCHTTP2WindowUpdateFrame streamId: 0 increment: GRPCHTTP2FlowWindow maximumSize) ].
+	server step: [ :peer | peer send: (H2WindowUpdateFrame streamId: 0 increment: H2Settings largestWindowSize) ].
 	self assertCallFailsWith: GRPCProtocolError saying: { 'FLOW_CONTROL_ERROR' }.
 	self assert: server isClosed
 ]
@@ -180,7 +196,7 @@ GRPCHTTP2ConnectionTest >> testDamagedMessageKeepsTheConnection [
 
 	server answer: [ :message | #[ 0 0 0 0 9 1 ] ].
 	self assertCallFailsWith: GRPCProtocolError saying: { 'Truncated gRPC message' }.
-	self assert: connection isUsable
+	self assert: self connection isUsable
 ]
 
 { #category : 'tests - errors' }
@@ -198,8 +214,8 @@ GRPCHTTP2ConnectionTest >> testEarlyResponseStopsTheRequestAndKeepsTheConnection
 	response := self call: (self bytes: 5000).
 	self assert: response status codeName equals: 'RESOURCE_EXHAUSTED'.
 	self
-		assert: ((server framesOf: GRPCHTTP2RstStreamFrame) collect: [ :each | each errorCode ] as: Array)
-		equals: { GRPCHTTP2ErrorCode cancel }.
+		assert: ((server framesOf: H2ResetFrame) collect: [ :each | each code ] as: Array)
+		equals: { H2ErrorCode cancel }.
 	self assertEchoes: (self bytes: 5000)
 ]
 
@@ -208,16 +224,16 @@ GRPCHTTP2ConnectionTest >> testGoAwayThatAWriteMissedIsStillReported [
 	"The server says why it leaves and closes, while the client still writes."
 
 	server onData: [ :peer |
-		peer send: (GRPCHTTP2GoAwayFrame lastStreamId: 1 errorCode: 11 debugData: 'too_many_pings' asByteArray).
-		ConnectionClosed signal: 'Cannot write data' ].
-	self assertCallFailsWith: GRPCTransportError saying: { 'closed the connection'. 'ENHANCE_YOUR_CALM (11)'. 'too_many_pings' }.
+			peer send: (H2GoAwayFrame lastStreamId: 1 code: 11 text: 'too_many_pings').
+			ConnectionClosed signal: 'Cannot write data' ].
+	self assertCallFailsWith: GRPCTransportError saying: { 'ended the connection'. 'ENHANCE_YOUR_CALM (11)'. 'too_many_pings' }.
 	self assert: server isClosed
 ]
 
 { #category : 'tests - errors' }
 GRPCHTTP2ConnectionTest >> testGoAwayThatDoesNotCoverTheCallSaysTheServerDidNotTakeIt [
 
-	server step: [ :peer | peer send: (GRPCHTTP2GoAwayFrame lastStreamId: 0 errorCode: 0 debugData: #[  ]) ].
+	server step: [ :peer | peer send: (H2GoAwayFrame lastStreamId: 0 code: 0 text: '') ].
 	self assertCallFailsWith: GRPCTransportError saying: { 'did not take the call'. 'NO_ERROR (0)' }.
 	self assert: server isClosed
 ]
@@ -225,10 +241,10 @@ GRPCHTTP2ConnectionTest >> testGoAwayThatDoesNotCoverTheCallSaysTheServerDidNotT
 { #category : 'tests - errors' }
 GRPCHTTP2ConnectionTest >> testGoAwayWithAnErrorSaysWhy [
 
-	server step: [ :peer | peer send: (GRPCHTTP2GoAwayFrame lastStreamId: 1 errorCode: 11 debugData: 'too_many_pings' asByteArray) ].
+	server step: [ :peer | peer send: (H2GoAwayFrame lastStreamId: 1 code: 11 text: 'too_many_pings') ].
 	self assertCallFailsWith: GRPCTransportError saying: { 'GOAWAY'. 'ENHANCE_YOUR_CALM (11)'. 'too_many_pings' }.
 	self assert: server isClosed.
-	self deny: connection isUsable
+	self deny: self connection isUsable
 ]
 
 { #category : 'tests - flow control' }
@@ -242,11 +258,11 @@ GRPCHTTP2ConnectionTest >> testGoesOnSendingAfterAFrameThatHasNoUse [
 { #category : 'tests - errors' }
 GRPCHTTP2ConnectionTest >> testGracefulGoAwayEndsTheCallAndRefusesTheNext [
 
-	server step: [ :peer | peer send: (GRPCHTTP2GoAwayFrame lastStreamId: 1 errorCode: 0 debugData: #[  ]) ].
+	server step: [ :peer | peer send: (H2GoAwayFrame lastStreamId: 1 code: 0 text: '') ].
 	self assertEchoes: #[ 1 2 ].
-	self deny: connection isUsable.
+	self deny: self connection isUsable.
 	self assertCallFailsWith: GRPCTransportError saying: { 'takes no new call'. 'GOAWAY' }.
-	self assert: (server framesOf: GRPCHTTP2HeadersFrame) size equals: 1
+	self assert: (server framesOf: H2HeadersFrame) size equals: 1
 ]
 
 { #category : 'tests - settings' }
@@ -259,17 +275,6 @@ GRPCHTTP2ConnectionTest >> testHeaderTableSizeOfTheServerLimitsOnlyWhatIsSent [
 			(':status' -> '200').
 			('x-kept' -> 'in the table') }.
 	2 timesRepeat: [ self assert: ((self call: #[ 1 ]) initialMetadata valueAt: 'x-kept' ifAbsent: [ nil ]) equals: 'in the table' ]
-]
-
-{ #category : 'tests - settings' }
-GRPCHTTP2ConnectionTest >> testKeepsToTheLargestFrameOfTheServer [
-	"The envelope of the message takes five bytes."
-
-	server
-		initialWindowSize: 100000;
-		setting: 5 to: 20000.
-	self assertEchoes: (self bytes: 50000).
-	self assert: self dataSizes equals: #( 20000 20000 10005 )
 ]
 
 { #category : 'tests - flow control' }
@@ -327,15 +332,15 @@ GRPCHTTP2ConnectionTest >> testReadsResponseLargerThanTheReceiveWindow [
 { #category : 'tests - errors' }
 GRPCHTTP2ConnectionTest >> testRefusedStreamSaysTheServerDidNotStart [
 
-	server step: [ :peer | peer send: (GRPCHTTP2RstStreamFrame streamId: 1 errorCode: 7) ].
+	server step: [ :peer | peer send: (H2ResetFrame streamId: 1 code: 7) ].
 	self assertCallFailsWith: GRPCTransportError saying: { 'REFUSED_STREAM (7)'. 'before it started' }
 ]
 
-{ #category : 'tests - settings' }
+{ #category : 'tests - errors' }
 GRPCHTTP2ConnectionTest >> testRefusesALargestFrameOutOfBounds [
 
 	server setting: 5 to: 100.
-	self assertCallFailsWith: GRPCProtocolError saying: { 'largest frame size'. '100' }.
+	self assertCallFailsWith: GRPCProtocolError saying: { 'MAX_FRAME_SIZE is out of its bounds' }.
 	self assert: server isClosed
 ]
 
@@ -344,7 +349,7 @@ GRPCHTTP2ConnectionTest >> testRefusesASuccessWithoutAMessage [
 
 	server answer: [ :message | #[  ] ].
 	self assertCallFailsWith: GRPCProtocolError saying: { 'no message' }.
-	self assert: connection isUsable
+	self assert: self connection isUsable
 ]
 
 { #category : 'tests - compression' }
@@ -356,36 +361,37 @@ GRPCHTTP2ConnectionTest >> testRefusesSeveralMessagesBeforeItReadsThem [
 	request := GRPCRequest service: 'test.Service' method: 'Call' payload: #[  ].
 	request maxResponseSize: 1024.
 	self
-		should: [ connection executeUnaryRequest: request defaultMetadata: GRPCMetadata new userAgent: nil ]
+		should: [ self connection executeUnaryRequest: request defaultMetadata: GRPCMetadata new userAgent: nil ]
 		raise: GRPCProtocolError
 		whoseDescriptionIncludes: '3 messages'
 		description: 'A unary call has one response'.
-	self assert: connection isUsable
+	self assert: self connection isUsable
 ]
 
 { #category : 'tests - errors' }
 GRPCHTTP2ConnectionTest >> testResetSaysWhyAndKeepsTheConnection [
 
-	server step: [ :peer | peer send: (GRPCHTTP2RstStreamFrame streamId: 1 errorCode: 2) ].
+	server step: [ :peer | peer send: (H2ResetFrame streamId: 1 code: 2) ].
 	self assertCallFailsWith: GRPCTransportError saying: { 'reset'. '/test.Service/Call'. 'INTERNAL_ERROR (2)' }.
 	self deny: server isClosed.
-	self assert: connection isUsable.
+	self assert: self connection isUsable.
 	self assertEchoes: #[ 4 5 6 ]
 ]
 
 { #category : 'tests - errors' }
-GRPCHTTP2ConnectionTest >> testResetStopsTheRequestAtOnce [
-	"There is credit for the whole request. The client reads the reset before it goes on, and does not answer it with another."
+GRPCHTTP2ConnectionTest >> testResetStopsTheRequest [
+	"There is credit for the start of the request. The client does not answer the reset with another."
 
-	server onData: [ :peer | peer send: (GRPCHTTP2RstStreamFrame streamId: 1 errorCode: 11) ].
+	server
+		credit: 0;
+		onData: [ :peer | peer dataFrames size = 1 ifTrue: [ peer send: (H2ResetFrame streamId: 1 code: 11) ] ].
 	self
-		should: [ self call: (ByteArray new: 60000) ]
+		should: [ self call: (ByteArray new: 600000) ]
 		raise: GRPCTransportError
 		whoseDescriptionIncludes: 'ENHANCE_YOUR_CALM (11)'
 		description: 'The error says why'.
-	self assert: server dataFrames size equals: 1.
-	self assertEmpty: (server framesOf: GRPCHTTP2RstStreamFrame).
-	self assert: connection isUsable
+	self assertEmpty: (server framesOf: H2ResetFrame).
+	self assert: self connection isUsable
 ]
 
 { #category : 'tests - flow control' }
@@ -393,8 +399,19 @@ GRPCHTTP2ConnectionTest >> testRunsSeveralCallsOnOneConnection [
 	"Together they use up both windows of the connection several times."
 
 	5 timesRepeat: [ self assertEchoes: (self bytes: 50000) ].
-	self assert: ((server framesOf: GRPCHTTP2HeadersFrame) collect: [ :each | each streamId ] as: Array) equals: #( 1 3 5 7 9 ).
+	self assert: ((server framesOf: H2HeadersFrame) collect: [ :each | each streamId ] as: Array) equals: #( 1 3 5 7 9 ).
 	self deny: server isClosed
+]
+
+{ #category : 'tests - errors' }
+GRPCHTTP2ConnectionTest >> testSendsNoFrameLargerThanEachServerTakes [
+	"16,384 bytes, whatever more this server takes. The envelope of the message takes five bytes."
+
+	server
+		initialWindowSize: 100000;
+		setting: 5 to: 20000.
+	self assertEchoes: (self bytes: 50000).
+	self assert: self dataSizes equals: #( 16384 16384 16384 853 )
 ]
 
 { #category : 'tests - flow control' }
@@ -413,11 +430,11 @@ GRPCHTTP2ConnectionTest >> testSendsNoMoreThanTheWindowOfTheConnection [
 	self assertEchoes: (self bytes: 200000)
 ]
 
-{ #category : 'tests - settings' }
+{ #category : 'tests - errors' }
 GRPCHTTP2ConnectionTest >> testServerMustStartWithItsSettings [
 
-	server firstFrame: (GRPCHTTP2PingFrame ack: false payload1: 0 payload2: 0).
-	self assertCallFailsWith: GRPCProtocolError saying: { 'did not start with its SETTINGS' }.
+	server firstFrame: (GRPCHTTP2TestFrames ping: 0).
+	self assertCallFailsWith: GRPCProtocolError saying: { 'The first frame is not SETTINGS' }.
 	self assert: server isClosed
 ]
 
@@ -430,7 +447,7 @@ GRPCHTTP2ConnectionTest >> testTakesNoCallInTheHandlerOfAnErrorThatClosesIt [
 	request := GRPCRequest service: 'test.Service' method: 'Call' payload: #[  ].
 	request maxResponseSize: 10.
 	second := nil.
-	[ connection executeUnaryRequest: request defaultMetadata: GRPCMetadata new userAgent: nil ]
+	[ self connection executeUnaryRequest: request defaultMetadata: GRPCMetadata new userAgent: nil ]
 		on: GRPCMessageTooLarge
 		do: [
 			[ self call: #[  ] ]

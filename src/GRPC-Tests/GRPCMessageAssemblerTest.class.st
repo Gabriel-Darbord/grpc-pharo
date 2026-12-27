@@ -72,7 +72,7 @@ GRPCMessageAssemblerTest >> testTakesNoRoomForAPromise [
 	queue nextPutAll: #[ 0 255 255 255 255 ].
 	assembler takeFrom: queue.
 	self deny: assembler isComplete.
-	self assert: (assembler instVarNamed: 'payload') originalContents size <= 65536
+	self assert: (assembler instVarNamed: 'payload') size <= 65536
 ]
 
 { #category : 'tests' }
