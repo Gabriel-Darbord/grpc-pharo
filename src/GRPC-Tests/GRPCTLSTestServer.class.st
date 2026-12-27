@@ -102,9 +102,9 @@ GRPCTLSTestServer >> connectWith: aGRPCTLSSettings host: aString [
 
 { #category : 'connecting' }
 GRPCTLSTestServer >> cut [
-	"Leaves without saying so."
+	"Leaves without saying so. closeAndDestroy would wait on Windows until the client leaves too."
 
-	stream socket closeAndDestroy
+	stream socket close
 ]
 
 { #category : 'accessing' }
