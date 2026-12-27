@@ -83,8 +83,8 @@ GRPCInteropManyConnections >> inUse [
 	"Nothing is collected first, so I see what the library frees by itself."
 
 	^ {
-		  ('SSL of OpenSSL' -> (GRPCTLSSession allInstances count: [ :each | each isFree not ])).
-		  ('sockets' -> (GRPCHTTP2Socket allInstances count: [ :each | each isValid ])).
+		  ('SSL of OpenSSL' -> (H2ClientTLSSession allInstances count: [ :each | each isFree not ])).
+		  ('sockets' -> (Socket withAllSubclasses sumNumbers: [ :each | each allInstances count: [ :socket | socket isValid ] ])).
 		  ('processes' -> (Process allInstances count: [ :each | each isTerminated not ])) } asDictionary
 ]
 

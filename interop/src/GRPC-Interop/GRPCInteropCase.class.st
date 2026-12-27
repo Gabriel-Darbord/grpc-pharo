@@ -38,17 +38,17 @@ GRPCInteropCase class >> named: aString request: aGRPCRequest [
 ]
 
 { #category : 'configuration' }
-GRPCInteropCase >> beInOneWrite [
-	"Give the bytes of each request to TCP in one piece."
-
-	recorder holdWrites
-]
-
-{ #category : 'configuration' }
 GRPCInteropCase >> beOnOneConnection [
 	"Make all my calls on one connection, instead of one connection for each."
 
 	isOnOneConnection := true
+]
+
+{ #category : 'configuration' }
+GRPCInteropCase >> beOverStreams [
+	"Open the connections over streams, as a user does who gives a block to streamFactory:."
+
+	recorder useStreams
 ]
 
 { #category : 'private' }
@@ -103,9 +103,9 @@ GRPCInteropCase >> initialize [
 ]
 
 { #category : 'testing' }
-GRPCInteropCase >> isInOneWrite [
+GRPCInteropCase >> isOverStreams [
 
-	^ recorder holdsWrites
+	^ recorder usesStreams
 ]
 
 { #category : 'testing' }

@@ -1,7 +1,7 @@
 "
-I decode the header blocks of https://github.com/http2jp/hpack-test-case, which several HPACK encoders wrote from the same headers. One file is a story: its blocks belong to one connection, and share their table.
+With the HPACK of pharo-http2, which this library uses, I decode the header blocks of https://github.com/http2jp/hpack-test-case, which several HPACK encoders wrote from the same headers. One file is a story: its blocks belong to one connection, and share their table.
 
-I also encode the plain headers of the directory raw-data with the encoder of this library, and decode the result.
+I also encode the plain headers of the directory raw-data with the encoder of pharo-http2, and decode the result.
 
 	cases := GRPCInteropHeaderCases on: 'hpack-test-case' asFileReference.
 	cases run.
@@ -81,16 +81,17 @@ GRPCInteropHeaderCases >> run [
 ]
 
 { #category : 'private' }
-GRPCInteropHeaderCases >> runCase: aDictionary encoder: aGRPCHPACKEncoder decoder: aGRPCHPACKDecoder [
+GRPCInteropHeaderCases >> runCase: aDictionary encoder: anHPACKEncoder decoder: anHPACKDecoder [
+	"Some encoders write null for the size of the table that they did not change."
 
 	| block expected |
 	expected := self associationsOf: (aDictionary at: 'headers').
-	aDictionary at: 'header_table_size' ifPresent: [ :size | aGRPCHPACKDecoder headerTableSizeSetting: size ].
+	(aDictionary at: 'header_table_size' ifAbsent: [ nil ]) ifNotNil: [ :size | anHPACKDecoder maximumTableSize: size ].
 	block := aDictionary
 		         at: 'wire'
 		         ifPresent: [ :wire | ByteArray readHexFrom: wire ]
-		         ifAbsent: [ aGRPCHPACKEncoder encodeHeaderBlock: expected ].
-	(aGRPCHPACKDecoder decodeHeaderBlock: block) = expected ifFalse: [ self error: 'other headers than expected' ]
+		         ifAbsent: [ anHPACKEncoder encode: (expected collect: [ :each | HPACKHeader name: each key value: each value ]) ].
+	((anHPACKDecoder decode: block) collect: [ :each | each asAssociation ]) = expected ifFalse: [ self error: 'other headers than expected' ]
 ]
 
 { #category : 'private' }
@@ -105,8 +106,8 @@ GRPCInteropHeaderCases >> runEncoderIn: aDirectory [
 GRPCInteropHeaderCases >> runStory: aFileReference of: encoderName [
 
 	| decoder encoder |
-	decoder := GRPCHPACKDecoder new.
-	encoder := GRPCHPACKEncoder new.
+	decoder := HPACKDecoder new.
+	encoder := HPACKEncoder new.
 	((STONJSON fromString: aFileReference contents) at: 'cases') doWithIndex: [ :case :index |
 		[ self runCase: case encoder: encoder decoder: decoder ]
 			on: Error
