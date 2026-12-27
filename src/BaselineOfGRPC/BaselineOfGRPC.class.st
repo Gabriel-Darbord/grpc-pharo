@@ -23,10 +23,11 @@ BaselineOfGRPC >> baseline: spec [
 { #category : 'baselines' }
 BaselineOfGRPC >> baselineCommon: spec [
 
+	self baselineHTTP2: spec.
 	spec
 		package: 'GRPC-Core';
-		package: 'GRPC-HTTP2' with: [ spec requires: #( 'GRPC-Core' ) ];
-		package: 'GRPC-Server' with: [ spec requires: #( 'GRPC-HTTP2' ) ];
+		package: 'GRPC-HTTP2' with: [ spec requires: #( 'GRPC-Core' 'HTTP2Client' ) ];
+		package: 'GRPC-Server' with: [ spec requires: #( 'GRPC-HTTP2' 'HTTP2Server' ) ];
 		package: 'GRPC-Tests' with: [ spec requires: #( 'GRPC-Core' 'GRPC-HTTP2' ) ];
 		package: 'GRPC-Server-Tests' with: [ spec requires: #( 'GRPC-Server' 'GRPC-Tests' ) ].
 
@@ -36,4 +37,29 @@ BaselineOfGRPC >> baselineCommon: spec [
 		group: 'server' with: #( 'core' 'GRPC-Server' );
 		group: 'tests' with: #( 'GRPC-Tests' 'GRPC-Server-Tests' );
 		group: 'all' with: #( 'default' 'server' 'tests' )
+]
+
+{ #category : 'baselines' }
+BaselineOfGRPC >> baselineHTTP2: spec [
+	"The two sides of HTTP/2 and what both need, at one commit. A client does not load the server."
+
+	self baselineHTTP2: spec as: 'HTTP2Client' loading: 'client'.
+	self baselineHTTP2: spec as: 'HTTP2Server' loading: 'server'
+]
+
+{ #category : 'baselines' }
+BaselineOfGRPC >> baselineHTTP2: spec as: aProjectName loading: aGroupName [
+
+	spec baseline: aProjectName with: [
+			spec
+				className: 'BaselineOfHTTP2';
+				loads: { aGroupName };
+				repository: self http2Repository ]
+]
+
+{ #category : 'baselines' }
+BaselineOfGRPC >> http2Repository [
+	"With the commit of pharo-http2 that this version is tested with"
+
+	^ 'github://Gabriel-Darbord/pharo-http2:a4e9ac640ebf2675853a4cf47cb4bc3990dea97f/src'
 ]
