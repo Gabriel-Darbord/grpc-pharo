@@ -33,6 +33,8 @@ GRPCInteropTimings >> all [
 	^ {
 		  ('Small call, with its connection' -> self smallCall).
 		  ('Small call, on an open connection' -> self smallCallOnOpenConnection).
+		  ('1,000 small calls in a row, each with its connection' -> self manySmallCalls).
+		  ('1,000 small calls of 20 processes, each with its connection' -> self manySmallCallsAtOnce).
 		  ('10 MB from the server' -> self largeDownload).
 		  ('10 MB to the server' -> self largeUpload) }
 ]
@@ -81,6 +83,31 @@ GRPCInteropTimings >> largeUpload [
 					  10 timesRepeat: [ call send: message ].
 					  call endSending.
 					  call receive ] ]
+]
+
+{ #category : 'measuring' }
+GRPCInteropTimings >> manySmallCalls [
+	"The whole time, for a median of single calls hides when the image collects its garbage"
+
+	^ self medianOf: 3 runs: [ 1000 timesRepeat: [ self channel executeUnaryRequest: self emptyRequest ] ]
+]
+
+{ #category : 'measuring' }
+GRPCInteropTimings >> manySmallCallsAtOnce [
+	"The whole time, as for manySmallCalls"
+
+	^ self medianOf: 3 runs: [
+			  | done failure |
+			  done := Semaphore new.
+			  failure := nil.
+			  20 timesRepeat: [
+					  [
+						  [ 50 timesRepeat: [ self channel executeUnaryRequest: self emptyRequest ] ]
+							  on: Error
+							  do: [ :error | failure := error ].
+						  done signal ] fork ].
+			  20 timesRepeat: [ done wait ].
+			  failure ifNotNil: [ :error | error signal ] ]
 ]
 
 { #category : 'private' }
